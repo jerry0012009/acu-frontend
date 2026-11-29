@@ -47,9 +47,9 @@ func ACUSupplierEconomics(ctx context.Context, days int) (any, error) {
 		if time.Now().Before(cached.until) {
 			return cached.rows, nil
 		}
-		bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
+		bounded, cancel := context.WithTimeout(ctx, 26*time.Second)
 		defer cancel()
-		response, err := acuRouterAdminRequestWithTimeout(bounded, 8*time.Second, http.MethodGet, fmt.Sprintf("/internal/admin/execution-profiles/supplier-economics?days=%d", days), nil)
+		response, err := acuRouterAdminRequestWithTimeout(bounded, 23*time.Second, http.MethodGet, fmt.Sprintf("/internal/admin/execution-profiles/supplier-economics?days=%d", days), nil)
 		if err != nil {
 			return nil, err
 		}
