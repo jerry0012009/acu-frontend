@@ -221,12 +221,13 @@ describe('log cost display', () => {
       assert.equal(trigger.getAttribute('aria-label'), 'View cost reference')
       const text = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <FrozenCostReference breakdown={breakdown} />
+          <FrozenCostReference breakdown={breakdown} showSettlement />
         </I18nextProvider>
       )
       assert.match(text, /Platform reference/)
       assert.match(text, /Frozen K3 catalog/)
       assert.match(text, /CNY/)
+      assert.match(text, /Settlement coefficient/)
       assert.match(text, /0\.6000000001x/)
       assert.match(text, /¥0\.0028740000/)
       assert.doesNotMatch(text, /Channel discount|Official unit prices|\$99/)

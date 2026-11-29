@@ -79,6 +79,7 @@ type PricingReference struct {
 	InputCNYPerMillion       float64                   `json:"input_cny_per_million"`
 	OutputCNYPerMillion      float64                   `json:"output_cny_per_million"`
 	CachedInputCNYPerMillion *float64                  `json:"cached_input_cny_per_million,omitempty"`
+	CacheWriteCNYPerMillion  *float64                  `json:"cache_write_cny_per_million,omitempty"`
 	SourceType               string                    `json:"source_type"`
 	SourceName               string                    `json:"source_name"`
 	ObservedAt               string                    `json:"observed_at"`

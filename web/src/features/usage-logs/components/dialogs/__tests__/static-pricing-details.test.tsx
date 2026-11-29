@@ -41,18 +41,14 @@ async function render(node: React.ReactNode): Promise<string> {
 describe('frozen static pricing details', () => {
   test('shows frozen reference type, currency, source and exact reference decimal', async () => {
     const html = await render(
-      <details.AcuPricingDetails
-        breakdown={frozen}
-        modelId='k3'
-        isAdmin={false}
-      />
+      <details.AcuPricingDetails breakdown={frozen} modelId='k3' isAdmin />
     )
     assert.match(html, /Platform reference/)
     assert.match(html, /CNY/)
     assert.match(html, /Frozen K3 catalog/)
     assert.match(html, /0\.6000000001x/)
     assert.match(html, /¥999999\.0000000004/)
-    assert.doesNotMatch(html, /Official reference/)
+    assert.match(html, /No comparable official price/)
   })
 
   for (const charge of ['0.0000000004', '999999.0000000004']) {

@@ -903,7 +903,17 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
 
         const quota = row.getValue('quota') as number
         const other = parseLogOther(log.other)
-        return <LogCostDisplay quota={quota} other={other} />
+        return (
+          <LogCostDisplay
+            quota={quota}
+            other={other}
+            usage={{
+              input: log.prompt_tokens,
+              output: log.completion_tokens,
+              cached: other?.cached_input_tokens,
+            }}
+          />
+        )
       },
     },
 

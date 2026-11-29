@@ -1,5 +1,7 @@
 import { BadgeInfoIcon, Wrench01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
@@ -10,8 +12,13 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { getPricing } from '@/features/pricing/api'
 import { formatLogQuota } from '@/lib/format'
 
+import {
+  frozenOfficialPriceComparison,
+  type FrozenComparisonUsage,
+} from '../lib/acu-log-view'
 import { formatExactDecimal, formatListDecimal } from '../lib/decimal-format'
 import { formatMultiplier, hasToolSurcharge } from '../lib/format'
 import type { LogOtherData } from '../types'
@@ -19,6 +26,7 @@ import type { LogOtherData } from '../types'
 interface LogCostDisplayProps {
   quota: number
   other: LogOtherData | null
+  usage?: FrozenComparisonUsage
 }
 
 function splitQuotaDisplay(value: string): { prefix: string; amount: string } {
@@ -109,9 +117,13 @@ function formatUsd(
 
 export function FrozenCostReference(props: {
   breakdown: NonNullable<LogOtherData['acu_cost_breakdown']>
+  comparison?: ReturnType<typeof frozenOfficialPriceComparison>
+  showSettlement?: boolean
 }) {
   const { t } = useTranslation()
   const breakdown = props.breakdown
+  const comparison =
+    props.comparison ?? frozenOfficialPriceComparison(breakdown)
   let referenceType = t('Unknown')
   if (breakdown.retail_reference_type === 'official') {
     referenceType = t('Official reference')
@@ -143,26 +155,49 @@ export function FrozenCostReference(props: {
   return (
     <>
       <div className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 break-all'>
-        <span>{t('Reference type')}</span>
-        <span>{referenceType}</span>
-        <span>{t('Reference currency')}</span>
-        <span>{breakdown.retail_reference_currency ?? '-'}</span>
-        <span>{t('Reference source')}</span>
-        <span>{breakdown.retail_reference_source ?? '-'}</span>
-        <span>{t('Price version')}</span>
-        <span>{breakdown.retail_price_version}</span>
-        <span>{t('Model multiplier')}</span>
-        <span>
-          {formatExactDecimal(breakdown.retail_model_multiplier) != null
-            ? `${formatExactDecimal(breakdown.retail_model_multiplier)}x`
-            : '-'}
-        </span>
-        <span>{t('Reference amount (CNY)')}</span>
-        <span>
-          {formatExactDecimal(breakdown.retail_reference_amount_cny) != null
-            ? `¥${formatExactDecimal(breakdown.retail_reference_amount_cny)}`
-            : '-'}
-        </span>
+        <span>{t('Actual multiplier vs official price')}</span>
+        <strong>
+          {comparison
+            ? formatMultiplier(comparison.multiplier, '×')
+            : t('No comparable official price')}
+        </strong>
+        {comparison && (
+          <>
+            <span>{t('Official cost for same usage')}</span>
+            <span>{`¥${comparison.amount.toFixed(10)}`}</span>
+            {comparison.source &&
+              breakdown.retail_reference_type !== 'official' && (
+                <>
+                  <span>{t('Official reference')}</span>
+                  <span>{comparison.source}</span>
+                </>
+              )}
+          </>
+        )}
+        {props.showSettlement && (
+          <>
+            <span>{t('Reference type')}</span>
+            <span>{referenceType}</span>
+            <span>{t('Reference currency')}</span>
+            <span>{breakdown.retail_reference_currency ?? '-'}</span>
+            <span>{t('Reference source')}</span>
+            <span>{breakdown.retail_reference_source ?? '-'}</span>
+            <span>{t('Price version')}</span>
+            <span>{breakdown.retail_price_version}</span>
+            <span>{t('Settlement coefficient')}</span>
+            <span>
+              {formatExactDecimal(breakdown.retail_model_multiplier) != null
+                ? `${formatExactDecimal(breakdown.retail_model_multiplier)}x`
+                : '-'}
+            </span>
+            <span>{t('Reference amount (CNY)')}</span>
+            <span>
+              {formatExactDecimal(breakdown.retail_reference_amount_cny) != null
+                ? `¥${formatExactDecimal(breakdown.retail_reference_amount_cny)}`
+                : '-'}
+            </span>
+          </>
+        )}
         {breakdown.user_charge_cny != null && (
           <>
             <span>{t('Actual charge')}</span>
@@ -170,34 +205,76 @@ export function FrozenCostReference(props: {
           </>
         )}
       </div>
-      <div className='border-background/20 mt-1 border-t pt-1'>
-        <div className='mb-0.5 font-semibold'>{t('Reference unit prices')}</div>
-        {rows.map(
-          (row) =>
-            formatExactDecimal(row.value) != null && (
-              <div
-                key={row.label}
-                className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 break-all'
-              >
-                <span>{row.label}</span>
-                <span>{`${formatExactDecimal(row.value)} ${breakdown.retail_reference_currency ?? '-'} / 1M`}</span>
-              </div>
-            )
-        )}
-      </div>
+      {props.showSettlement && (
+        <div className='border-background/20 mt-1 border-t pt-1'>
+          <div className='mb-0.5 font-semibold'>
+            {t('Reference unit prices')}
+          </div>
+          {rows.map(
+            (row) =>
+              formatExactDecimal(row.value) != null && (
+                <div
+                  key={row.label}
+                  className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 break-all'
+                >
+                  <span>{row.label}</span>
+                  <span>{`${formatExactDecimal(row.value)} ${breakdown.retail_reference_currency ?? '-'} / 1M`}</span>
+                </div>
+              )
+          )}
+        </div>
+      )}
     </>
+  )
+}
+
+export function OfficialBillReference(props: {
+  breakdown: NonNullable<LogOtherData['acu_cost_breakdown']>
+  usage: FrozenComparisonUsage
+  showSettlement?: boolean
+}) {
+  const { data } = useQuery({
+    queryKey: ['pricing'],
+    queryFn: getPricing,
+    staleTime: 30_000,
+    enabled:
+      props.breakdown.retail_reference_type !== 'official' &&
+      Boolean(props.breakdown.retail_model_id),
+  })
+  const model = data?.data?.find(
+    (row) => row.model_name === props.breakdown.retail_model_id
+  )
+  return (
+    <FrozenCostReference
+      breakdown={props.breakdown}
+      showSettlement={props.showSettlement}
+      comparison={frozenOfficialPriceComparison(
+        props.breakdown,
+        model,
+        props.usage
+      )}
+    />
   )
 }
 
 function CostReferenceTooltip(props: {
   breakdown: NonNullable<LogOtherData['acu_cost_breakdown']>
   adminBreakdown?: NonNullable<LogOtherData['admin_info']>['acu_cost_breakdown']
+  usage?: FrozenComparisonUsage
 }) {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
   const reference = formatUsd(props.breakdown.official_reference_cost_usd)
-  const multiplier = formatMultiplier(
-    props.breakdown.channel_discount_multiplier
-  )
+  // Legacy reports use this field for the same-usage official comparison only
+  // when an official amount was recorded. Frozen reports use the separate path.
+  const legacyMultiplier = Number(props.breakdown.channel_discount_multiplier)
+  const multiplier =
+    Number(props.breakdown.official_reference_cost_usd) > 0 &&
+    props.breakdown.channel_discount_multiplier != null &&
+    props.breakdown.channel_discount_multiplier !== '' &&
+    legacyMultiplier >= 0
+      ? formatMultiplier(legacyMultiplier, '×')
+      : undefined
   const admin = props.adminBreakdown
   const hasCostReference =
     Boolean(props.breakdown.retail_price_version) ||
@@ -216,9 +293,28 @@ function CostReferenceTooltip(props: {
     ['Cache Write', props.breakdown.official_cache_write_price_per_million_usd],
     ['Output', props.breakdown.official_output_price_per_million_usd],
   ].filter(([, value]) => value != null && Number.isFinite(Number(value)))
+  let frozenReference = (
+    <FrozenCostReference
+      breakdown={props.breakdown}
+      showSettlement={Boolean(admin)}
+    />
+  )
+  if (
+    open &&
+    props.usage &&
+    props.breakdown.retail_reference_type !== 'official'
+  ) {
+    frozenReference = (
+      <OfficialBillReference
+        breakdown={props.breakdown}
+        usage={props.usage}
+        showSettlement={Boolean(admin)}
+      />
+    )
+  }
 
   return (
-    <Tooltip>
+    <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger
         render={
           <button
@@ -244,7 +340,7 @@ function CostReferenceTooltip(props: {
         <div className='flex flex-col gap-1.5'>
           <div className='font-semibold'>{t('Cost reference')}</div>
           {props.breakdown.retail_price_version ? (
-            <FrozenCostReference breakdown={props.breakdown} />
+            frozenReference
           ) : (
             <>
               <div className='grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5'>
@@ -262,8 +358,8 @@ function CostReferenceTooltip(props: {
                 )}
                 {multiplier && (
                   <>
-                    <span>{t('Channel discount')}</span>
-                    <span>{`${multiplier} (${(Number(props.breakdown.channel_discount_multiplier) * 100).toFixed(1)}%)`}</span>
+                    <span>{t('Actual multiplier vs official price')}</span>
+                    <span>{multiplier}</span>
                   </>
                 )}
               </div>
@@ -325,6 +421,7 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
           {breakdown ? (
             <CostReferenceTooltip
               breakdown={breakdown}
+              usage={props.usage}
               adminBreakdown={props.other.admin_info?.acu_cost_breakdown}
             />
           ) : null}
