@@ -14,10 +14,11 @@ import (
 )
 
 type runtimeMediaPricing struct {
-	Unit          string   `json:"unit"`
-	OutputCNY     float64  `json:"output_cny"`
-	InputCNY      *float64 `json:"input_cny_per_million,omitempty"`
-	TextOutputCNY *float64 `json:"text_output_cny_per_million,omitempty"`
+	Unit          string                 `json:"unit"`
+	OutputCNY     float64                `json:"output_cny"`
+	InputCNY      *float64               `json:"input_cny_per_million,omitempty"`
+	TextOutputCNY *float64               `json:"text_output_cny_per_million,omitempty"`
+	Official      *runtimeMediaReference `json:"official_reference,omitempty"`
 }
 
 func runtimeMediaPrice(item model.Pricing, usable map[string]string, ratios map[string]float64) *runtimeMediaPricing {
@@ -59,6 +60,7 @@ func runtimeMediaPrice(item model.Pricing, usable map[string]string, ratios map[
 			return nil
 		}
 		price := &runtimeMediaPricing{Unit: "million_image_tokens", OutputCNY: *outputCNY}
+		price.Official = officialRuntimeMediaReference(item.ModelName, price.Unit)
 		if rate, ok := rates["p"]; ok {
 			price.InputCNY = toCNY(rate)
 		}
@@ -78,7 +80,7 @@ func runtimeMediaPrice(item model.Pricing, usable map[string]string, ratios map[
 	if outputCNY == nil {
 		return nil
 	}
-	return &runtimeMediaPricing{Unit: unit, OutputCNY: *outputCNY}
+	return &runtimeMediaPricing{Unit: unit, OutputCNY: *outputCNY, Official: officialRuntimeMediaReference(item.ModelName, unit)}
 }
 
 // Only publish rates from a single linear tier. Conditional/request-dependent
