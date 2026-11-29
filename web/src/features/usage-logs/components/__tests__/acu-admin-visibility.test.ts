@@ -14,6 +14,23 @@ const usageApiSource = readFileSync(
   new URL('../../api.ts', import.meta.url),
   'utf8'
 )
+
+test('supplier balance reads and writes are restricted to root, with tab-local polling', () => {
+  assert.equal(
+    [
+      ...routerSource.matchAll(
+        /logRoute\.(GET|PUT)\("\/acu-channel-monitor\/supplier-balances", middleware\.RootAuth\(\)/g
+      ),
+    ].length,
+    2
+  )
+  assert.match(monitorSource, /\{isRoot && \(\s*<TabsTrigger value='suppliers'/)
+  assert.match(
+    monitorSource,
+    /activeTab === 'suppliers' && \([\s\S]{0,180}<ACUSupplierBalances/
+  )
+  assert.match(monitorSource, /enabled: activeTab !== 'suppliers'/)
+})
 const timelineSource = readFileSync(
   new URL('../acu-work-timeline.tsx', import.meta.url),
   'utf8'
@@ -111,7 +128,7 @@ test('global Profile routing controls are admin-visible while Probe actions rema
   assert.match(monitorSource, /globalProfileActions=\{globalProfileActions\}/)
   assert.match(
     routerSource,
-    /adminOptionRoute\.Use\(middleware\.AdminAuth\(\)\)[\s\S]{0,220}GET\("\/acu-routing-policy"[\s\S]{0,120}PUT\("\/acu-routing-policy\/profile"/
+    /adminOptionRoute\.Use\(middleware\.AdminAuth\(\)\)\s*\{[^}]*adminOptionRoute\.PUT\("\/acu-routing-policy\/profile"/
   )
   assert.match(routerSource, /optionRoute\.Use\(middleware\.RootAuth\(\)\)/)
   assert.match(

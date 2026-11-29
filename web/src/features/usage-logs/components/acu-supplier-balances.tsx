@@ -1,0 +1,491 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ExternalLink, Pencil, Plus, RefreshCw, Wallet } from 'lucide-react'
+import { useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { api } from '@/lib/api'
+
+import { ACUSupplierEconomics } from './acu-supplier-economics'
+
+type WalletRow = {
+  id: string
+  name: string
+  website: string
+  balanceCredits: string | null
+  lowBalanceCredits: string
+  spentCredits: string
+  spentCny: string
+  calibratedAt: string | null
+  lastDebitAt: string | null
+  calibrationDeltaCredits: string | null
+}
+
+type SupplierData = {
+  wallets: WalletRow[]
+  channels: {
+    id: string
+    name: string
+    endpoints: string[]
+    walletId: string | null
+    minMultiplier: string | null
+    maxMultiplier: string | null
+  }[]
+}
+
+type Edit =
+  | {
+      action: 'save'
+      id?: string
+      name: string
+      website: string
+      lowBalanceCredits: string
+    }
+  | { action: 'calibrate'; id: string; balanceCredits: string }
+  | {
+      action: 'statement'
+      id: string
+      day: string
+      kind: string
+      model: string
+      debitCny: string
+    }
+
+type Change =
+  | Edit
+  | { action: 'bind'; channelId: string; walletId: string | null }
+const endpoint = '/api/log/acu-channel-monitor/supplier-balances'
+const queryKey = ['acu-supplier-balances']
+
+export function ACUSupplierBalances() {
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+  const fieldId = useId()
+  const [edit, setEdit] = useState<Edit>()
+  const query = useQuery({
+    queryKey,
+    queryFn: async () => {
+      const { data } = await api.get<{ success: boolean; data: SupplierData }>(
+        endpoint
+      )
+      if (!data.success) throw new Error('Supplier balances unavailable')
+      return data.data
+    },
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  })
+  const mutation = useMutation({
+    mutationFn: async (change: Change) => {
+      const { data } = await api.put<{ success: boolean }>(endpoint, change)
+      if (!data.success) throw new Error('Supplier wallet update failed')
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey })
+      await queryClient.invalidateQueries({
+        queryKey: ['acu-supplier-economics'],
+      })
+      setEdit(undefined)
+    },
+    onError: () =>
+      toast.error(t('Could not update supplier balance settings.')),
+  })
+  const date = (value: string | null) =>
+    value ? new Date(value).toLocaleString(i18n.resolvedLanguage) : '—'
+  const amount = (value: string | null) =>
+    value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
+  const wallets = query.data?.wallets ?? []
+  let dialogTitle = t('Add supplier')
+  if (edit?.action === 'calibrate') dialogTitle = t('Calibrate balance')
+  else if (edit?.action === 'statement') {
+    dialogTitle = t('Record supplier debit')
+  } else if (edit?.id) dialogTitle = t('Edit supplier')
+  return (
+    <section className='min-w-0 space-y-4'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h3 className='text-sm font-semibold'>{t('Supplier balances')}</h3>
+        <div className='flex gap-2'>
+          <Button
+            variant='outline'
+            size='icon'
+            aria-label={t('Refresh')}
+            title={t('Refresh')}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw />
+          </Button>
+          <Button
+            size='sm'
+            onClick={() =>
+              setEdit({
+                action: 'save',
+                name: '',
+                website: '',
+                lowBalanceCredits: '0',
+              })
+            }
+          >
+            <Plus />
+            {t('Add supplier')}
+          </Button>
+        </div>
+      </div>
+      {query.isPending && <p role='status'>{t('Loading')}</p>}
+      <ACUSupplierEconomics />
+      {query.isError && (
+        <p role='alert' className='text-destructive text-sm'>
+          {t('Could not load supplier balances.')}
+        </p>
+      )}
+      {query.data && (
+        <>
+          <div className='overflow-x-auto rounded-md border'>
+            <table className='w-full min-w-[760px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
+              <thead className='bg-muted/50'>
+                <tr>
+                  {[
+                    'Supplier',
+                    'Estimated balance (credits)',
+                    'Spend since calibration (credits / CNY)',
+                    'Calibration difference (credits)',
+                    'Last calibrated',
+                    'Last deduction',
+                    'Actions',
+                  ].map((label) => (
+                    <th key={label} scope='col'>
+                      {t(label)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className='divide-y'>
+                {wallets.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className='text-muted-foreground'>
+                      {t('No suppliers configured')}
+                    </td>
+                  </tr>
+                )}
+                {wallets.map((wallet) => (
+                  <tr key={wallet.id}>
+                    <td>
+                      <div className='max-w-52 font-medium break-all'>
+                        {wallet.name}
+                      </div>
+                      <a
+                        className='text-muted-foreground inline-flex items-center gap-1 text-xs underline'
+                        href={wallet.website}
+                        target='_blank'
+                        rel='noreferrer'
+                      >
+                        {t('Official website')}
+                        <ExternalLink className='size-3' />
+                      </a>
+                    </td>
+                    <td
+                      className={
+                        wallet.balanceCredits !== null &&
+                        Number(wallet.balanceCredits) <=
+                          Number(wallet.lowBalanceCredits)
+                          ? 'text-destructive font-semibold tabular-nums'
+                          : 'tabular-nums'
+                      }
+                    >
+                      {wallet.balanceCredits === null
+                        ? t('Not calibrated')
+                        : amount(wallet.balanceCredits)}
+                      {wallet.balanceCredits !== null &&
+                        Number(wallet.balanceCredits) <=
+                          Number(wallet.lowBalanceCredits) && (
+                          <div className='text-xs'>{t('Low balance')}</div>
+                        )}
+                    </td>
+                    <td className='tabular-nums'>
+                      {amount(wallet.spentCredits)} / ¥{amount(wallet.spentCny)}
+                    </td>
+                    <td className='tabular-nums'>
+                      {amount(wallet.calibrationDeltaCredits)}
+                    </td>
+                    <td>{date(wallet.calibratedAt)}</td>
+                    <td>{date(wallet.lastDebitAt)}</td>
+                    <td>
+                      <div className='flex gap-1'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() =>
+                            setEdit({
+                              action: 'calibrate',
+                              id: wallet.id,
+                              balanceCredits: '',
+                            })
+                          }
+                        >
+                          <Wallet />
+                          {t('Calibrate balance')}
+                        </Button>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() =>
+                            setEdit({
+                              action: 'statement',
+                              id: wallet.id,
+                              day: new Date(Date.now() - 86400000)
+                                .toISOString()
+                                .slice(0, 10),
+                              kind: 'model',
+                              model: '',
+                              debitCny: '',
+                            })
+                          }
+                        >
+                          {t('Record supplier debit')}
+                        </Button>
+                        <Button
+                          size='icon'
+                          variant='ghost'
+                          aria-label={`${t('Edit')} ${wallet.name}`}
+                          title={t('Edit')}
+                          onClick={() =>
+                            setEdit({
+                              action: 'save',
+                              id: wallet.id,
+                              name: wallet.name,
+                              website: wallet.website,
+                              lowBalanceCredits: wallet.lowBalanceCredits,
+                            })
+                          }
+                        >
+                          <Pencil />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <h3 className='text-sm font-semibold'>{t('Channel bindings')}</h3>
+          <div className='overflow-x-auto rounded-md border'>
+            <table className='w-full min-w-[580px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
+              <thead className='bg-muted/50'>
+                <tr>
+                  {[
+                    'Channel',
+                    'API endpoints',
+                    'Upstream multiplier',
+                    'Supplier',
+                  ].map((label) => (
+                    <th key={label} scope='col'>
+                      {t(label)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className='divide-y'>
+                {query.data.channels.map((channel) => (
+                  <tr key={channel.id}>
+                    <td className='max-w-64 break-all'>
+                      {channel.name}
+                      <div className='text-muted-foreground text-xs'>
+                        {channel.id}
+                      </div>
+                    </td>
+                    <td className='max-w-72 break-all'>
+                      {channel.endpoints.map((url) => (
+                        <div key={url}>{url}</div>
+                      ))}
+                    </td>
+                    <td className='tabular-nums'>
+                      {channel.minMultiplier === null
+                        ? '—'
+                        : `${amount(channel.minMultiplier)}×${channel.minMultiplier === channel.maxMultiplier ? '' : ` – ${amount(channel.maxMultiplier)}×`}`}
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`${t('Supplier')} ${channel.id}`}
+                        className='bg-background max-w-48 rounded-md border p-1.5'
+                        value={channel.walletId ?? ''}
+                        disabled={wallets.length === 0 || mutation.isPending}
+                        onChange={(event) =>
+                          mutation.mutate({
+                            action: 'bind',
+                            channelId: channel.id,
+                            walletId: event.target.value || null,
+                          })
+                        }
+                      >
+                        <option value=''>{t('Unbound')}</option>
+                        {wallets.map((wallet) => (
+                          <option key={wallet.id} value={wallet.id}>
+                            {wallet.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <Dialog
+        open={!!edit}
+        onOpenChange={(open) => {
+          if (!open && !mutation.isPending) setEdit(undefined)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{dialogTitle}</DialogTitle>
+          </DialogHeader>
+          {edit && (
+            <form
+              className='space-y-3'
+              onSubmit={(event) => {
+                event.preventDefault()
+                mutation.mutate(edit)
+              }}
+            >
+              {edit.action === 'save' && (
+                <>
+                  <Label htmlFor={`${fieldId}-name`}>
+                    {t('Supplier name')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-name`}
+                    required
+                    maxLength={120}
+                    value={edit.name}
+                    onChange={(event) =>
+                      setEdit({ ...edit, name: event.target.value })
+                    }
+                  />
+                  <Label htmlFor={`${fieldId}-website`}>
+                    {t('Official website')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-website`}
+                    required
+                    type='url'
+                    pattern='https://.*'
+                    maxLength={300}
+                    value={edit.website}
+                    onChange={(event) =>
+                      setEdit({ ...edit, website: event.target.value })
+                    }
+                  />
+                  <Label htmlFor={`${fieldId}-threshold`}>
+                    {t('Low balance threshold (credits)')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-threshold`}
+                    required
+                    inputMode='decimal'
+                    pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
+                    value={edit.lowBalanceCredits}
+                    onChange={(event) =>
+                      setEdit({
+                        ...edit,
+                        lowBalanceCredits: event.target.value,
+                      })
+                    }
+                  />
+                </>
+              )}
+              {edit.action === 'statement' && (
+                <>
+                  <Label htmlFor={`${fieldId}-day`}>
+                    {t('Statement day (UTC)')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-day`}
+                    type='date'
+                    required
+                    value={edit.day}
+                    onChange={(event) =>
+                      setEdit({ ...edit, day: event.target.value })
+                    }
+                  />
+                  <Label htmlFor={`${fieldId}-kind`}>{t('Category')}</Label>
+                  <select
+                    id={`${fieldId}-kind`}
+                    className='bg-background block w-full rounded-md border p-2'
+                    value={edit.kind}
+                    onChange={(event) =>
+                      setEdit({ ...edit, kind: event.target.value })
+                    }
+                  >
+                    <option value='model'>{t('Model')}</option>
+                    <option value='judge'>Judge</option>
+                    <option value='private'>Private ACU</option>
+                    <option value='probe'>{t('Probe')}</option>
+                    <option value='image'>{t('Image')}</option>
+                    <option value='video'>{t('Video')}</option>
+                  </select>
+                  <Label htmlFor={`${fieldId}-model`}>{t('Model ID')}</Label>
+                  <Input
+                    id={`${fieldId}-model`}
+                    required
+                    maxLength={200}
+                    value={edit.model}
+                    onChange={(event) =>
+                      setEdit({ ...edit, model: event.target.value })
+                    }
+                  />
+                  <Label htmlFor={`${fieldId}-debit`}>
+                    {t('Daily supplier debit (CNY)')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-debit`}
+                    required
+                    inputMode='decimal'
+                    pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
+                    value={edit.debitCny}
+                    onChange={(event) =>
+                      setEdit({ ...edit, debitCny: event.target.value })
+                    }
+                  />
+                </>
+              )}
+              {edit.action === 'calibrate' && (
+                <>
+                  <Label htmlFor={`${fieldId}-credits`}>
+                    {t('Observed balance (credits)')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-credits`}
+                    required
+                    inputMode='decimal'
+                    pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
+                    value={edit.balanceCredits}
+                    onChange={(event) =>
+                      setEdit({ ...edit, balanceCredits: event.target.value })
+                    }
+                  />
+                </>
+              )}
+              <DialogFooter>
+                <Button type='submit' disabled={mutation.isPending}>
+                  {t('Save')}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </section>
+  )
+}

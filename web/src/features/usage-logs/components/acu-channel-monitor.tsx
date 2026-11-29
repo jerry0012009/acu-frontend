@@ -16,7 +16,7 @@ import {
   X,
   RefreshCw,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -85,6 +85,11 @@ import { ACUProfileProbeInspector } from './acu-profile-probe-inspector'
 import { ACUVeridropInspector } from './acu-veridrop-inspector'
 
 const MONITOR_REFRESH_MS = 30 * 60_000
+const ACUSupplierBalances = lazy(() =>
+  import('./acu-supplier-balances').then(({ ACUSupplierBalances }) => ({
+    default: ACUSupplierBalances,
+  }))
+)
 
 type ProbeInspectorState = {
   profile: ACUChannelMonitorProfile
@@ -314,6 +319,7 @@ export function ACUChannelMonitor(
       ),
     staleTime: MONITOR_REFRESH_MS,
     gcTime: MONITOR_REFRESH_MS,
+    enabled: activeTab !== 'suppliers',
     refetchInterval: MONITOR_REFRESH_MS,
   })
   const apiKeysQuery = useQuery({
@@ -915,14 +921,16 @@ export function ACUChannelMonitor(
             )}
           </p>
         </div>
-        <Button
-          variant='outline'
-          size='icon'
-          title={t('Refresh')}
-          onClick={() => void query.refetch()}
-        >
-          <RefreshCw className='size-4' />
-        </Button>
+        {activeTab !== 'suppliers' && (
+          <Button
+            variant='outline'
+            size='icon'
+            title={t('Refresh')}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw className='size-4' />
+          </Button>
+        )}
       </div>
       {isRoot && (
         <details className='border-y px-3 py-2 text-xs'>
@@ -1213,6 +1221,9 @@ export function ACUChannelMonitor(
                 </TabsTrigger>
                 <TabsTrigger value='models'>{t('Model pool')}</TabsTrigger>
                 {isRoot && (
+                  <TabsTrigger value='suppliers'>{t('Supplier balances')}</TabsTrigger>
+                )}
+                {isRoot && (
                   <TabsTrigger value='routing'>
                     {t('Router configuration')}
                   </TabsTrigger>
@@ -1457,6 +1468,15 @@ export function ACUChannelMonitor(
             )}
           />
         </TabsContent>
+        {isRoot && (
+          <TabsContent value='suppliers' className='min-w-0'>
+            {activeTab === 'suppliers' && (
+              <Suspense fallback={<p role='status'>{t('Loading')}</p>}>
+                <ACUSupplierBalances />
+              </Suspense>
+            )}
+          </TabsContent>
+        )}
         {isRoot && (
           <TabsContent value='routing' className='min-w-0'>
             {activeTab === 'routing' && (

@@ -1,0 +1,28 @@
+package model
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestACUMediaEconomicsNetsAdjustmentsAndExcludesRouterSettlement(t *testing.T) {
+	db := setupLogStatTestDB(t)
+	now := time.Now().UTC().Truncate(24*time.Hour).Unix() - 1
+	require.NoError(t, db.Create(&[]Log{
+		{Type: LogTypeConsume, ModelName: "gpt-image-2", CreatedAt: now, Quota: 100, Other: `{}`},
+		{Type: LogTypeConsume, ModelName: "gpt-image-2", CreatedAt: now, Quota: 99, Other: `{"acu_logical_request_id":"req"}`},
+		{Type: LogTypeConsume, ModelName: "doubao-seedance-2.5", CreatedAt: now, Quota: 400, Other: `{"is_task":true}`},
+		{Type: LogTypeConsume, ModelName: "doubao-seedance-2.5", CreatedAt: now, Quota: 20, Other: `{"actual_quota":420}`},
+		{Type: LogTypeRefund, ModelName: "doubao-seedance-2.5", CreatedAt: now, Quota: 60, Other: `{}`},
+		{Type: LogTypeConsume, ModelName: "gpt-image-2", CreatedAt: now - 8*86400, Quota: 99, Other: `{}`},
+	}).Error)
+	rows, err := ACUMediaEconomics(context.Background(), 7)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []ACUMediaEconomicsRow{
+		{Kind: "image", Model: "gpt-image-2", Calls: 1, Quota: 100},
+		{Kind: "video", Model: "doubao-seedance-2.5", Calls: 1, Quota: 360},
+	}, rows)
+}
