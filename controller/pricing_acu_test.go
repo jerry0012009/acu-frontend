@@ -80,6 +80,12 @@ func TestPricingViewsHideRetiredRowsAndStaleMediaAbilities(t *testing.T) {
 				require.True(t, ok)
 				require.InDelta(t, base*ratio_setting.GetGroupRatio("default")*operation_setting.USDExchangeRate, row.OutputCNY, 1e-10)
 			}
+			video := mediaRows["grok-imagine-video"].Official
+			require.NotNil(t, video)
+			require.Equal(t, "second", video.Unit)
+			require.Equal(t, "video_480p", video.Basis)
+			require.Equal(t, 0.05, video.OutputUSD)
+			require.Nil(t, mediaRows["gpt-image-2"].Official, "no reference published for an unreviewed catalog row")
 		}
 	}
 }
@@ -98,6 +104,9 @@ func TestRuntimeImagePricingUsesConfiguredTokenDimensions(t *testing.T) {
 	require.InDelta(t, 6*operation_setting.USDExchangeRate, price.OutputCNY, 1e-10)
 	require.InDelta(t, operation_setting.USDExchangeRate, *price.InputCNY, 1e-10)
 	require.Zero(t, *price.TextOutputCNY)
+	require.NotNil(t, price.Official)
+	require.Equal(t, "million_image_tokens", price.Official.Unit)
+	require.Equal(t, float64(120), price.Official.OutputUSD)
 	item.BillingExpr = `len > 1000 ? tier("long", img_o * 5) : tier("short", img_o * 3)`
 	require.Nil(t, runtimeMediaPrice(item, usable, ratios))
 }
