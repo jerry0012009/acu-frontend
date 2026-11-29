@@ -106,10 +106,18 @@ func GetPricing(c *gin.Context) {
 			Payable        *model.PricingPayable   `json:"payable,omitempty"`
 			Reference      *model.PricingReference `json:"reference,omitempty"`
 			PricingVersion string                  `json:"pricing_version,omitempty"`
+			Media          *runtimeMediaPricing    `json:"media_pricing,omitempty"`
 		}
 		rows := make([]runtimePrice, 0, len(pricing))
 		for _, item := range pricing {
-			rows = append(rows, runtimePrice{item.ModelName, item.DisplayName, item.Payable, item.Reference, item.PricingVersion})
+			rows = append(rows, runtimePrice{
+				ModelName:      item.ModelName,
+				DisplayName:    item.DisplayName,
+				Payable:        item.Payable,
+				Reference:      item.Reference,
+				PricingVersion: item.PricingVersion,
+				Media:          runtimeMediaPrice(item, usableGroup, groupRatio),
+			})
 		}
 		c.JSON(200, gin.H{"success": true, "data": rows})
 		return
