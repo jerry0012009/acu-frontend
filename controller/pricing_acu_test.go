@@ -9,12 +9,17 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
 func TestPricingViewsHideRetiredRowsAndStaleMediaAbilities(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
+	previousPrices := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices)) })
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-2":0.01,"grok-imagine-video":0.02}`))
 	model.InvalidatePricingCache()
 	t.Cleanup(model.InvalidatePricingCache)
 	previousOptions := common.OptionMap
@@ -23,10 +28,11 @@ func TestPricingViewsHideRetiredRowsAndStaleMediaAbilities(t *testing.T) {
 		"ACUGlobalRoutingPolicy": `{"modelPolicy":"all_routing_eligible","modelAccess":{"disabled-fixture":"disabled"}}`,
 	}
 	require.NoError(t, db.Create(&model.Channel{Id: 41, Type: constant.ChannelTypeOpenAI,
-		Name: "media", Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-image-1,gpt-image-2"}).Error)
+		Name: "media", Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-image-1,gpt-image-2,grok-imagine-video"}).Error)
 	require.NoError(t, db.Create(&[]model.Ability{
 		{Group: "default", Model: "gpt-image-1", ChannelId: 41, Enabled: true},
 		{Group: "default", Model: "gpt-image-2", ChannelId: 41, Enabled: true},
+		{Group: "default", Model: "grok-imagine-video", ChannelId: 41, Enabled: true},
 	}).Error)
 	require.NotEmpty(t, model.GetPricing())
 	// Simulate a worker that still has the old price row in memory.
@@ -49,7 +55,51 @@ func TestPricingViewsHideRetiredRowsAndStaleMediaAbilities(t *testing.T) {
 		require.Contains(t, response.Body.String(), "gpt-image-2")
 		require.NotContains(t, response.Body.String(), "disabled-fixture")
 		require.NotContains(t, response.Body.String(), "gpt-image-1")
+		if path == "/api/pricing?view=runtime" {
+			var result struct {
+				Data []struct {
+					Name    string                `json:"model_name"`
+					Media   *runtimeMediaPricing  `json:"media_pricing"`
+					Payable *model.PricingPayable `json:"payable"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			mediaRows := map[string]*runtimeMediaPricing{}
+			for _, row := range result.Data {
+				if row.Media != nil {
+					require.Nil(t, row.Payable, "media units must not be emitted as token prices")
+					mediaRows[row.Name] = row.Media
+				}
+			}
+			require.Len(t, mediaRows, 2)
+			for name, unit := range map[string]string{"gpt-image-2": "image", "grok-imagine-video": "second"} {
+				row := mediaRows[name]
+				require.NotNil(t, row)
+				require.Equal(t, unit, row.Unit)
+				base, ok := ratio_setting.GetModelPrice(name, false)
+				require.True(t, ok)
+				require.InDelta(t, base*ratio_setting.GetGroupRatio("default")*operation_setting.USDExchangeRate, row.OutputCNY, 1e-10)
+			}
+		}
 	}
+}
+
+func TestRuntimeImagePricingUsesConfiguredTokenDimensions(t *testing.T) {
+	item := model.Pricing{ModelName: "gemini-3-pro-image", BillingMode: "tiered_expr",
+		BillingExpr: `v1:tier("image", p * 0.5 + c * 0 + img_o * 3)`, EnableGroup: []string{"default", "private"},
+		SupportedEndpointTypes: []constant.EndpointType{constant.EndpointTypeImageGeneration}}
+	usable := map[string]string{"default": "Default"}
+	ratios := map[string]float64{"default": 2, "private": 0.5}
+	price := runtimeMediaPrice(item, usable, ratios)
+	require.NotNil(t, price)
+	require.Equal(t, "million_image_tokens", price.Unit)
+	require.NotNil(t, price.InputCNY)
+	require.NotNil(t, price.TextOutputCNY)
+	require.InDelta(t, 6*operation_setting.USDExchangeRate, price.OutputCNY, 1e-10)
+	require.InDelta(t, operation_setting.USDExchangeRate, *price.InputCNY, 1e-10)
+	require.Zero(t, *price.TextOutputCNY)
+	item.BillingExpr = `len > 1000 ? tier("long", img_o * 5) : tier("short", img_o * 3)`
+	require.Nil(t, runtimeMediaPrice(item, usable, ratios))
 }
 
 func TestPublicPricingOmitsCarbonWithoutRemovingInternalCatalog(t *testing.T) {
