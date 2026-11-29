@@ -207,6 +207,7 @@ export interface AcuCostBreakdown {
   retail_input_accounting_mode?: string
   retail_cache_creation_input_tokens?: string
   retail_reference_amount_cny?: string
+  retail_unbillable_reason?: string
   retail_reference_prices?: {
     inputPricePerMillion: number
     outputPricePerMillion: number

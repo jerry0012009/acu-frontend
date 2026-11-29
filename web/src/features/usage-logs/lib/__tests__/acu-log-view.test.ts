@@ -9,7 +9,65 @@ import {
   acuPriceComparisonRows,
   acuResolvedReasoningEffort,
   acuSuccessfulAttempt,
+  frozenOfficialPriceComparison,
 } from '../acu-log-view'
+
+test('Neon compares the settled yuan amount with the version-matched official tariff on every protocol', () => {
+  const model = {
+    model_name: 'gemini-4-neon',
+    pricing_version: 'book-v1',
+    reference: {
+      source_type: 'official',
+      input_cny_per_million: 20.22,
+      output_cny_per_million: 101.1,
+    },
+  } as PricingModel
+  const bill = {
+    retail_price_version: 'book-v1',
+    retail_model_id: 'gemini-4-neon',
+    retail_reference_type: 'platform',
+    retail_model_multiplier: '2.5',
+    retail_reference_amount_cny: '0.162228',
+    retail_cache_creation_input_tokens: '0',
+    retail_input_accounting_mode: 'excludes_cached',
+    user_charge_cny: '0.4055700000',
+  }
+  const usage = { input: 47121, cached: 0, output: 1391 }
+  for (const protocol of [
+    'gemini',
+    'chat_completions',
+    'responses',
+    'messages',
+  ]) {
+    const comparison = frozenOfficialPriceComparison(
+      { ...bill, protocol },
+      model,
+      usage
+    )
+    assert.equal(comparison?.amount.toFixed(8), '1.09341672')
+    assert.equal(comparison?.multiplier.toFixed(3), '0.371')
+  }
+  assert.equal(
+    frozenOfficialPriceComparison(
+      bill,
+      { ...model, pricing_version: 'book-v2' },
+      usage
+    ),
+    undefined
+  )
+  assert.equal(
+    frozenOfficialPriceComparison(bill, model, { ...usage, cached: 1 }),
+    undefined
+  )
+  assert.equal(
+    frozenOfficialPriceComparison({
+      ...bill,
+      retail_reference_type: 'official',
+      retail_reference_amount_cny: '8.1114',
+    })?.multiplier.toFixed(3),
+    '0.050'
+  )
+})
 
 const other: LogOtherData = {
   reasoning_effort: 'medium',

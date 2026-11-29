@@ -55,6 +55,7 @@ import {
   acuPriceComparisonRows,
   acuResolvedReasoningEffort,
   acuSuccessfulAttempt,
+  type FrozenComparisonUsage,
 } from '../../lib/acu-log-view'
 import { formatExactDecimal } from '../../lib/decimal-format'
 import {
@@ -79,6 +80,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { FrozenCostReference, OfficialBillReference } from '../log-cost-display'
 import { ACUSessionTracePanel } from './acu-session-trace'
 import {
   isFinalizedAcuUsageLog,
@@ -418,91 +420,23 @@ export function AcuPricingDetails(props: {
   breakdown: NonNullable<LogOtherData['acu_cost_breakdown']>
   modelId: string
   isAdmin: boolean
+  usage?: FrozenComparisonUsage
 }) {
   const { t } = useTranslation()
   if (props.breakdown.retail_price_version) {
-    const snapshot = props.breakdown.retail_reference_prices
-    let referenceType = t('Unknown')
-    if (props.breakdown.retail_reference_type === 'official') {
-      referenceType = t('Official reference')
-    }
-    if (props.breakdown.retail_reference_type === 'platform') {
-      referenceType = t('Platform reference')
-    }
-    if (props.breakdown.retail_reference_type === 'openrouter') {
-      referenceType = t('OpenRouter reference')
-    }
     return (
       <DetailSection label={t('Pricing details')}>
-        <DetailRow
-          label={t('Price version')}
-          value={props.breakdown.retail_price_version}
-          mono
-        />
-        <DetailRow
-          label={t('Model multiplier')}
-          value={
-            formatExactDecimal(props.breakdown.retail_model_multiplier) != null
-              ? `${formatExactDecimal(props.breakdown.retail_model_multiplier)}x`
-              : '-'
-          }
-          mono
-        />
-        <DetailRow label={t('Reference type')} value={referenceType} />
-        <DetailRow
-          label={t('Reference currency')}
-          value={props.breakdown.retail_reference_currency ?? '-'}
-        />
-        <DetailRow
-          label={t('Reference source')}
-          value={props.breakdown.retail_reference_source ?? '-'}
-        />
-        <DetailRow
-          label={t('Reference amount (CNY)')}
-          value={`¥${formatExactDecimal(props.breakdown.retail_reference_amount_cny) ?? '-'}`}
-          mono
-        />
-        {props.breakdown.user_charge_cny != null && (
-          <DetailRow
-            label={t('Actual charge')}
-            value={`¥${formatExactDecimal(props.breakdown.user_charge_cny) ?? '-'}`}
-            mono
+        {props.usage && props.breakdown.retail_reference_type !== 'official' ? (
+          <OfficialBillReference
+            breakdown={props.breakdown}
+            usage={props.usage}
+            showSettlement={props.isAdmin}
           />
-        )}
-        <DetailRow
-          label={t('USD/CNY')}
-          value={
-            formatExactDecimal(props.breakdown.retail_fx_cny_per_usd) ?? '-'
-          }
-          mono
-        />
-        {snapshot && (
-          <>
-            <DetailRow
-              label={t('Input')}
-              value={`${formatExactDecimal(snapshot.inputPricePerMillion) ?? '-'} ${props.breakdown.retail_reference_currency ?? '-'} / M`}
-              mono
-            />
-            <DetailRow
-              label={t('Output')}
-              value={`${formatExactDecimal(snapshot.outputPricePerMillion) ?? '-'} ${props.breakdown.retail_reference_currency ?? '-'} / M`}
-              mono
-            />
-            {snapshot.cachedInputPricePerMillion != null && (
-              <DetailRow
-                label={t('Cached Input')}
-                value={`${formatExactDecimal(snapshot.cachedInputPricePerMillion) ?? '-'} ${props.breakdown.retail_reference_currency ?? '-'} / M`}
-                mono
-              />
-            )}
-            {snapshot.cacheWritePricePerMillion != null && (
-              <DetailRow
-                label={t('Cache Write')}
-                value={`${formatExactDecimal(snapshot.cacheWritePricePerMillion) ?? '-'} ${props.breakdown.retail_reference_currency ?? '-'} / M`}
-                mono
-              />
-            )}
-          </>
+        ) : (
+          <FrozenCostReference
+            breakdown={props.breakdown}
+            showSettlement={props.isAdmin}
+          />
         )}
       </DetailSection>
     )
@@ -2765,6 +2699,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
             breakdown={acuRoute}
             modelId={acuRoute.canonical_model || props.log.model_name}
             isAdmin={props.isAdmin}
+            usage={{
+              input: props.log.prompt_tokens,
+              output: props.log.completion_tokens,
+              cached: other?.cached_input_tokens,
+            }}
           />
         )}
 

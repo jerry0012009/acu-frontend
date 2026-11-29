@@ -1,5 +1,7 @@
+import { contextPricingRates } from '@/features/pricing/lib/pricing-comparison'
 import type { PricingModel } from '@/features/pricing/types'
 
+import { frozenBilledInputTokens } from '../components/dialogs/details-dialog-model'
 import type {
   AcuChannelAttempt,
   AcuCostBreakdown,
@@ -84,6 +86,88 @@ export type AcuPriceComparisonRow = {
   referenceCnyPerMillion: number
   multiplier: number
   savings: number
+}
+
+export type FrozenComparisonUsage = {
+  input: number
+  cached?: number
+  output: number
+}
+
+export function frozenOfficialPriceComparison(
+  bill: AcuCostBreakdown,
+  model?: PricingModel,
+  usage?: FrozenComparisonUsage
+): { amount: number; multiplier: number; source?: string } | undefined {
+  const amount = (value: unknown): number =>
+    (typeof value === 'number' ||
+      (typeof value === 'string' && value.trim())) &&
+    Number.isFinite(Number(value)) &&
+    Number(value) >= 0
+      ? Number(value)
+      : Number.NaN
+  const charge = amount(bill.user_charge_cny)
+  if (
+    !Number.isFinite(charge) ||
+    !bill.retail_price_version ||
+    bill.retail_unbillable_reason
+  ) {
+    return
+  }
+  let official = amount(bill.retail_reference_amount_cny)
+  let source = bill.retail_reference_source
+  if (bill.retail_reference_type !== 'official') {
+    const reference = model?.reference
+    if (
+      !usage ||
+      !model ||
+      model.model_name !== bill.retail_model_id ||
+      model.pricing_version !== bill.retail_price_version ||
+      reference?.source_type !== 'official'
+    ) {
+      return
+    }
+    const write = amount(bill.retail_cache_creation_input_tokens)
+    const cached = usage.cached ?? Number.NaN
+    const input = frozenBilledInputTokens(
+      usage.input,
+      cached,
+      bill.retail_cache_creation_input_tokens,
+      bill.retail_input_accounting_mode
+    )
+    if (
+      input == null ||
+      ![cached, write, usage.output].every(
+        (value) => Number.isSafeInteger(value) && value >= 0
+      )
+    ) {
+      return
+    }
+    const context = input + cached + write
+    if (!Number.isSafeInteger(context)) return
+    const rates = contextPricingRates(reference, context)
+    if (!rates) return
+    const dimensions = [
+      [input, rates.input_cny_per_million],
+      [cached, rates.cached_input_cny_per_million],
+      [write, rates.cache_write_cny_per_million],
+      [usage.output, rates.output_cny_per_million],
+    ] as const
+    official = dimensions.reduce(
+      (sum, [tokens, rate]) =>
+        tokens ? sum + (tokens * amount(rate)) / 1_000_000 : sum,
+      0
+    )
+    source = reference.source_name
+  }
+  const multiplier = charge / official
+  if (
+    Number.isFinite(official) &&
+    official > 0 &&
+    Number.isFinite(multiplier)
+  ) {
+    return { amount: official, multiplier, source }
+  }
 }
 
 export function acuPriceComparisonRows(

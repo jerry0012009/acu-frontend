@@ -57,6 +57,7 @@ type acuCatalogReference struct {
 	InputCNYPerMillion       float64                   `json:"inputCnyPerMillion"`
 	OutputCNYPerMillion      float64                   `json:"outputCnyPerMillion"`
 	CachedInputCNYPerMillion *float64                  `json:"cachedInputCnyPerMillion"`
+	CacheWriteCNYPerMillion  *float64                  `json:"cacheWriteCnyPerMillion"`
 	SourceType               string                    `json:"sourceType"`
 	SourceName               string                    `json:"sourceName"`
 	ObservedAt               string                    `json:"observedAt"`
@@ -73,7 +74,8 @@ func (price *acuCatalogReference) public() *model.PricingReference {
 		InputCNYPerMillion: price.InputCNYPerMillion, OutputCNYPerMillion: price.OutputCNYPerMillion,
 		CachedInputCNYPerMillion: price.CachedInputCNYPerMillion, SourceType: price.SourceType,
 		SourceName: price.SourceName, ObservedAt: price.ObservedAt, OriginalCurrency: price.OriginalCurrency,
-		FXCNYPerUSD: price.FXCNYPerUSD,
+		FXCNYPerUSD:             price.FXCNYPerUSD,
+		CacheWriteCNYPerMillion: price.CacheWriteCNYPerMillion,
 	}
 }
 
