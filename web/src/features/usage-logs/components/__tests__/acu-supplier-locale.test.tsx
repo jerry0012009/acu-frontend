@@ -47,7 +47,12 @@ for (const language of ['zhCN', 'zhTW']) {
         },
       ],
       channels: [
-        { id: 'relay-a', name: 'A', endpoints: [], walletId: 'qa' },
+        {
+          id: 'relay-a',
+          name: 'A',
+          endpoints: ['https://example.com'],
+          walletId: 'qa',
+        },
         { id: 'relay-b', name: 'B', endpoints: [], walletId: 'qa' },
       ],
     })
@@ -59,6 +64,30 @@ for (const language of ['zhCN', 'zhTW']) {
         { channelId: 'unbound', chargeCny: '0.75', missingCnySnapshots: 0 },
       ]
     )
+    client.setQueryData(
+      ['acu-supplier-period-costs', 7],
+      [
+        {
+          kind: 'private',
+          channelId: 'relay-a',
+          costCny: '1.25',
+          incomplete: '0',
+        },
+        {
+          kind: 'probe',
+          channelId: 'unbound',
+          costCny: '0.125',
+          incomplete: '0',
+        },
+        {
+          kind: 'image',
+          endpoint: 'https://example.com',
+          costCny: '0.5',
+          mediaChargeCny: '0.25',
+          incomplete: '0',
+        },
+      ]
+    )
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={client}>
@@ -68,9 +97,18 @@ for (const language of ['zhCN', 'zhTW']) {
     )
     assert.match(html, /QA dated wallet/)
     assert.match(html, /ACU user charges \(CNY\)/)
-    assert.match(html, /QA dated wallet[\s\S]*?3\.50[\s\S]*?<\/tr>/)
-    assert.match(html, /Charges without a supplier binding[\s\S]*?0\.75/)
-    assert.match(html, /Total ACU user charges[\s\S]*?4\.25/)
+    assert.match(
+      html,
+      /QA dated wallet[\s\S]*?3\.75<\/td><td[^>]*>[^<]*1\.75<\/td>/
+    )
+    assert.match(
+      html,
+      /Without a supplier binding<\/th><td[^>]*>[^<]*0\.75<\/td><td[^>]*>[^<]*0\.125/
+    )
+    assert.match(
+      html,
+      /Period total<\/th><td[^>]*>[^<]*4\.50<\/td><td[^>]*>[^<]*1\.875/
+    )
     assert.match(html, /Spend since calibration \(CNY\)/)
     assert.doesNotMatch(html, /Estimated upstream credits/)
     assert.match(html, /Historical model economics/)

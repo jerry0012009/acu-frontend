@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -22,6 +24,8 @@ type supplierEconomicsRow struct {
 	Judge          *string `json:"judge"`
 	Unknown        string  `json:"unknown"`
 	StatementDebit *string `json:"statementDebit"`
+	EstimatedCost  *string `json:"estimatedCost,omitempty"`
+	MediaFactor    *string `json:"mediaFactor,omitempty"`
 }
 
 var supplierEconomicsCache = struct {
@@ -104,28 +108,48 @@ func ACUSupplierEconomics(ctx context.Context, days int) (any, error) {
 		if err := common.DecodeJson(response.Body, &rows); err != nil {
 			return nil, err
 		}
-		media, err := model.ACUMediaEconomics(bounded, days)
+		media, err := getMediaCosts(bounded, days)
 		if err != nil {
 			return nil, err
 		}
-		if common.QuotaPerUnit <= 0 || operation_setting.USDExchangeRate <= 0 {
-			return nil, fmt.Errorf("invalid media revenue conversion")
+		type mediaTotal struct {
+			calls                 int64
+			revenue, cost, factor decimal.Decimal
 		}
+		mediaTotals := make(map[[2]string]mediaTotal)
 		for _, row := range media {
+			key := [2]string{row.Kind, row.Model}
+			total := mediaTotals[key]
+			total.calls += row.Calls
+			total.revenue = total.revenue.Add(row.Revenue)
+			total.cost = total.cost.Add(row.Cost)
+			total.factor = row.Factor
+			mediaTotals[key] = total
+		}
+		for key, total := range mediaTotals {
 			index := len(rows)
 			for i := range rows {
-				if rows[i].Kind == row.Kind && rows[i].Model == row.Model {
+				if rows[i].Kind == key[0] && rows[i].Model == key[1] {
 					index = i
 					break
 				}
 			}
 			if index == len(rows) {
-				rows = append(rows, supplierEconomicsRow{Kind: row.Kind, Model: row.Model})
+				rows = append(rows, supplierEconomicsRow{Kind: key[0], Model: key[1], Calls: "0", Revenue: "0", Unknown: "0"})
 			}
-			rows[index].Calls = fmt.Sprint(row.Calls)
-			rows[index].Revenue = fmt.Sprintf("%.10f", float64(row.Quota)/common.QuotaPerUnit*operation_setting.USDExchangeRate)
-			rows[index].Unknown = fmt.Sprint(row.Calls)
+			existingRevenue, _ := decimal.NewFromString(rows[index].Revenue)
+			existingCalls, _ := strconv.ParseInt(rows[index].Calls, 10, 64)
+			rows[index].Calls = fmt.Sprint(existingCalls + total.calls)
+			rows[index].Revenue = existingRevenue.Add(total.revenue).StringFixed(10)
+			cost, factor := total.cost.StringFixed(10), total.factor.String()
+			rows[index].EstimatedCost, rows[index].MediaFactor = &cost, &factor
 		}
+		sort.Slice(rows, func(i, j int) bool {
+			if rows[i].Kind != rows[j].Kind {
+				return rows[i].Kind < rows[j].Kind
+			}
+			return rows[i].Model < rows[j].Model
+		})
 		supplierEconomicsCache.Lock()
 		supplierEconomicsCache.entries[days] = struct {
 			until time.Time
@@ -137,7 +161,22 @@ func ACUSupplierEconomics(ctx context.Context, days int) (any, error) {
 	return result, err
 }
 
+func InvalidateACUSupplierEconomics() {
+	supplierEconomicsCache.Lock()
+	clear(supplierEconomicsCache.entries)
+	supplierEconomicsCache.Unlock()
+}
+
 func ACUSupplierBalances(ctx context.Context, method string, input map[string]any) (map[string]any, error) {
+	if method == http.MethodPut && input["action"] == "media-cost-factor" {
+		name, _ := input["model"].(string)
+		factor, _ := input["factor"].(string)
+		if err := SaveACUMediaCostFactor(name, factor); err != nil {
+			return nil, err
+		}
+		InvalidateACUSupplierEconomics()
+		return map[string]any{"saved": true}, nil
+	}
 	var body []byte
 	if method == http.MethodPut {
 		var err error
@@ -159,9 +198,7 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 		return nil, err
 	}
 	if input["action"] == "statement" {
-		supplierEconomicsCache.Lock()
-		clear(supplierEconomicsCache.entries)
-		supplierEconomicsCache.Unlock()
+		InvalidateACUSupplierEconomics()
 	}
 	return result, nil
 }

@@ -1,14 +1,32 @@
 package controller
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
+
+func ACUSupplierPeriodCosts(c *gin.Context) {
+	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
+	if err != nil || (days != 7 && days != 30) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Range must be 7 or 30 days"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 26*time.Second)
+	defer cancel()
+	rows, err := service.ACUSupplierPeriodCosts(ctx, days)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+}
 
 func ACUSupplierEconomics(c *gin.Context) {
 	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
@@ -53,7 +71,7 @@ func ACUSupplierBalances(c *gin.Context) {
 	}
 	if input != nil {
 		model.RecordOperationAuditLog(c.GetInt("id"), "Updated ACU supplier wallet", c.ClientIP(), "acu_supplier_wallet.update",
-			map[string]interface{}{"action": input["action"], "wallet_id": input["id"], "channel_id": input["channelId"], "bound_wallet_id": input["walletId"]}, auditOperatorInfo(c), nil)
+			map[string]interface{}{"action": input["action"], "wallet_id": input["id"], "channel_id": input["channelId"], "bound_wallet_id": input["walletId"], "model": input["model"], "cost_factor": input["factor"]}, auditOperatorInfo(c), nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }

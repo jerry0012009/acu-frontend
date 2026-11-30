@@ -1,8 +1,18 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
@@ -15,11 +25,33 @@ type EconomicsRow = {
   judge: string | null
   unknown: string
   statementDebit: string | null
+  estimatedCost?: string
+  mediaFactor?: string
 }
 
 export function ACUSupplierEconomics() {
   const { t, i18n } = useTranslation()
   const [days, setDays] = useState<7 | 30>()
+  const [edit, setEdit] = useState<{ model: string; factor: string }>()
+  const queryClient = useQueryClient()
+  const mutation = useMutation({
+    mutationFn: async (input: { model: string; factor: string }) => {
+      const { data } = await api.put<{ success: boolean }>(
+        '/api/log/acu-channel-monitor/supplier-balances',
+        { action: 'media-cost-factor', ...input }
+      )
+      if (!data.success) throw new Error('Could not save media cost factor')
+    },
+    onSuccess: async () => {
+      setEdit(undefined)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['acu-supplier-economics'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['acu-supplier-period-costs'],
+        }),
+      ])
+    },
+  })
   const query = useQuery({
     queryKey: ['acu-supplier-economics', days],
     enabled: days !== undefined,
@@ -53,16 +85,21 @@ export function ACUSupplierEconomics() {
     image: t('Image'),
     video: t('Video'),
   }
+  const hasCost = (row: EconomicsRow) =>
+    row.cost !== null || row.estimatedCost !== undefined
+  const periodCost = (row: EconomicsRow) =>
+    Number(row.cost) + Number(row.estimatedCost ?? 0)
   const totals = query.data?.reduce(
     (out, row) => ({
       revenue: out.revenue + Number(row.revenue),
-      cost: out.cost + Number(row.cost),
+      cost: out.cost + periodCost(row),
       comparableRevenue:
-        out.comparableRevenue + (row.cost === null ? 0 : Number(row.revenue)),
-      comparableRows: out.comparableRows + Number(row.cost !== null),
+        out.comparableRevenue + (hasCost(row) ? Number(row.revenue) : 0),
+      comparableRows: out.comparableRows + Number(hasCost(row)),
       statementTotal: out.statementTotal + Number(row.statementDebit),
       statementRows: out.statementRows + Number(row.statementDebit !== null),
-      partial: out.partial || row.cost === null || Number(row.unknown) > 0,
+      partial: out.partial || !hasCost(row) || Number(row.unknown) > 0,
+      estimated: out.estimated || row.estimatedCost !== undefined,
     }),
     {
       revenue: 0,
@@ -72,6 +109,7 @@ export function ACUSupplierEconomics() {
       statementTotal: 0,
       statementRows: 0,
       partial: false,
+      estimated: false,
     }
   )
 
@@ -120,10 +158,10 @@ export function ACUSupplierEconomics() {
                 <th scope='col'>{t('Model')}</th>
                 <th scope='col'>{t('Calls')}</th>
                 <th scope='col'>{t('Revenue')}</th>
-                <th scope='col'>{t('Recorded cost')}</th>
+                <th scope='col'>{t('Cost including estimates')}</th>
                 <th scope='col'>{t('Entered supplier debits')}</th>
                 <th scope='col'>{t('Included Judge cost')}</th>
-                <th scope='col'>{t('Margin on recorded costs')}</th>
+                <th scope='col'>{t('Margin including estimates')}</th>
                 <th scope='col'>{t('Unverified costs')}</th>
               </tr>
             </thead>
@@ -135,9 +173,29 @@ export function ACUSupplierEconomics() {
                   <td>{row.calls}</td>
                   <td>{money.format(Number(row.revenue))}</td>
                   <td>
-                    {row.cost === null
-                      ? t('Unknown')
-                      : money.format(Number(row.cost))}
+                    {hasCost(row) ? money.format(periodCost(row)) : '—'}
+                    {row.estimatedCost !== undefined &&
+                      row.mediaFactor !== undefined && (
+                        <div className='text-muted-foreground flex items-center gap-1 text-xs'>
+                          {t('Estimate')} · {row.mediaFactor}×
+                          <Button
+                            size='icon'
+                            variant='ghost'
+                            className='size-7'
+                            aria-label={`${t('Media cost factor')}: ${row.model}`}
+                            title={t('Media cost factor')}
+                            onClick={() => {
+                              mutation.reset()
+                              setEdit({
+                                model: row.model,
+                                factor: row.mediaFactor ?? '1',
+                              })
+                            }}
+                          >
+                            <Pencil />
+                          </Button>
+                        </div>
+                      )}
                   </td>
                   <td>
                     {row.statementDebit === null
@@ -150,11 +208,15 @@ export function ACUSupplierEconomics() {
                       : '—'}
                   </td>
                   <td>
-                    {row.cost === null
+                    {!hasCost(row)
                       ? '—'
-                      : money.format(Number(row.revenue) - Number(row.cost))}
+                      : money.format(Number(row.revenue) - periodCost(row))}
                   </td>
-                  <td>{row.cost === null ? t('Unknown') : row.unknown}</td>
+                  <td>
+                    {row.estimatedCost !== undefined
+                      ? t('Estimate')
+                      : row.unknown}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -176,12 +238,65 @@ export function ACUSupplierEconomics() {
                     ? money.format(totals.comparableRevenue - totals.cost)
                     : '—'}
                 </td>
-                <td>{totals.partial ? t('Partial coverage') : '—'}</td>
+                <td>
+                  {totals.partial && t('Partial coverage')}
+                  {!totals.partial && totals.estimated && t('Estimate')}
+                </td>
               </tr>
             </tfoot>
           </table>
         </div>
       )}
+      <Dialog
+        open={edit !== undefined}
+        onOpenChange={(open) => {
+          if (!open && !mutation.isPending) setEdit(undefined)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('Media cost factor')}</DialogTitle>
+          </DialogHeader>
+          {edit && (
+            <form
+              className='space-y-3'
+              onSubmit={(event) => {
+                event.preventDefault()
+                mutation.mutate(edit)
+              }}
+            >
+              <p className='text-muted-foreground text-sm break-all'>
+                {edit.model}
+              </p>
+              <Label htmlFor='media-cost-factor'>
+                {t('Media cost factor')}
+              </Label>
+              <Input
+                id='media-cost-factor'
+                type='number'
+                min='0.00000001'
+                max='10000'
+                step='0.00000001'
+                required
+                value={edit.factor}
+                onChange={(event) =>
+                  setEdit({ ...edit, factor: event.target.value })
+                }
+              />
+              {mutation.isError && (
+                <p role='alert' className='text-destructive text-sm'>
+                  {t('Could not save media cost factor.')}
+                </p>
+              )}
+              <DialogFooter>
+                <Button type='submit' disabled={mutation.isPending}>
+                  {t('Save')}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }

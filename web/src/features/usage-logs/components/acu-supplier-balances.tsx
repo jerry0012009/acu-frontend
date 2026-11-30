@@ -58,6 +58,15 @@ type SupplierUserCharge = {
   missingCnySnapshots: number
 }
 
+type SupplierPeriodCost = {
+  channelId: string
+  endpoint?: string
+  kind: 'model' | 'private' | 'judge' | 'probe' | 'image' | 'video'
+  costCny: string
+  incomplete: string
+  mediaChargeCny?: string
+}
+
 type Edit =
   | {
       action: 'save'
@@ -119,6 +128,23 @@ export function ACUSupplierBalances() {
       return data.data
     },
   })
+  const costs = useQuery({
+    queryKey: ['acu-supplier-period-costs', chargeDays],
+    staleTime: 120_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{
+        success: boolean
+        data: SupplierPeriodCost[]
+      }>('/api/log/acu-channel-monitor/supplier-period-costs', {
+        params: { days: chargeDays },
+        signal,
+        timeout: 28_000,
+      })
+      if (!data.success) throw new Error('Supplier period costs unavailable')
+      return data.data
+    },
+  })
   const mutation = useMutation({
     mutationFn: async (change: Change) => {
       const { data } = await api.put<{ success: boolean }>(endpoint, change)
@@ -149,6 +175,15 @@ export function ACUSupplierBalances() {
     query.data?.channels.map((channel) => [channel.id, channel.walletId])
   )
   const chargesByWallet = new Map<string, number>()
+  const costsByWallet = new Map<string, number>()
+  const endpointWallets = new Map<string, Set<string | null>>()
+  for (const channel of query.data?.channels ?? []) {
+    for (const endpoint of channel.endpoints) {
+      const owners = endpointWallets.get(endpoint) ?? new Set<string | null>()
+      owners.add(channel.walletId)
+      endpointWallets.set(endpoint, owners)
+    }
+  }
   let unassignedCharges = 0
   let totalCharges = 0
   let missingCnySnapshots = 0
@@ -162,6 +197,41 @@ export function ACUSupplierBalances() {
     } else {
       unassignedCharges += amount
     }
+  }
+  let totalCosts = 0
+  let unassignedCosts = 0
+  let incompleteCosts = 0
+  const costByKind = new Map<SupplierPeriodCost['kind'], number>()
+  for (const row of costs.data ?? []) {
+    const owners = row.endpoint ? endpointWallets.get(row.endpoint) : undefined
+    const wallet =
+      owners?.size === 1 ? [...owners][0] : bindings.get(row.channelId)
+    const value = Number(row.costCny)
+    totalCosts += value
+    incompleteCosts += Number(row.incomplete)
+    costByKind.set(row.kind, (costByKind.get(row.kind) ?? 0) + value)
+    if (wallet) {
+      costsByWallet.set(wallet, (costsByWallet.get(wallet) ?? 0) + value)
+    } else {
+      unassignedCosts += value
+    }
+    if (row.mediaChargeCny !== undefined && charges.data) {
+      const charge = Number(row.mediaChargeCny)
+      totalCharges += charge
+      if (wallet) {
+        chargesByWallet.set(wallet, (chargesByWallet.get(wallet) ?? 0) + charge)
+      } else {
+        unassignedCharges += charge
+      }
+    }
+  }
+  const costLabels = {
+    model: t('Model'),
+    private: 'Private ACU',
+    judge: 'Judge',
+    probe: t('Probe'),
+    image: t('Image'),
+    video: t('Video'),
   }
   const search = channelFilter.trim().toLowerCase()
   const walletNames = new Map(wallets.map((wallet) => [wallet.id, wallet.name]))
@@ -262,21 +332,29 @@ export function ACUSupplierBalances() {
             <span className='text-muted-foreground text-xs'>
               {t('ACU user charge period')} · {t('Completed UTC days')}
             </span>
-            {charges.isPending && <span role='status'>{t('Loading')}</span>}
+            {(charges.isPending || costs.isPending) && (
+              <span role='status'>{t('Loading')}</span>
+            )}
             {charges.isError && (
               <span role='alert' className='text-destructive text-sm'>
                 {t('Could not load ACU user charges.')}
               </span>
             )}
+            {costs.isError && (
+              <span role='alert' className='text-destructive text-sm'>
+                {t('Could not load supplier period costs.')}
+              </span>
+            )}
           </div>
           <div className='overflow-x-auto rounded-md border'>
-            <table className='w-full min-w-[940px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
+            <table className='w-full min-w-[1040px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
               <thead className='bg-muted/50'>
                 <tr>
                   {[
                     'Supplier',
                     'Estimated balance (CNY)',
                     'ACU user charges (CNY)',
+                    'Period supplier cost incl. estimates (CNY)',
                     'Automatically recorded spend (CNY)',
                     'Spend since calibration (CNY)',
                     'Calibration difference (CNY)',
@@ -293,7 +371,7 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {wallets.length === 0 && (
                   <tr>
-                    <td colSpan={9} className='text-muted-foreground'>
+                    <td colSpan={10} className='text-muted-foreground'>
                       {t('No suppliers configured')}
                     </td>
                   </tr>
@@ -333,6 +411,11 @@ export function ACUSupplierBalances() {
                         ? cnyFormatter.format(
                             chargesByWallet.get(wallet.id) ?? 0
                           )
+                        : '—'}
+                    </td>
+                    <td className='tabular-nums'>
+                      {costs.data
+                        ? cnyFormatter.format(costsByWallet.get(wallet.id) ?? 0)
                         : '—'}
                     </td>
                     <td className='tabular-nums'>
@@ -415,23 +498,31 @@ export function ACUSupplierBalances() {
                   </tr>
                 ))}
               </tbody>
-              {charges.data && (
+              {(charges.data || costs.data) && (
                 <tfoot className='border-t font-semibold'>
                   <tr>
                     <th scope='row' colSpan={2}>
-                      {t('Charges without a supplier binding')}
+                      {t('Without a supplier binding')}
                     </th>
                     <td className='tabular-nums'>
-                      {cnyFormatter.format(unassignedCharges)}
+                      {charges.data
+                        ? cnyFormatter.format(unassignedCharges)
+                        : '—'}
+                    </td>
+                    <td className='tabular-nums'>
+                      {costs.data ? cnyFormatter.format(unassignedCosts) : '—'}
                     </td>
                     <td colSpan={6} />
                   </tr>
                   <tr>
                     <th scope='row' colSpan={2}>
-                      {t('Total ACU user charges')}
+                      {t('Period total')}
                     </th>
                     <td className='tabular-nums'>
-                      {cnyFormatter.format(totalCharges)}
+                      {charges.data ? cnyFormatter.format(totalCharges) : '—'}
+                    </td>
+                    <td className='tabular-nums'>
+                      {costs.data ? cnyFormatter.format(totalCosts) : '—'}
                     </td>
                     <td colSpan={6} className='text-muted-foreground text-xs'>
                       {missingCnySnapshots > 0 &&
@@ -444,6 +535,22 @@ export function ACUSupplierBalances() {
               )}
             </table>
           </div>
+          {costs.data && (
+            <div className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums'>
+              {[...costByKind].map(([kind, value]) => (
+                <span key={kind}>
+                  {costLabels[kind]}: {cnyFormatter.format(value)}
+                </span>
+              ))}
+              {incompleteCosts > 0 && (
+                <span>
+                  {t('Incomplete cost records: {{count}}', {
+                    count: incompleteCosts,
+                  })}
+                </span>
+              )}
+            </div>
+          )}
           <ACUSupplierEconomics />
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <h3 className='text-sm font-semibold'>{t('Channel bindings')}</h3>
