@@ -56,6 +56,8 @@ for (const language of ['zhCN', 'zhTW']) {
       </I18nextProvider>
     )
     assert.match(html, /QA dated wallet/)
+    assert.match(html, /Spend since calibration \(CNY\)/)
+    assert.doesNotMatch(html, /Estimated upstream credits/)
     assert.match(html, /Historical model economics/)
     assert.match(
       html,

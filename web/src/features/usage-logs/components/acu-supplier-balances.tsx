@@ -31,13 +31,10 @@ type WalletRow = {
   id: string
   name: string
   website: string
-  balanceCredits: string | null
-  estimatedUpstreamCredits: string | null
   balanceCny: string | null
   lowBalanceCny: string
   spentCny: string
   totalSpentCny: string
-  creditCashCny: string | null
   calibratedAt: string | null
   lastAccountedAt: string | null
   calibrationDeltaCny: string | null
@@ -86,7 +83,6 @@ export function ACUSupplierBalances() {
   const [edit, setEdit] = useState<Edit>()
   const [channelFilter, setChannelFilter] = useState('')
   const channelFilterRef = useRef<HTMLInputElement>(null)
-  const [upstreamCredits, setUpstreamCredits] = useState('')
   const query = useQuery({
     queryKey,
     queryFn: async () => {
@@ -154,13 +150,6 @@ export function ACUSupplierBalances() {
     edit?.action === 'calibrate'
       ? wallets.find((wallet) => wallet.id === edit.id)
       : undefined
-  const convertedBalance =
-    Number(upstreamCredits) * Number(calibrationWallet?.creditCashCny)
-  const canConvert =
-    /^\d{1,12}(?:\.\d{1,10})?$/.test(upstreamCredits) &&
-    Number(calibrationWallet?.creditCashCny) > 0 &&
-    Number.isFinite(convertedBalance) &&
-    convertedBalance < 1e12
   let dialogTitle = t('Add supplier')
   if (edit?.action === 'calibrate') dialogTitle = t('Calibrate balance')
   else if (edit?.action === 'statement') {
@@ -213,6 +202,7 @@ export function ACUSupplierBalances() {
                     'Supplier',
                     'Estimated balance (CNY)',
                     'Automatically recorded spend (CNY)',
+                    'Spend since calibration (CNY)',
                     'Calibration difference (CNY)',
                     'Last calibrated',
                     'Last deduction',
@@ -227,7 +217,7 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {wallets.length === 0 && (
                   <tr>
-                    <td colSpan={7} className='text-muted-foreground'>
+                    <td colSpan={8} className='text-muted-foreground'>
                       {t('No suppliers configured')}
                     </td>
                   </tr>
@@ -258,27 +248,15 @@ export function ACUSupplierBalances() {
                       {wallet.balanceCny == null
                         ? t('Not calibrated')
                         : cash(wallet.balanceCny)}
-                      {(wallet.balanceCredits ??
-                        wallet.estimatedUpstreamCredits) != null && (
-                        <div className='text-muted-foreground text-xs'>
-                          {t('Estimated upstream credits')}:{' '}
-                          {amount(
-                            wallet.balanceCredits ??
-                              wallet.estimatedUpstreamCredits
-                          )}
-                        </div>
-                      )}
                       {isLow(wallet) && (
                         <div className='text-xs'>{t('Low balance')}</div>
                       )}
                     </td>
                     <td className='tabular-nums'>
                       {cash(wallet.totalSpentCny)}
-                      {wallet.calibratedAt && (
-                        <div className='text-muted-foreground text-xs'>
-                          {t('Since calibration')}: {cash(wallet.spentCny)}
-                        </div>
-                      )}
+                    </td>
+                    <td className='tabular-nums'>
+                      {wallet.calibratedAt ? cash(wallet.spentCny) : '—'}
                     </td>
                     <td className='tabular-nums'>
                       {cash(wallet.calibrationDeltaCny)}
@@ -291,7 +269,6 @@ export function ACUSupplierBalances() {
                           size='sm'
                           variant='outline'
                           onClick={() => {
-                            setUpstreamCredits('')
                             setEdit({
                               action: 'calibrate',
                               id: wallet.id,
@@ -559,11 +536,11 @@ export function ACUSupplierBalances() {
               )}
               {edit.action === 'calibrate' && (
                 <>
-                  <Label htmlFor={`${fieldId}-credits`}>
+                  <Label htmlFor={`${fieldId}-balance`}>
                     {t('Observed balance (CNY)')}
                   </Label>
                   <Input
-                    id={`${fieldId}-credits`}
+                    id={`${fieldId}-balance`}
                     required
                     inputMode='decimal'
                     pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
@@ -575,41 +552,6 @@ export function ACUSupplierBalances() {
                   {calibrationWallet && (
                     <div className='text-muted-foreground text-xs'>
                       {calibrationWallet.name}
-                    </div>
-                  )}
-                  {calibrationWallet?.creditCashCny && (
-                    <div className='space-y-2 border-t pt-3'>
-                      <Label htmlFor={`${fieldId}-convert`}>
-                        {t('Upstream balance (credits)')}
-                      </Label>
-                      <div className='flex flex-wrap items-center gap-2'>
-                        <Input
-                          id={`${fieldId}-convert`}
-                          className='min-w-24 flex-1'
-                          inputMode='decimal'
-                          value={upstreamCredits}
-                          onChange={(event) =>
-                            setUpstreamCredits(event.target.value.trim())
-                          }
-                        />
-                        <Button
-                          type='button'
-                          variant='outline'
-                          disabled={!canConvert}
-                          onClick={() =>
-                            setEdit({
-                              ...edit,
-                              balanceCny: convertedBalance.toFixed(10),
-                            })
-                          }
-                        >
-                          {t('Convert to CNY')}
-                        </Button>
-                      </div>
-                      <div className='text-muted-foreground text-xs'>
-                        1 {t('Upstream credit')} ={' '}
-                        {cash(calibrationWallet.creditCashCny)}
-                      </div>
                     </div>
                   )}
                 </>
