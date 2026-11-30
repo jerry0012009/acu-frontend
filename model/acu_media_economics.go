@@ -18,6 +18,10 @@ type ACUMediaEconomicsRow struct {
 	Endpoint         string
 	PricedImages     int64
 	PricedImageQuota int64
+	Seconds          float64
+	SecondQuota      int64
+	OutputTokens     int64
+	OutputTokenQuota int64
 }
 
 // Read only aggregate billing journals. Submission, adjustments and refunds
@@ -83,6 +87,17 @@ func acuMediaEconomicsForModels(ctx context.Context, since, until time.Time, mod
 		channel int
 	}
 	indexes := make(map[key]int)
+	type taskKey struct {
+		key
+		id string
+	}
+	refunds := make(map[taskKey]int64)
+	type videoBilling struct {
+		key
+		seconds float64
+		quota   int64
+	}
+	videos := make(map[taskKey]videoBilling)
 	for logs.Next() {
 		var k key
 		var kind int
@@ -98,23 +113,54 @@ func acuMediaEconomicsForModels(ctx context.Context, since, until time.Time, mod
 			rows = append(rows, ACUMediaEconomicsRow{Kind: models[k.model], Model: k.model, ChannelID: k.channel})
 		}
 		row := &rows[i]
+		var facts struct {
+			Images            int64   `json:"image_count"`
+			Seconds           float64 `json:"seconds"`
+			TaskID            string  `json:"task_id"`
+			ActualQuota       *int64  `json:"actual_quota"`
+			OutputImageTokens int64   `json:"output_image_tokens"`
+		}
+		if other != nil {
+			_ = common.UnmarshalJsonStr(*other, &facts)
+		}
+		task := taskKey{k, facts.TaskID}
+		if row.Kind == "video" && facts.TaskID != "" && (kind == LogTypeRefund || facts.ActualQuota != nil) {
+			if kind == LogTypeRefund {
+				refunds[task] -= quota
+			} else {
+				refunds[task] += quota
+			}
+		}
 		if kind == LogTypeRefund {
 			row.Quota -= quota
 			continue
 		}
 		row.Quota += quota
-		if other != nil && strings.Contains(*other, `"actual_quota"`) {
+		if facts.ActualQuota != nil {
 			continue
 		}
 		row.Calls++
-		if row.Kind == "image" && other != nil {
-			var facts struct {
-				Images int64 `json:"image_count"`
-			}
-			if common.UnmarshalJsonStr(*other, &facts) == nil && facts.Images > 0 && facts.Images <= 1024 {
+		if quota > 0 && row.Kind == "image" {
+			if facts.Images > 0 && facts.Images <= 1024 {
 				row.PricedImages += facts.Images
 				row.PricedImageQuota += quota
 			}
+			if facts.OutputImageTokens > 0 {
+				row.OutputTokens += facts.OutputImageTokens
+				row.OutputTokenQuota += quota
+			}
+		}
+		if row.Kind == "video" && facts.TaskID != "" && facts.Seconds > 0 && facts.Seconds <= 600 {
+			videos[task] = videoBilling{k, facts.Seconds, quota}
+		}
+	}
+	for task, entry := range videos {
+		row := &rows[indexes[entry.key]]
+		if net := entry.quota + refunds[task]; net > 0 {
+			row.Seconds += entry.seconds
+			row.SecondQuota += net
+		} else {
+			row.Calls--
 		}
 	}
 	return rows, logs.Err()

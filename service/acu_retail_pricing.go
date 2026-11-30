@@ -11,11 +11,19 @@ func GetACUPublishedPricing(ctx context.Context) (*http.Response, error) {
 	return acuRouterAdminRequestWithTimeout(ctx, 5*time.Second, http.MethodGet, "/internal/admin/execution-profiles/public-pricing", nil)
 }
 
-func GetACURetailPricing(ctx context.Context, days int) (map[string]interface{}, error) {
-	return acuExecutionProfileRequestWithTimeout(ctx, 60*time.Second, http.MethodGet, "/internal/admin/execution-profiles/retail-pricing?days="+strconv.Itoa(days), nil)
+func GetACURetailPricing(ctx context.Context, days int, view string) (map[string]interface{}, error) {
+	path := "/internal/admin/execution-profiles/retail-pricing?days=" + strconv.Itoa(days)
+	if view == "paid" || view == "editor" {
+		path += "&view=" + view
+	}
+	return acuExecutionProfileRequestWithTimeout(ctx, 35*time.Second, http.MethodGet, path, nil)
 }
 
-func PreviewACURetailPricing(ctx context.Context, input map[string]interface{}, actor string) (map[string]interface{}, error) {
+func PreviewACURetailPricing(ctx context.Context, input map[string]interface{}, actor, view string, days int) (map[string]interface{}, error) {
 	input["actor"] = actor
-	return acuExecutionProfileRequest(ctx, http.MethodPost, "/internal/admin/execution-profiles/retail-pricing", input)
+	path := "/internal/admin/execution-profiles/retail-pricing?days=" + strconv.Itoa(days)
+	if view == "editor" {
+		path += "&view=editor"
+	}
+	return acuExecutionProfileRequest(ctx, http.MethodPost, path, input)
 }

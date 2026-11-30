@@ -109,6 +109,14 @@ func acuRouterAdminRequestWithTimeout(
 }
 
 func GetACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scenario, probeRange, protocol string) (dto.ACUChannelMonitor, error) {
+	return getACUChannelMonitor(ctx, rangeValue, supplyStrategy, scenario, probeRange, protocol, false)
+}
+
+func GetACURetailProfileRanks(ctx context.Context) (dto.ACUChannelMonitor, error) {
+	return getACUChannelMonitor(ctx, "24h", "balanced", "standard", "48h", "all", true)
+}
+
+func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scenario, probeRange, protocol string, pricingOnly bool) (dto.ACUChannelMonitor, error) {
 	if rangeValue != "1h" && rangeValue != "6h" && rangeValue != "24h" && rangeValue != "7d" {
 		rangeValue = "24h"
 	}
@@ -130,6 +138,9 @@ func GetACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scena
 	query.Set("scenario", scenario)
 	query.Set("probeRange", probeRange)
 	query.Set("protocol", protocol)
+	if pricingOnly {
+		query.Set("view", "pricing")
+	}
 	config, err := GetACURoutingUtilityConfig()
 	if err != nil {
 		return dto.ACUChannelMonitor{}, err
@@ -176,12 +187,14 @@ func GetACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scena
 	if err := common.DecodeJson(response.Body, &result); err != nil {
 		return result, err
 	}
-	notes, err := acuProfilePublicNotes()
-	if err != nil {
-		return result, err
-	}
-	for index := range result.Profiles {
-		result.Profiles[index].PublicNote = notes[result.Profiles[index].ExecutionProfileID]
+	if !pricingOnly {
+		notes, err := acuProfilePublicNotes()
+		if err != nil {
+			return result, err
+		}
+		for index := range result.Profiles {
+			result.Profiles[index].PublicNote = notes[result.Profiles[index].ExecutionProfileID]
+		}
 	}
 	result.DefaultCandidatePreferenceScores = config.DefaultCandidatePreferenceScores
 	acuChannelMonitorCache.Lock()

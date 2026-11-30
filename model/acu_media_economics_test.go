@@ -29,3 +29,18 @@ func TestACUMediaEconomicsNetsAdjustmentsAndExcludesRouterSettlement(t *testing.
 		{Kind: "video", Model: "doubao-seedance-2.5", Calls: 1, Quota: 360},
 	}, rows)
 }
+
+func TestACUMediaEconomicsExcludesFullyRefundedVideoFromPaidUnits(t *testing.T) {
+	db := setupLogStatTestDB(t)
+	now := time.Now().UTC().Truncate(24*time.Hour).Unix() - 1
+	require.NoError(t, db.Create(&[]Log{
+		{Type: LogTypeRefund, ModelName: "grok-imagine-video", CreatedAt: now, Quota: 100, Other: `{"task_id":"refunded"}`},
+		{Type: LogTypeConsume, ModelName: "grok-imagine-video", CreatedAt: now, Quota: 100, Other: `{"task_id":"refunded","seconds":8}`},
+		{Type: LogTypeConsume, ModelName: "grok-imagine-video", CreatedAt: now, Quota: 100, Other: `{"task_id":"paid","seconds":5}`},
+		{Type: LogTypeRefund, ModelName: "grok-imagine-video", CreatedAt: now, Quota: 25, Other: `{"task_id":"paid","actual_quota":75}`},
+	}).Error)
+	until := time.Unix(now+1, 0)
+	rows, err := acuMediaEconomicsForModels(context.Background(), until.Add(-7*24*time.Hour), until, map[string]string{"grok-imagine-video": "video"})
+	require.NoError(t, err)
+	require.Equal(t, []ACUMediaEconomicsRow{{Kind: "video", Model: "grok-imagine-video", Calls: 1, Quota: 75, Seconds: 5, SecondQuota: 75}}, rows)
+}

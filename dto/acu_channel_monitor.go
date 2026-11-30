@@ -146,6 +146,7 @@ type ACUChannelMonitorProfile struct {
 	LastError                       string                   `json:"lastError"`
 	LastSuccessAt                   string                   `json:"lastSuccessAt"`
 	CooldownUntil                   string                   `json:"cooldownUntil"`
+	ActiveCooldownUntil             string                   `json:"activeCooldownUntil"`
 	RequiresFreshProbe              bool                     `json:"requiresFreshProbe"`
 	LastProbeAt                     string                   `json:"lastProbeAt"`
 	ProbeStatus                     string                   `json:"probeStatus"`

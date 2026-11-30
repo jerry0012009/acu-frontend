@@ -244,6 +244,8 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			adminOptionRoute.GET("/acu-routing-policy", controller.GetACUGlobalRoutingPolicy)
 			adminOptionRoute.GET("/acu-retail-pricing", middleware.DisableCache(), controller.GetACURetailPricing)
+			adminOptionRoute.GET("/acu-retail-profile-ranks", middleware.DisableCache(), controller.GetACURetailProfileRanks)
+			adminOptionRoute.GET("/acu-retail-media-economics", middleware.DisableCache(), controller.GetACURetailMediaEconomics)
 			adminOptionRoute.PUT("/acu-routing-policy/profile", controller.UpdateACUGlobalProfileRouting)
 		}
 		optionRoute := apiRouter.Group("/option")

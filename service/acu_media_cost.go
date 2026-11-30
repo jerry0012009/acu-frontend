@@ -34,8 +34,8 @@ var mediaJournalCache = struct {
 var mediaJournalLoads singleflight.Group
 
 func mediaJournal(ctx context.Context, days int) ([]model.ACUMediaEconomicsRow, error) {
-	if days != 7 && days != 30 {
-		return nil, errors.New("range must be 7 or 30 days")
+	if days != 7 && days != 30 && days != 90 {
+		return nil, errors.New("range must be 7, 30 or 90 days")
 	}
 	result, err, _ := mediaJournalLoads.Do(fmt.Sprint(days), func() (any, error) {
 		mediaJournalCache.Lock()
@@ -144,6 +144,40 @@ func loadMediaEconomics(ctx context.Context, days int, since, until time.Time) (
 type mediaCostRow struct {
 	model.ACUMediaEconomicsRow
 	Revenue, Cost, Factor decimal.Decimal
+}
+
+type ACURetailMediaCost struct {
+	model.ACUMediaEconomicsRow
+	Revenue, Cost, Factor, QuotaToCny decimal.Decimal
+}
+
+// Reuse the supplier journal cache, including its bounded time window.
+func GetACURetailMediaCosts(ctx context.Context, days int) ([]ACURetailMediaCost, error) {
+	rows, factors, conversion, err := loadMediaEconomics(ctx, days, time.Time{}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]ACURetailMediaCost, 0, len(rows))
+	for _, row := range rows {
+		if row.Quota <= 0 {
+			continue
+		}
+		factor, ok := factors[row.Model]
+		if !ok {
+			factor = decimal.NewFromInt(1)
+		}
+		result = append(result, ACURetailMediaCost{row, decimal.NewFromInt(row.Quota).Mul(conversion), mediaEstimate(row, conversion, factor), factor, conversion})
+	}
+	return result, nil
+}
+
+func (row ACURetailMediaCost) ComparableCost(quota int64, images int64) decimal.Decimal {
+	if quota <= 0 || quota > row.Quota {
+		return decimal.Zero
+	}
+	sample := row.ACUMediaEconomicsRow
+	sample.Quota, sample.PricedImageQuota, sample.PricedImages = quota, quota, images
+	return mediaEstimate(sample, row.QuotaToCny, row.Factor)
 }
 
 func getMediaCosts(ctx context.Context, days int) ([]mediaCostRow, error) {

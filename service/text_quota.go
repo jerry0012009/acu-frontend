@@ -540,6 +540,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if tieredBillingApplied {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
+		if billingUsage != nil && billingUsage.CompletionTokenDetails.ImageTokens > 0 {
+			other["output_image_tokens"] = billingUsage.CompletionTokenDetails.ImageTokens
+		}
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
