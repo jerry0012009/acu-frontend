@@ -73,7 +73,7 @@ func GetACURetailProfileRanks(c *gin.Context) {
 	for _, profile := range result.Profiles {
 		profiles = append(profiles, gin.H{
 			"executionProfileId": profile.ExecutionProfileID, "modelId": profile.CanonicalModel,
-			"channel": profile.Channel, "protocols": profile.ExecutableProtocols, "rank": profile.ProfileRank,
+			"channel": profile.Channel, "protocols": profile.Protocol, "rank": profile.ProfileRank,
 			"costMultiplier": profile.SupplierCostFactor, "state": profile.EffectiveState,
 			"eligibility": profile.RoutingEligibility, "cooldownUntil": profile.ActiveCooldownUntil,
 			"weight": profile.RoutingWeight,
