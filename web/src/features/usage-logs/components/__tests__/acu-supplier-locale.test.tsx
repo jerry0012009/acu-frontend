@@ -31,12 +31,19 @@ for (const language of ['zhCN', 'zhTW']) {
           name: 'QA dated wallet',
           website: 'https://example.com',
           balanceCredits: '8',
-          lowBalanceCredits: '0',
-          spentCredits: '0',
-          spentCny: '0',
+          balanceCny: '4',
+          lowBalanceCny: '0',
+          spentCny: '2',
+          totalSpentCny: '6',
           calibratedAt: '2026-11-29T12:00:00Z',
-          lastDebitAt: '2026-11-29T12:00:00Z',
-          calibrationDeltaCredits: null,
+          lastAccountedAt: '2026-11-29T12:00:00Z',
+          calibrationDeltaCny: null,
+        },
+        {
+          id: 'unknown',
+          name: 'QA uncalibrated wallet',
+          balanceCny: null,
+          totalSpentCny: '12.5',
         },
       ],
       channels: [],
@@ -50,6 +57,10 @@ for (const language of ['zhCN', 'zhTW']) {
     )
     assert.match(html, /QA dated wallet/)
     assert.match(html, /Historical model economics/)
+    assert.match(
+      html,
+      /QA uncalibrated wallet[\s\S]*Not calibrated[\s\S]*12\.50/
+    )
     client.clear()
   })
 }
