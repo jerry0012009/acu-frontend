@@ -20,7 +20,8 @@ func TestACUMediaEconomicsNetsAdjustmentsAndExcludesRouterSettlement(t *testing.
 		{Type: LogTypeRefund, ModelName: "doubao-seedance-2.5", CreatedAt: now, Quota: 60, Other: `{}`},
 		{Type: LogTypeConsume, ModelName: "gpt-image-2", CreatedAt: now - 8*86400, Quota: 99, Other: `{}`},
 	}).Error)
-	rows, err := acuMediaEconomicsForModels(context.Background(), 7, map[string]string{"gpt-image-2": "image", "doubao-seedance-2.5": "video"})
+	until := time.Unix(now+1, 0)
+	rows, err := acuMediaEconomicsForModels(context.Background(), until.Add(-7*24*time.Hour), until, map[string]string{"gpt-image-2": "image", "doubao-seedance-2.5": "video"})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []ACUMediaEconomicsRow{
 		{Kind: "image", Model: "gpt-image-2", ChannelID: 4, Calls: 1, Quota: 100, PricedImages: 2, PricedImageQuota: 100},

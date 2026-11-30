@@ -24,7 +24,6 @@ type EconomicsRow = {
   cost: string | null
   judge: string | null
   unknown: string
-  statementDebit: string | null
   estimatedCost?: string
   mediaFactor?: string
 }
@@ -96,8 +95,6 @@ export function ACUSupplierEconomics() {
       comparableRevenue:
         out.comparableRevenue + (hasCost(row) ? Number(row.revenue) : 0),
       comparableRows: out.comparableRows + Number(hasCost(row)),
-      statementTotal: out.statementTotal + Number(row.statementDebit),
-      statementRows: out.statementRows + Number(row.statementDebit !== null),
       partial: out.partial || !hasCost(row) || Number(row.unknown) > 0,
       estimated: out.estimated || row.estimatedCost !== undefined,
     }),
@@ -106,8 +103,6 @@ export function ACUSupplierEconomics() {
       cost: 0,
       comparableRevenue: 0,
       comparableRows: 0,
-      statementTotal: 0,
-      statementRows: 0,
       partial: false,
       estimated: false,
     }
@@ -159,7 +154,6 @@ export function ACUSupplierEconomics() {
                 <th scope='col'>{t('Calls')}</th>
                 <th scope='col'>{t('Revenue')}</th>
                 <th scope='col'>{t('Cost including estimates')}</th>
-                <th scope='col'>{t('Entered supplier debits')}</th>
                 <th scope='col'>{t('Included Judge cost')}</th>
                 <th scope='col'>{t('Margin including estimates')}</th>
                 <th scope='col'>{t('Unverified costs')}</th>
@@ -198,11 +192,6 @@ export function ACUSupplierEconomics() {
                       )}
                   </td>
                   <td>
-                    {row.statementDebit === null
-                      ? '—'
-                      : money.format(Number(row.statementDebit))}
-                  </td>
-                  <td>
                     {Number(row.judge) > 0
                       ? money.format(Number(row.judge))
                       : '—'}
@@ -227,11 +216,6 @@ export function ACUSupplierEconomics() {
                 </th>
                 <td>{money.format(totals.revenue)}</td>
                 <td>{money.format(totals.cost)}</td>
-                <td>
-                  {totals.statementRows > 0
-                    ? money.format(totals.statementTotal)
-                    : '—'}
-                </td>
                 <td>—</td>
                 <td>
                   {totals.comparableRows > 0

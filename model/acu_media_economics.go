@@ -23,6 +23,11 @@ type ACUMediaEconomicsRow struct {
 // Read only aggregate billing journals. Submission, adjustments and refunds
 // are separate events, but only submissions count as calls.
 func ACUMediaEconomics(ctx context.Context, days int) ([]ACUMediaEconomicsRow, error) {
+	until := time.Now().UTC().Truncate(24 * time.Hour)
+	return ACUMediaEconomicsInRange(ctx, until.AddDate(0, 0, -days), until)
+}
+
+func ACUMediaEconomicsInRange(ctx context.Context, since, until time.Time) ([]ACUMediaEconomicsRow, error) {
 	var channels []Channel
 	if err := DB.WithContext(ctx).Select("id", "models", "base_url", "type").Find(&channels).Error; err != nil {
 		return nil, err
@@ -38,7 +43,7 @@ func ACUMediaEconomics(ctx context.Context, days int) ([]ACUMediaEconomicsRow, e
 			}
 		}
 	}
-	rows, err := acuMediaEconomicsForModels(ctx, days, models)
+	rows, err := acuMediaEconomicsForModels(ctx, since, until, models)
 	endpoints := make(map[int]string, len(channels))
 	for _, channel := range channels {
 		endpoint, parseErr := url.Parse(channel.GetBaseURL())
@@ -52,7 +57,7 @@ func ACUMediaEconomics(ctx context.Context, days int) ([]ACUMediaEconomicsRow, e
 	return rows, err
 }
 
-func acuMediaEconomicsForModels(ctx context.Context, days int, models map[string]string) ([]ACUMediaEconomicsRow, error) {
+func acuMediaEconomicsForModels(ctx context.Context, since, until time.Time, models map[string]string) ([]ACUMediaEconomicsRow, error) {
 	rows := make([]ACUMediaEconomicsRow, 0)
 	if len(models) == 0 {
 		return rows, nil
@@ -61,12 +66,11 @@ func acuMediaEconomicsForModels(ctx context.Context, days int, models map[string
 	for name := range models {
 		names = append(names, name)
 	}
-	until := time.Now().UTC().Truncate(24 * time.Hour)
 	// Read only the requested media models and period; legacy metadata is text
 	// and may not be valid JSON on all supported databases.
 	logs, err := LOG_DB.WithContext(ctx).Table("logs").
 		Select("model_name, channel_id, type, quota, other").
-		Where("created_at >= ? AND created_at < ? AND type IN ?", until.AddDate(0, 0, -days).Unix(), until.Unix(), []int{LogTypeConsume, LogTypeRefund}).
+		Where("created_at >= ? AND created_at < ? AND type IN ?", since.Unix(), until.Unix(), []int{LogTypeConsume, LogTypeRefund}).
 		Where("model_name IN ?", names).
 		Where(`(other IS NULL OR other NOT LIKE '%"acu_logical_request_id"%')`).
 		Rows()

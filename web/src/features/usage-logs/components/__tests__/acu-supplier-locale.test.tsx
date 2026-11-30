@@ -31,7 +31,7 @@ for (const language of ['zhCN', 'zhTW']) {
           name: 'QA dated wallet',
           website: 'https://example.com',
           balanceCredits: '8',
-          balanceCny: '4',
+          balanceCny: '-4',
           lowBalanceCny: '0',
           spentCny: '2',
           totalSpentCny: '6',
@@ -96,7 +96,7 @@ for (const language of ['zhCN', 'zhTW']) {
       </I18nextProvider>
     )
     assert.match(html, /QA dated wallet/)
-    assert.match(html, /ACU user charges \(CNY\)/)
+    assert.match(html, /ACU user charges<\/th>/)
     assert.match(
       html,
       /QA dated wallet[\s\S]*?3\.75<\/td><td[^>]*>[^<]*1\.75<\/td>/
@@ -109,13 +109,13 @@ for (const language of ['zhCN', 'zhTW']) {
       html,
       /Period total<\/th><td[^>]*>[^<]*4\.50<\/td><td[^>]*>[^<]*1\.875/
     )
-    assert.match(html, /Spend since calibration \(CNY\)/)
+    assert.doesNotMatch(
+      html,
+      /Spend since calibration|Low balance|Record supplier debit/
+    )
     assert.doesNotMatch(html, /Estimated upstream credits/)
     assert.match(html, /Historical model economics/)
-    assert.match(
-      html,
-      /QA uncalibrated wallet[\s\S]*Not calibrated[\s\S]*12\.50/
-    )
+    assert.match(html, /QA uncalibrated wallet[\s\S]*Not calibrated/)
     client.clear()
   })
 }

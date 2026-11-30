@@ -98,16 +98,25 @@ func mediaEstimate(row model.ACUMediaEconomicsRow, quotaToCny, multiplier decima
 }
 
 type supplierPeriodCostRow struct {
-	Kind        string `json:"kind"`
-	ChannelID   string `json:"channelId"`
-	Endpoint    string `json:"endpoint,omitempty"`
-	CostCny     string `json:"costCny"`
-	Incomplete  string `json:"incomplete"`
-	MediaCharge string `json:"mediaChargeCny,omitempty"`
+	Kind           string  `json:"kind"`
+	ChannelID      string  `json:"channelId"`
+	Endpoint       string  `json:"endpoint,omitempty"`
+	CostCny        string  `json:"costCny"`
+	Incomplete     string  `json:"incomplete"`
+	MediaCharge    string  `json:"mediaChargeCny,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	MatchedCostCny *string `json:"matchedCostCny,omitempty"`
+	ReferenceCny   *string `json:"referenceCny,omitempty"`
 }
 
-func loadMediaEconomics(ctx context.Context, days int) ([]model.ACUMediaEconomicsRow, map[string]decimal.Decimal, decimal.Decimal, error) {
-	rows, err := mediaJournal(ctx, days)
+func loadMediaEconomics(ctx context.Context, days int, since, until time.Time) ([]model.ACUMediaEconomicsRow, map[string]decimal.Decimal, decimal.Decimal, error) {
+	var rows []model.ACUMediaEconomicsRow
+	var err error
+	if since.IsZero() {
+		rows, err = mediaJournal(ctx, days)
+	} else {
+		rows, err = model.ACUMediaEconomicsInRange(ctx, since, until)
+	}
 	if err != nil {
 		return nil, nil, decimal.Zero, err
 	}
@@ -138,7 +147,11 @@ type mediaCostRow struct {
 }
 
 func getMediaCosts(ctx context.Context, days int) ([]mediaCostRow, error) {
-	rows, factors, quotaToCny, err := loadMediaEconomics(ctx, days)
+	return getMediaCostsInRange(ctx, days, time.Time{}, time.Time{})
+}
+
+func getMediaCostsInRange(ctx context.Context, days int, since, until time.Time) ([]mediaCostRow, error) {
+	rows, factors, quotaToCny, err := loadMediaEconomics(ctx, days, since, until)
 	if err != nil {
 		return nil, err
 	}
@@ -154,8 +167,20 @@ func getMediaCosts(ctx context.Context, days int) ([]mediaCostRow, error) {
 }
 
 func ACUSupplierPeriodCosts(ctx context.Context, days int) ([]supplierPeriodCostRow, error) {
+	return acuSupplierCostsInRange(ctx, days, false, time.Time{}, time.Time{})
+}
+
+func acuSupplierCostsInRange(ctx context.Context, days int, models bool, since, until time.Time) ([]supplierPeriodCostRow, error) {
+	params := url.Values{"days": {fmt.Sprint(days)}}
+	if models {
+		params.Set("models", "1")
+	}
+	if !since.IsZero() {
+		params.Set("since", since.Format(time.RFC3339))
+		params.Set("until", until.Format(time.RFC3339))
+	}
 	response, err := acuRouterAdminRequestWithTimeout(ctx, supplierReportTimeout, http.MethodGet,
-		fmt.Sprintf("/internal/admin/execution-profiles/supplier-period-costs?days=%d", days), nil)
+		"/internal/admin/execution-profiles/supplier-period-costs?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -167,13 +192,13 @@ func ACUSupplierPeriodCosts(ctx context.Context, days int) ([]supplierPeriodCost
 	if err := common.DecodeJson(response.Body, &rows); err != nil {
 		return nil, err
 	}
-	media, err := getMediaCosts(ctx, days)
+	media, err := getMediaCostsInRange(ctx, days, since, until)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range media {
 		rows = append(rows, supplierPeriodCostRow{
-			Kind: row.Kind, Endpoint: row.Endpoint, CostCny: row.Cost.StringFixed(10),
+			Kind: row.Kind, Endpoint: row.Endpoint, CostCny: row.Cost.StringFixed(10), Model: row.Model,
 			Incomplete: "0", MediaCharge: row.Revenue.StringFixed(10),
 		})
 	}

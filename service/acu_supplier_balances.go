@@ -179,6 +179,11 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 	}
 	var body []byte
 	if method == http.MethodPut {
+		if input["action"] == "calibrate" {
+			if err := snapshotSupplierCalibration(ctx, input); err != nil {
+				return nil, err
+			}
+		}
 		var err error
 		body, err = common.Marshal(input)
 		if err != nil {

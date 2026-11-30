@@ -70,6 +70,7 @@ export function ACURetailPricing() {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [days, setDays] = useState(30)
+  const [modelFilter, setModelFilter] = useState('')
   const [draft, setDraft] = useState<PriceBook | null>(null)
   const [reason, setReason] = useState('')
   const [preview, setPreview] = useState<Economics | null>(null)
@@ -147,18 +148,27 @@ export function ACURetailPricing() {
     <section className='min-w-0 space-y-4'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <h2 className='text-lg font-semibold'>{t('ACU Model Multipliers')}</h2>
-        <select
-          aria-label={t('Time range')}
-          className='border-input h-9 rounded border px-2'
-          value={days}
-          onChange={(event) => setDays(Number(event.target.value))}
-        >
-          {[7, 30, 90].map((value) => (
-            <option key={value} value={value}>
-              {value} {t('days')}
-            </option>
-          ))}
-        </select>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Input
+            className='w-52'
+            aria-label={t('Filter models')}
+            placeholder={t('Filter models')}
+            value={modelFilter}
+            onChange={(event) => setModelFilter(event.target.value)}
+          />
+          <select
+            aria-label={t('Time range')}
+            className='border-input h-9 rounded border px-2'
+            value={days}
+            onChange={(event) => setDays(Number(event.target.value))}
+          >
+            {[7, 30, 90].map((value) => (
+              <option key={value} value={value}>
+                {value} {t('days')}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <dl className='flex flex-wrap gap-x-8 gap-y-2 text-sm'>
         <div>
@@ -278,6 +288,13 @@ export function ACURetailPricing() {
           </thead>
           <tbody>
             {modelPrices.map((model, index) => {
+              if (
+                !model.modelId
+                  .toLowerCase()
+                  .includes(modelFilter.trim().toLowerCase())
+              ) {
+                return null
+              }
               const row = rows.get(model.modelId)
               return (
                 <tr key={model.modelId} className='border-b'>

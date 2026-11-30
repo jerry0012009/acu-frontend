@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ChartNoAxesColumn,
   ExternalLink,
+  History,
   Link2,
   Pencil,
   Plus,
-  ReceiptText,
   RefreshCw,
   Wallet,
 } from 'lucide-react'
@@ -22,9 +23,11 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
+import { ACUSupplierDetail } from './acu-supplier-detail'
 import { ACUSupplierEconomics } from './acu-supplier-economics'
 
 type WalletRow = {
@@ -33,11 +36,6 @@ type WalletRow = {
   website: string
   balanceCny: string | null
   lowBalanceCny: string
-  spentCny: string
-  totalSpentCny: string
-  calibratedAt: string | null
-  lastAccountedAt: string | null
-  calibrationDeltaCny: string | null
 }
 
 type SupplierData = {
@@ -49,6 +47,8 @@ type SupplierData = {
     walletId: string | null
     minMultiplier: string | null
     maxMultiplier: string | null
+    creditsPerCny: string | null
+    costOverride: string | null
   }[]
 }
 
@@ -75,14 +75,12 @@ type Edit =
       website: string
       lowBalanceCny: string
     }
-  | { action: 'calibrate'; id: string; balanceCny: string }
+  | { action: 'calibrate'; id: string; balanceCny: string; note: string }
   | {
-      action: 'statement'
-      id: string
-      day: string
-      kind: string
-      model: string
-      debitCny: string
+      action: 'channel-cost'
+      channelId: string
+      multiplier: string | null
+      creditsPerCny: string
     }
 
 type Change =
@@ -96,6 +94,10 @@ export function ACUSupplierBalances() {
   const queryClient = useQueryClient()
   const fieldId = useId()
   const [edit, setEdit] = useState<Edit>()
+  const [detail, setDetail] = useState<{
+    wallet: WalletRow
+    view: 'models' | 'calibrations'
+  }>()
   const [chargeDays, setChargeDays] = useState<7 | 30>(7)
   const [channelFilter, setChannelFilter] = useState('')
   const channelFilterRef = useRef<HTMLInputElement>(null)
@@ -147,14 +149,16 @@ export function ACUSupplierBalances() {
   })
   const mutation = useMutation({
     mutationFn: async (change: Change) => {
-      const { data } = await api.put<{ success: boolean }>(endpoint, change)
+      const { data } = await api.put<{ success: boolean }>(endpoint, change, {
+        timeout: 36_000,
+      })
       if (!data.success) throw new Error('Supplier wallet update failed')
     },
     onSuccess: async (_, change) => {
       await queryClient.invalidateQueries({ queryKey })
-      if (change.action === 'statement') {
+      if (change.action === 'calibrate' || change.action === 'bind') {
         await queryClient.invalidateQueries({
-          queryKey: ['acu-supplier-economics'],
+          queryKey: ['acu-supplier-detail'],
         })
       }
       setEdit(undefined)
@@ -162,12 +166,6 @@ export function ACUSupplierBalances() {
     onError: () =>
       toast.error(t('Could not update supplier balance settings.')),
   })
-  const date = (value: string | null) =>
-    value
-      ? new Date(value).toLocaleString(
-          toIntlLocale(i18n.resolvedLanguage || i18n.language)
-        )
-      : '—'
   const amount = (value: string | null) =>
     value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
   const wallets = query.data?.wallets ?? []
@@ -256,6 +254,7 @@ export function ACUSupplierBalances() {
   const cash = (value: string | null) =>
     value == null ? '—' : cnyFormatter.format(Number(value))
   const isLow = (wallet: WalletRow) =>
+    Number(wallet.lowBalanceCny) > 0 &&
     wallet.balanceCny != null &&
     Number(wallet.balanceCny) <= Number(wallet.lowBalanceCny)
   const calibrationWallet =
@@ -264,14 +263,23 @@ export function ACUSupplierBalances() {
       : undefined
   let dialogTitle = t('Add supplier')
   if (edit?.action === 'calibrate') dialogTitle = t('Calibrate balance')
-  else if (edit?.action === 'statement') {
-    dialogTitle = t('Record supplier debit')
+  else if (edit?.action === 'channel-cost') {
+    dialogTitle = t('Edit channel costs')
   } else if (edit?.id) dialogTitle = t('Edit supplier')
   return (
     <section className='min-w-0 space-y-4'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h3 className='text-sm font-semibold'>{t('Supplier balances')}</h3>
-        <div className='flex gap-2'>
+        <div className='flex flex-wrap gap-2'>
+          <Button
+            size='sm'
+            variant='outline'
+            nativeButton={false}
+            render={<a href='/system-settings/billing/acu-model-pricing' />}
+          >
+            <ExternalLink />
+            {t('Static model prices')}
+          </Button>
           <Button
             variant='outline'
             size='icon'
@@ -289,7 +297,7 @@ export function ACUSupplierBalances() {
                 action: 'save',
                 name: '',
                 website: '',
-                lowBalanceCny: '0',
+                lowBalanceCny: '10',
               })
             }
           >
@@ -347,19 +355,14 @@ export function ACUSupplierBalances() {
             )}
           </div>
           <div className='overflow-x-auto rounded-md border'>
-            <table className='w-full min-w-[1040px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
+            <table className='w-full min-w-[630px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
               <thead className='bg-muted/50'>
                 <tr>
                   {[
                     'Supplier',
-                    'Estimated balance (CNY)',
-                    'ACU user charges (CNY)',
-                    'Period supplier cost incl. estimates (CNY)',
-                    'Automatically recorded spend (CNY)',
-                    'Spend since calibration (CNY)',
-                    'Calibration difference (CNY)',
-                    'Last calibrated',
-                    'Last deduction',
+                    'Estimated balance',
+                    'ACU user charges',
+                    'Period supplier cost incl. estimates',
                     'Actions',
                   ].map((label) => (
                     <th key={label} scope='col'>
@@ -371,7 +374,7 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {wallets.length === 0 && (
                   <tr>
-                    <td colSpan={10} className='text-muted-foreground'>
+                    <td colSpan={5} className='text-muted-foreground'>
                       {t('No suppliers configured')}
                     </td>
                   </tr>
@@ -418,17 +421,6 @@ export function ACUSupplierBalances() {
                         ? cnyFormatter.format(costsByWallet.get(wallet.id) ?? 0)
                         : '—'}
                     </td>
-                    <td className='tabular-nums'>
-                      {cash(wallet.totalSpentCny)}
-                    </td>
-                    <td className='tabular-nums'>
-                      {wallet.calibratedAt ? cash(wallet.spentCny) : '—'}
-                    </td>
-                    <td className='tabular-nums'>
-                      {cash(wallet.calibrationDeltaCny)}
-                    </td>
-                    <td>{date(wallet.calibratedAt)}</td>
-                    <td>{date(wallet.lastAccountedAt)}</td>
                     <td>
                       <div className='flex flex-wrap gap-1'>
                         <Button
@@ -439,6 +431,7 @@ export function ACUSupplierBalances() {
                               action: 'calibrate',
                               id: wallet.id,
                               balanceCny: '',
+                              note: '',
                             })
                           }}
                         >
@@ -448,21 +441,20 @@ export function ACUSupplierBalances() {
                         <Button
                           size='sm'
                           variant='outline'
+                          onClick={() => setDetail({ wallet, view: 'models' })}
+                        >
+                          <ChartNoAxesColumn />
+                          {t('Model details')}
+                        </Button>
+                        <Button
+                          size='sm'
+                          variant='outline'
                           onClick={() =>
-                            setEdit({
-                              action: 'statement',
-                              id: wallet.id,
-                              day: new Date(Date.now() - 86400000)
-                                .toISOString()
-                                .slice(0, 10),
-                              kind: 'model',
-                              model: '',
-                              debitCny: '',
-                            })
+                            setDetail({ wallet, view: 'calibrations' })
                           }
                         >
-                          <ReceiptText />
-                          {t('Record supplier debit')}
+                          <History />
+                          {t('Calibration history')}
                         </Button>
                         <Button
                           size='icon'
@@ -512,7 +504,7 @@ export function ACUSupplierBalances() {
                     <td className='tabular-nums'>
                       {costs.data ? cnyFormatter.format(unassignedCosts) : '—'}
                     </td>
-                    <td colSpan={6} />
+                    <td />
                   </tr>
                   <tr>
                     <th scope='row' colSpan={2}>
@@ -524,7 +516,7 @@ export function ACUSupplierBalances() {
                     <td className='tabular-nums'>
                       {costs.data ? cnyFormatter.format(totalCosts) : '—'}
                     </td>
-                    <td colSpan={6} className='text-muted-foreground text-xs'>
+                    <td className='text-muted-foreground text-xs'>
                       {missingCnySnapshots > 0 &&
                         t('Settlements missing a CNY amount: {{count}}', {
                           count: missingCnySnapshots,
@@ -571,6 +563,7 @@ export function ACUSupplierBalances() {
                     'Channel',
                     'API endpoints',
                     'Upstream multiplier',
+                    'USD credits per CNY',
                     'Supplier',
                   ].map((label) => (
                     <th key={label} scope='col'>
@@ -582,7 +575,7 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {channels.length === 0 && (
                   <tr>
-                    <td colSpan={4}>{t('No matching channels')}</td>
+                    <td colSpan={5}>{t('No matching channels')}</td>
                   </tr>
                 )}
                 {channels.map((channel) => (
@@ -599,9 +592,33 @@ export function ACUSupplierBalances() {
                       ))}
                     </td>
                     <td className='tabular-nums'>
-                      {channel.minMultiplier === null
+                      {channel.minMultiplier == null
                         ? '—'
                         : `${amount(channel.minMultiplier)}×${channel.minMultiplier === channel.maxMultiplier ? '' : ` – ${amount(channel.maxMultiplier)}×`}`}
+                      <Button
+                        size='icon-sm'
+                        variant='ghost'
+                        aria-label={`${t('Edit channel costs')}: ${channel.name}`}
+                        title={t('Edit channel costs')}
+                        onClick={() =>
+                          setEdit({
+                            action: 'channel-cost',
+                            channelId: channel.id,
+                            multiplier: channel.costOverride ?? null,
+                            creditsPerCny:
+                              channel.creditsPerCny == null
+                                ? ''
+                                : Number(channel.creditsPerCny)
+                                    .toFixed(10)
+                                    .replace(/\.?0+$/, ''),
+                          })
+                        }
+                      >
+                        <Pencil />
+                      </Button>
+                    </td>
+                    <td className='tabular-nums'>
+                      {amount(channel.creditsPerCny)}
                     </td>
                     <td>
                       <select
@@ -631,6 +648,14 @@ export function ACUSupplierBalances() {
             </table>
           </div>
         </>
+      )}
+      {detail && (
+        <ACUSupplierDetail
+          wallet={detail.wallet}
+          view={detail.view}
+          days={chargeDays}
+          onClose={() => setDetail(undefined)}
+        />
       )}
       <Dialog
         open={!!edit}
@@ -679,7 +704,7 @@ export function ACUSupplierBalances() {
                     }
                   />
                   <Label htmlFor={`${fieldId}-threshold`}>
-                    {t('Low balance threshold (CNY)')}
+                    {t('Low balance threshold (0 disables alerts)')}
                   </Label>
                   <Input
                     id={`${fieldId}-threshold`}
@@ -696,59 +721,76 @@ export function ACUSupplierBalances() {
                   />
                 </>
               )}
-              {edit.action === 'statement' && (
+              {edit.action === 'channel-cost' && (
                 <>
-                  <Label htmlFor={`${fieldId}-day`}>
-                    {t('Statement day (UTC)')}
+                  <p className='text-muted-foreground text-xs break-all'>
+                    {edit.channelId}
+                  </p>
+                  <Label htmlFor={`${fieldId}-credits`}>
+                    {t('USD credits per CNY')}
                   </Label>
                   <Input
-                    id={`${fieldId}-day`}
-                    type='date'
+                    id={`${fieldId}-credits`}
+                    type='number'
+                    min={0.000001}
+                    max={10000}
+                    step='any'
                     required
-                    value={edit.day}
+                    value={edit.creditsPerCny}
                     onChange={(event) =>
-                      setEdit({ ...edit, day: event.target.value })
+                      setEdit({ ...edit, creditsPerCny: event.target.value })
                     }
                   />
-                  <Label htmlFor={`${fieldId}-kind`}>{t('Category')}</Label>
-                  <select
-                    id={`${fieldId}-kind`}
-                    className='bg-background block w-full rounded-md border p-2'
-                    value={edit.kind}
-                    onChange={(event) =>
-                      setEdit({ ...edit, kind: event.target.value })
-                    }
+                  <Label
+                    htmlFor={`${fieldId}-override`}
+                    className='flex items-center gap-2'
                   >
-                    <option value='model'>{t('Model')}</option>
-                    <option value='judge'>Judge</option>
-                    <option value='private'>Private ACU</option>
-                    <option value='probe'>{t('Probe')}</option>
-                    <option value='image'>{t('Image')}</option>
-                    <option value='video'>{t('Video')}</option>
-                  </select>
-                  <Label htmlFor={`${fieldId}-model`}>{t('Model ID')}</Label>
-                  <Input
-                    id={`${fieldId}-model`}
-                    required
-                    maxLength={200}
-                    value={edit.model}
-                    onChange={(event) =>
-                      setEdit({ ...edit, model: event.target.value })
-                    }
-                  />
-                  <Label htmlFor={`${fieldId}-debit`}>
-                    {t('Daily supplier debit (CNY)')}
+                    <input
+                      id={`${fieldId}-override`}
+                      type='checkbox'
+                      checked={edit.multiplier !== null}
+                      onChange={(event) =>
+                        setEdit({
+                          ...edit,
+                          multiplier: event.target.checked
+                            ? (query.data?.channels.find(
+                                (channel) => channel.id === edit.channelId
+                              )?.minMultiplier ?? '')
+                            : null,
+                        })
+                      }
+                    />
+                    {t('Override all profile multipliers')}
                   </Label>
-                  <Input
-                    id={`${fieldId}-debit`}
-                    required
-                    inputMode='decimal'
-                    pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
-                    value={edit.debitCny}
-                    onChange={(event) =>
-                      setEdit({ ...edit, debitCny: event.target.value })
-                    }
-                  />
+                  {edit.multiplier !== null && (
+                    <>
+                      <Label htmlFor={`${fieldId}-multiplier`}>
+                        {t('Upstream multiplier')}
+                      </Label>
+                      <Input
+                        id={`${fieldId}-multiplier`}
+                        type='number'
+                        min={0.000001}
+                        max={10000}
+                        step='any'
+                        required
+                        value={edit.multiplier}
+                        onChange={(event) =>
+                          setEdit({ ...edit, multiplier: event.target.value })
+                        }
+                      />
+                      {Number(edit.creditsPerCny) > 0 &&
+                        Number(edit.multiplier) > 0 && (
+                          <p className='text-muted-foreground text-xs'>
+                            {t('Cost per nominal USD')}:{' '}
+                            {cnyFormatter.format(
+                              Number(edit.multiplier) /
+                                Number(edit.creditsPerCny)
+                            )}
+                          </p>
+                        )}
+                    </>
+                  )}
                 </>
               )}
               {edit.action === 'calibrate' && (
@@ -766,6 +808,17 @@ export function ACUSupplierBalances() {
                       setEdit({ ...edit, balanceCny: event.target.value })
                     }
                   />
+                  <Label htmlFor={`${fieldId}-note`}>
+                    {t('Calibration note (optional)')}
+                  </Label>
+                  <Textarea
+                    id={`${fieldId}-note`}
+                    maxLength={500}
+                    value={edit.note}
+                    onChange={(event) =>
+                      setEdit({ ...edit, note: event.target.value })
+                    }
+                  />
                   {calibrationWallet && (
                     <div className='text-muted-foreground text-xs'>
                       {calibrationWallet.name}
@@ -775,7 +828,7 @@ export function ACUSupplierBalances() {
               )}
               <DialogFooter>
                 <Button type='submit' disabled={mutation.isPending}>
-                  {t('Save')}
+                  {mutation.isPending ? t('Saving...') : t('Save')}
                 </Button>
               </DialogFooter>
             </form>
