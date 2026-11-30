@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
 import { ACUSupplierEconomics } from './acu-supplier-economics'
@@ -100,7 +101,11 @@ export function ACUSupplierBalances() {
       toast.error(t('Could not update supplier balance settings.')),
   })
   const date = (value: string | null) =>
-    value ? new Date(value).toLocaleString(i18n.resolvedLanguage) : '—'
+    value
+      ? new Date(value).toLocaleString(
+          toIntlLocale(i18n.resolvedLanguage || i18n.language)
+        )
+      : '—'
   const amount = (value: string | null) =>
     value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
   const wallets = query.data?.wallets ?? []

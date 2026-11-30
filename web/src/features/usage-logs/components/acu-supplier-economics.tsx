@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
 type EconomicsRow = {
@@ -36,11 +37,14 @@ export function ACUSupplierEconomics() {
       return data.data
     },
   })
-  const money = new Intl.NumberFormat(i18n.resolvedLanguage, {
-    style: 'currency',
-    currency: 'CNY',
-    maximumFractionDigits: 4,
-  })
+  const money = new Intl.NumberFormat(
+    toIntlLocale(i18n.resolvedLanguage || i18n.language),
+    {
+      style: 'currency',
+      currency: 'CNY',
+      maximumFractionDigits: 4,
+    }
+  )
   const labels = {
     model: t('Model'),
     private: 'Private ACU',
