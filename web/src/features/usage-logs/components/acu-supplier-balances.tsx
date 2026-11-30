@@ -13,7 +13,7 @@ import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -271,15 +271,13 @@ export function ACUSupplierBalances() {
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h3 className='text-sm font-semibold'>{t('Supplier balances')}</h3>
         <div className='flex flex-wrap gap-2'>
-          <Button
-            size='sm'
-            variant='outline'
-            nativeButton={false}
-            render={<a href='/system-settings/billing/acu-model-pricing' />}
+          <a
+            href='/system-settings/billing/acu-model-pricing'
+            className={buttonVariants({ size: 'sm', variant: 'outline' })}
           >
-            <ExternalLink />
+            <ExternalLink aria-hidden='true' />
             {t('Static model prices')}
-          </Button>
+          </a>
           <Button
             variant='outline'
             size='icon'

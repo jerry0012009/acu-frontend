@@ -114,13 +114,12 @@ func supplierReport(ctx context.Context, inventory supplierInventory, wallet str
 	var charges []model.ACUSupplierUserChargesRow
 	var costs []supplierPeriodCostRow
 	group.Go(func() error {
-		start, end := since, until
-		if start.IsZero() {
-			end = time.Now().UTC().Truncate(24 * time.Hour)
-			start = end.AddDate(0, 0, -days)
-		}
 		var err error
-		charges, err = model.ACUSupplierChargesInRange(bounded, start, end, models)
+		if since.IsZero() {
+			charges, err = supplierCompletedCharges(days, models)
+		} else {
+			charges, err = model.ACUSupplierChargesInRange(bounded, since, until, models)
+		}
 		return err
 	})
 	group.Go(func() error {

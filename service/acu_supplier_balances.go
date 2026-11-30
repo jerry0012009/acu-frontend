@@ -45,19 +45,30 @@ type supplierUserChargesEntry struct {
 	rows  []model.ACUSupplierUserChargesRow
 }
 
+type supplierChargePeriod struct {
+	days   int
+	models bool
+}
+
 var supplierUserChargesCache = struct {
 	sync.Mutex
-	entries map[int]supplierUserChargesEntry
-}{entries: make(map[int]supplierUserChargesEntry)}
+	entries map[supplierChargePeriod]supplierUserChargesEntry
+}{entries: make(map[supplierChargePeriod]supplierUserChargesEntry)}
 var supplierUserChargesLoads singleflight.Group
 
 func ACUSupplierUserCharges(days int) ([]model.ACUSupplierUserChargesRow, error) {
+	return supplierCompletedCharges(days, false)
+}
+
+func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserChargesRow, error) {
 	if days != 7 && days != 30 {
 		return nil, fmt.Errorf("range must be 7 or 30 days")
 	}
-	result, err, _ := supplierUserChargesLoads.Do(fmt.Sprint(days), func() (any, error) {
+	period := supplierChargePeriod{days: days, models: models}
+	until := time.Now().UTC().Truncate(24 * time.Hour)
+	result, err, _ := supplierUserChargesLoads.Do(fmt.Sprintf("%d:%t:%d", days, models, until.Unix()), func() (any, error) {
 		supplierUserChargesCache.Lock()
-		cached := supplierUserChargesCache.entries[days]
+		cached := supplierUserChargesCache.entries[period]
 		supplierUserChargesCache.Unlock()
 		if time.Now().Before(cached.until) {
 			return cached.rows, nil
@@ -65,13 +76,17 @@ func ACUSupplierUserCharges(days int) ([]model.ACUSupplierUserChargesRow, error)
 		// A single slow or disconnected browser must not cancel the shared result.
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		rows, err := model.ACUSupplierUserCharges(ctx, days)
+		rows, err := model.ACUSupplierChargesInRange(ctx, until.AddDate(0, 0, -days), until, models)
 		if err != nil {
 			return nil, err
 		}
+		expires := time.Now().Add(2 * time.Minute)
+		if midnight := until.Add(24 * time.Hour); expires.After(midnight) {
+			expires = midnight
+		}
 		supplierUserChargesCache.Lock()
-		supplierUserChargesCache.entries[days] = supplierUserChargesEntry{
-			until: time.Now().Add(2 * time.Minute),
+		supplierUserChargesCache.entries[period] = supplierUserChargesEntry{
+			until: expires,
 			rows:  rows,
 		}
 		supplierUserChargesCache.Unlock()

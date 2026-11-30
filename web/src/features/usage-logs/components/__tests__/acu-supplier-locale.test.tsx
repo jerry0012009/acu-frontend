@@ -99,6 +99,10 @@ for (const language of ['zhCN', 'zhTW']) {
     assert.match(html, /ACU user charges<\/th>/)
     assert.match(
       html,
+      /<a href="\/system-settings\/billing\/acu-model-pricing"[^>]*>.*?Static model prices<\/a>/
+    )
+    assert.match(
+      html,
       /QA dated wallet[\s\S]*?3\.75<\/td><td[^>]*>[^<]*1\.75<\/td>/
     )
     assert.match(
