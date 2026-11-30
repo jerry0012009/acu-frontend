@@ -24,6 +24,10 @@ test('supplier balance reads and writes are restricted to root, with tab-local p
     ].length,
     2
   )
+  assert.match(
+    routerSource,
+    /logRoute\.GET\("\/acu-channel-monitor\/supplier-user-charges", middleware\.RootAuth\(\)/
+  )
   assert.match(monitorSource, /\{isRoot && \(\s*<TabsTrigger value='suppliers'/)
   assert.match(
     monitorSource,

@@ -346,6 +346,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/acu-channel-monitor", middleware.UserAuth(), middleware.DisableCache(), controller.GetACUChannelMonitor)
 		logRoute.GET("/acu-channel-monitor/supplier-balances", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierBalances)
 		logRoute.GET("/acu-channel-monitor/supplier-economics", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierEconomics)
+		logRoute.GET("/acu-channel-monitor/supplier-user-charges", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierUserCharges)
 		logRoute.PUT("/acu-channel-monitor/supplier-balances", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierBalances)
 		logRoute.POST("/acu-channel-monitor/veridrop", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RunACUProfileVeridrop)
 		logRoute.POST("/acu-channel-monitor/gpttesticu", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RunACUProfileGpttesticu)

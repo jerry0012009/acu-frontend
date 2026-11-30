@@ -36,6 +36,49 @@ var supplierEconomicsCache = struct {
 })}
 var supplierEconomicsLoads singleflight.Group
 
+type supplierUserChargesEntry struct {
+	until time.Time
+	rows  []model.ACUSupplierUserChargesRow
+}
+
+var supplierUserChargesCache = struct {
+	sync.Mutex
+	entries map[int]supplierUserChargesEntry
+}{entries: make(map[int]supplierUserChargesEntry)}
+var supplierUserChargesLoads singleflight.Group
+
+func ACUSupplierUserCharges(days int) ([]model.ACUSupplierUserChargesRow, error) {
+	if days != 7 && days != 30 {
+		return nil, fmt.Errorf("range must be 7 or 30 days")
+	}
+	result, err, _ := supplierUserChargesLoads.Do(fmt.Sprint(days), func() (any, error) {
+		supplierUserChargesCache.Lock()
+		cached := supplierUserChargesCache.entries[days]
+		supplierUserChargesCache.Unlock()
+		if time.Now().Before(cached.until) {
+			return cached.rows, nil
+		}
+		// A single slow or disconnected browser must not cancel the shared result.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		rows, err := model.ACUSupplierUserCharges(ctx, days)
+		if err != nil {
+			return nil, err
+		}
+		supplierUserChargesCache.Lock()
+		supplierUserChargesCache.entries[days] = supplierUserChargesEntry{
+			until: time.Now().Add(2 * time.Minute),
+			rows:  rows,
+		}
+		supplierUserChargesCache.Unlock()
+		return rows, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result.([]model.ACUSupplierUserChargesRow), nil
+}
+
 func ACUSupplierEconomics(ctx context.Context, days int) (any, error) {
 	if days != 7 && days != 30 {
 		return nil, fmt.Errorf("range must be 7 or 30 days")

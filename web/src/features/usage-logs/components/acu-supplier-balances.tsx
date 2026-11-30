@@ -52,6 +52,12 @@ type SupplierData = {
   }[]
 }
 
+type SupplierUserCharge = {
+  channelId: string
+  chargeCny: string
+  missingCnySnapshots: number
+}
+
 type Edit =
   | {
       action: 'save'
@@ -81,6 +87,7 @@ export function ACUSupplierBalances() {
   const queryClient = useQueryClient()
   const fieldId = useId()
   const [edit, setEdit] = useState<Edit>()
+  const [chargeDays, setChargeDays] = useState<7 | 30>(7)
   const [channelFilter, setChannelFilter] = useState('')
   const channelFilterRef = useRef<HTMLInputElement>(null)
   const query = useQuery({
@@ -94,6 +101,23 @@ export function ACUSupplierBalances() {
     },
     staleTime: 15_000,
     refetchInterval: 30_000,
+  })
+  const charges = useQuery({
+    queryKey: ['acu-supplier-user-charges', chargeDays],
+    staleTime: 120_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{
+        success: boolean
+        data: SupplierUserCharge[]
+      }>('/api/log/acu-channel-monitor/supplier-user-charges', {
+        params: { days: chargeDays },
+        signal,
+        timeout: 25_000,
+      })
+      if (!data.success) throw new Error('Supplier user charges unavailable')
+      return data.data
+    },
   })
   const mutation = useMutation({
     mutationFn: async (change: Change) => {
@@ -121,6 +145,24 @@ export function ACUSupplierBalances() {
   const amount = (value: string | null) =>
     value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
   const wallets = query.data?.wallets ?? []
+  const bindings = new Map(
+    query.data?.channels.map((channel) => [channel.id, channel.walletId])
+  )
+  const chargesByWallet = new Map<string, number>()
+  let unassignedCharges = 0
+  let totalCharges = 0
+  let missingCnySnapshots = 0
+  for (const row of charges.data ?? []) {
+    const amount = Number(row.chargeCny)
+    const wallet = bindings.get(row.channelId)
+    totalCharges += amount
+    missingCnySnapshots += row.missingCnySnapshots
+    if (wallet) {
+      chargesByWallet.set(wallet, (chargesByWallet.get(wallet) ?? 0) + amount)
+    } else {
+      unassignedCharges += amount
+    }
+  }
   const search = channelFilter.trim().toLowerCase()
   const walletNames = new Map(wallets.map((wallet) => [wallet.id, wallet.name]))
   const channels = (query.data?.channels ?? []).filter(
@@ -194,13 +236,47 @@ export function ACUSupplierBalances() {
       )}
       {query.data && (
         <>
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
+            <div
+              role='group'
+              aria-label={t('ACU user charge period')}
+              className='flex gap-1'
+            >
+              <Button
+                size='sm'
+                variant={chargeDays === 7 ? 'default' : 'outline'}
+                aria-pressed={chargeDays === 7}
+                onClick={() => setChargeDays(7)}
+              >
+                {t('Last 7 days')}
+              </Button>
+              <Button
+                size='sm'
+                variant={chargeDays === 30 ? 'default' : 'outline'}
+                aria-pressed={chargeDays === 30}
+                onClick={() => setChargeDays(30)}
+              >
+                {t('Last 30 days')}
+              </Button>
+            </div>
+            <span className='text-muted-foreground text-xs'>
+              {t('ACU user charge period')} · {t('Completed UTC days')}
+            </span>
+            {charges.isPending && <span role='status'>{t('Loading')}</span>}
+            {charges.isError && (
+              <span role='alert' className='text-destructive text-sm'>
+                {t('Could not load ACU user charges.')}
+              </span>
+            )}
+          </div>
           <div className='overflow-x-auto rounded-md border'>
-            <table className='w-full min-w-[760px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
+            <table className='w-full min-w-[940px] text-sm [&_td]:p-2 [&_th]:p-2 [&_th]:text-left'>
               <thead className='bg-muted/50'>
                 <tr>
                   {[
                     'Supplier',
                     'Estimated balance (CNY)',
+                    'ACU user charges (CNY)',
                     'Automatically recorded spend (CNY)',
                     'Spend since calibration (CNY)',
                     'Calibration difference (CNY)',
@@ -217,7 +293,7 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {wallets.length === 0 && (
                   <tr>
-                    <td colSpan={8} className='text-muted-foreground'>
+                    <td colSpan={9} className='text-muted-foreground'>
                       {t('No suppliers configured')}
                     </td>
                   </tr>
@@ -251,6 +327,13 @@ export function ACUSupplierBalances() {
                       {isLow(wallet) && (
                         <div className='text-xs'>{t('Low balance')}</div>
                       )}
+                    </td>
+                    <td className='tabular-nums'>
+                      {charges.data
+                        ? cnyFormatter.format(
+                            chargesByWallet.get(wallet.id) ?? 0
+                          )
+                        : '—'}
                     </td>
                     <td className='tabular-nums'>
                       {cash(wallet.totalSpentCny)}
@@ -332,6 +415,33 @@ export function ACUSupplierBalances() {
                   </tr>
                 ))}
               </tbody>
+              {charges.data && (
+                <tfoot className='border-t font-semibold'>
+                  <tr>
+                    <th scope='row' colSpan={2}>
+                      {t('Charges without a supplier binding')}
+                    </th>
+                    <td className='tabular-nums'>
+                      {cnyFormatter.format(unassignedCharges)}
+                    </td>
+                    <td colSpan={6} />
+                  </tr>
+                  <tr>
+                    <th scope='row' colSpan={2}>
+                      {t('Total ACU user charges')}
+                    </th>
+                    <td className='tabular-nums'>
+                      {cnyFormatter.format(totalCharges)}
+                    </td>
+                    <td colSpan={6} className='text-muted-foreground text-xs'>
+                      {missingCnySnapshots > 0 &&
+                        t('Settlements missing a CNY amount: {{count}}', {
+                          count: missingCnySnapshots,
+                        })}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
           <ACUSupplierEconomics />

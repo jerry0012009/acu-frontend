@@ -46,8 +46,19 @@ for (const language of ['zhCN', 'zhTW']) {
           totalSpentCny: '12.5',
         },
       ],
-      channels: [],
+      channels: [
+        { id: 'relay-a', name: 'A', endpoints: [], walletId: 'qa' },
+        { id: 'relay-b', name: 'B', endpoints: [], walletId: 'qa' },
+      ],
     })
+    client.setQueryData(
+      ['acu-supplier-user-charges', 7],
+      [
+        { channelId: 'relay-a', chargeCny: '1.5', missingCnySnapshots: 0 },
+        { channelId: 'relay-b', chargeCny: '2', missingCnySnapshots: 0 },
+        { channelId: 'unbound', chargeCny: '0.75', missingCnySnapshots: 0 },
+      ]
+    )
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={client}>
@@ -56,6 +67,10 @@ for (const language of ['zhCN', 'zhTW']) {
       </I18nextProvider>
     )
     assert.match(html, /QA dated wallet/)
+    assert.match(html, /ACU user charges \(CNY\)/)
+    assert.match(html, /QA dated wallet[\s\S]*?3\.50[\s\S]*?<\/tr>/)
+    assert.match(html, /Charges without a supplier binding[\s\S]*?0\.75/)
+    assert.match(html, /Total ACU user charges[\s\S]*?4\.25/)
     assert.match(html, /Spend since calibration \(CNY\)/)
     assert.doesNotMatch(html, /Estimated upstream credits/)
     assert.match(html, /Historical model economics/)
