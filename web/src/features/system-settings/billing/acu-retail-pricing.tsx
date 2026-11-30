@@ -273,6 +273,7 @@ export function ACURetailPricing() {
           <label className='space-y-1 text-sm'>
             {t('Effective time')}
             <select
+              aria-label={t('Effective time')}
               className='border-input bg-background h-9 w-full rounded border px-2'
               value={timing}
               onChange={(event) => {
