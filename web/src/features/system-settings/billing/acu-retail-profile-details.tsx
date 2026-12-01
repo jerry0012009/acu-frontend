@@ -111,6 +111,7 @@ export function RetailProfileDetails(props: {
       }>('/api/option/acu-retail-probe-cost', {
         params: { model: props.modelId, days: props.days },
         signal,
+        disableDuplicate: true,
         timeout: 20_000,
       })
       if (!data.success || !Array.isArray(data.data?.rows)) {

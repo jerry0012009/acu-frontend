@@ -68,7 +68,7 @@ export function ACUSupplierProfileCosts(props: {
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{ success: boolean; data: Profile[] }>(
         endpoint,
-        { params, signal, timeout: 10_000 }
+        { params, signal, disableDuplicate: true, timeout: 10_000 }
       )
       if (!data.success) throw new Error('Could not load channel profiles')
       return data.data
