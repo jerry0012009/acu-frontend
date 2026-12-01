@@ -335,9 +335,9 @@ export function ACUChannelMonitor(
   const probeBars = useMemo(
     () =>
       probeSummary.data
-        ? buildProbeBars(probeSummary.data, protocol, probeRange)
+        ? buildProbeBars(probeSummary.data, probeRange)
         : undefined,
-    [probeSummary.data, protocol, probeRange]
+    [probeSummary.data, probeRange]
   )
   let detailView: 'history' | 'timeline' | 'catalog' = 'catalog'
   if (activeTab === 'history') detailView = 'history'
@@ -1379,7 +1379,7 @@ export function ACUChannelMonitor(
                   </>
                 )}
                 <span className='text-muted-foreground ml-1 text-xs font-medium'>
-                  {t('Probe history')}
+                  {t('Probe history · all protocols')}
                 </span>
                 <div className='bg-muted inline-flex rounded-md p-0.5'>
                   {(['24h', '48h', '7d'] as const).map((value) => (

@@ -78,7 +78,6 @@ test('compact channel shows a failed probe and an unsampled Profile without open
       observedAt: endAt,
       byProtocol: { responses: { sampled: `${'0'.repeat(83)}2` } },
     },
-    'responses',
     '24h'
   )
   try {

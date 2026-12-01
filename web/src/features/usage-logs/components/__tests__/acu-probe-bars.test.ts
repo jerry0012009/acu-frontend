@@ -13,14 +13,14 @@ const snapshot = {
   },
 }
 
-test('one summary keeps Profiles and protocols distinct and combines success and failure only when both occurred', () => {
-  const bars = buildProbeBars(snapshot, 'messages', '24h')
+test('overview combines native probe protocols for the same Profile without leaking results to other Profiles', () => {
+  const bars = buildProbeBars(snapshot, '24h')
   assert.deepEqual(
     bars
       .get('alpha')
       ?.map((cell) => cell.result)
       .slice(-3),
-    [1, 0, 2]
+    [1, 0, 3]
   )
   assert.deepEqual(
     bars
@@ -33,21 +33,14 @@ test('one summary keeps Profiles and protocols distinct and combines success and
     mergeProbeBars(['alpha', 'beta', 'missing'], bars)
       ?.slice(-3)
       .map((cell) => cell.result),
-    [1, 2, 2]
+    [1, 2, 3]
   )
   assert.ok(bars.get('')?.every((cell) => cell.result === 0))
-  assert.equal(
-    buildProbeBars(snapshot, 'all', '24h').get('alpha')?.at(-1)?.result,
-    3
-  )
 })
 
 test('48 hours and seven days are aligned locally without labeling the missing future cells as failures', () => {
-  assert.equal(
-    buildProbeBars(snapshot, 'messages', '48h').get('alpha')?.length,
-    24
-  )
-  const week = buildProbeBars(snapshot, 'messages', '7d').get('alpha')
+  assert.equal(buildProbeBars(snapshot, '48h').get('alpha')?.length, 24)
+  const week = buildProbeBars(snapshot, '7d').get('alpha')
   assert.equal(week?.length, 28)
   assert.deepEqual(week?.at(-1), { at: Date.UTC(2026, 11, 1, 6), result: 3 })
 })

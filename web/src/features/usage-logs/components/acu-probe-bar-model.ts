@@ -8,7 +8,6 @@ export type ProbeBarCell = { at: number; result: number }
 
 export function buildProbeBars(
   summary: ACUMonitorProbeSummary,
-  protocol: string,
   range: ACUProbeTimelineRange
 ): Map<string, ProbeBarCell[]> {
   const byProfile = new Map<string, ProbeBarCell[]>()
@@ -21,11 +20,8 @@ export function buildProbeBars(
       at: first + index * bucketMs,
       result: 0,
     }))
-  const sources =
-    protocol === 'all'
-      ? Object.values(summary.byProtocol)
-      : [summary.byProtocol[protocol] ?? {}]
-  for (const profiles of sources) {
+  // The route protocol filters visible Profiles, not the protocols used to probe them.
+  for (const profiles of Object.values(summary.byProtocol)) {
     for (const [id, series] of Object.entries(profiles)) {
       const cells = byProfile.get(id) ?? empty()
       for (let index = 0; index < bucketCount; index++) {

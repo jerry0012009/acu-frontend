@@ -5854,6 +5854,7 @@
     "Probe history": "Probe history",
     "Probe snapshot: {{time}}": "Probe snapshot: {{time}}",
     "Probe snapshot pending": "Probe snapshot pending",
+    "Probe history · all protocols": "Probe history · all protocols",
     "Probe snapshot unavailable": "Probe snapshot unavailable",
     "{{sampled}} of {{total}} Profiles sampled": "{{sampled}} of {{total}} Profiles sampled",
     "Stale": "Stale",
