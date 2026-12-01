@@ -1,12 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { VChart } from '@visactor/react-vchart'
-import { CalendarClock, Users, Loader2 } from 'lucide-react'
+import { Users, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DateTimePicker } from '@/components/datetime-picker'
 import { IconBadge } from '@/components/ui/icon-badge'
-import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTheme } from '@/context/theme-provider'
@@ -24,6 +22,7 @@ import type {
   ProcessedUserChartData,
   UserChartsFilters,
 } from '@/features/dashboard/types'
+import { CompactDateTimeRangePicker } from '@/features/usage-logs/components/compact-date-time-range-picker'
 import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
 import { VCHART_OPTION } from '@/lib/vchart'
 
@@ -85,15 +84,6 @@ export function UserCharts(props: UserChartsProps) {
       end_timestamp: Math.floor(end.getTime() / 1000),
     }
   }, [customEnd, customStart, selectedRange])
-
-  const handleCustomRangeChange = useCallback(
-    (key: 'customStart' | 'customEnd', value: Date | undefined) => {
-      const rounded = value ? new Date(value) : undefined
-      rounded?.setMinutes(0, 0, 0)
-      onFiltersChange({ ...props.filters, [key]: rounded })
-    },
-    [onFiltersChange, props.filters]
-  )
 
   const handleRangeChange = useCallback(
     (days: number) => {
@@ -181,23 +171,18 @@ export function UserCharts(props: UserChartsProps) {
           </TabsList>
         </Tabs>
 
-        <div className='flex shrink-0 items-center gap-1.5'>
-          <CalendarClock className='text-muted-foreground size-4' />
-          <Label className='sr-only'>{t('Custom Time Range')}</Label>
-          <DateTimePicker
-            value={customStart}
-            onChange={(value) => handleCustomRangeChange('customStart', value)}
-            placeholder={t('Start Time')}
-            className='w-[12rem]'
-          />
-          <span className='text-muted-foreground text-xs'>-</span>
-          <DateTimePicker
-            value={customEnd}
-            onChange={(value) => handleCustomRangeChange('customEnd', value)}
-            placeholder={t('End Time')}
-            className='w-[12rem]'
-          />
-        </div>
+        <CompactDateTimeRangePicker
+          start={customStart}
+          end={customEnd}
+          onChange={({ start, end }) =>
+            onFiltersChange({
+              ...props.filters,
+              customStart: start,
+              customEnd: end,
+            })
+          }
+          className='w-[min(22rem,calc(100vw-2rem))]'
+        />
 
         <Tabs
           value={timeGranularity}

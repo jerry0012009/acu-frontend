@@ -60,12 +60,21 @@ export function CompactDateTimeRangePicker({
   }
 
   const applyDraft = () => {
+    const nextStart = fromInputValue(draftStart)
+    const nextEnd = fromInputValue(draftEnd)
+    if (nextStart && nextEnd && nextEnd <= nextStart) return
     onChange({
-      start: fromInputValue(draftStart),
-      end: fromInputValue(draftEnd),
+      start: nextStart,
+      end: nextEnd,
     })
     setOpen(false)
   }
+
+  const draftStartDate = fromInputValue(draftStart)
+  const draftEndDate = fromInputValue(draftEnd)
+  const invalidDraftRange = Boolean(
+    draftStartDate && draftEndDate && draftEndDate <= draftStartDate
+  )
 
   const applyPreset = (kind: 'today' | '7d' | 'week' | '30d' | 'month') => {
     const now = dayjs()
@@ -197,8 +206,19 @@ export function CompactDateTimeRangePicker({
             </Button>
           </div>
 
+          {invalidDraftRange && (
+            <div className='text-destructive text-xs'>
+              {t('End time must be after start time.')}
+            </div>
+          )}
+
           <div className='flex justify-end'>
-            <Button size='sm' className='h-8' onClick={applyDraft}>
+            <Button
+              size='sm'
+              className='h-8'
+              onClick={applyDraft}
+              disabled={invalidDraftRange}
+            >
               {t('Confirm')}
             </Button>
           </div>
