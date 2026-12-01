@@ -19,8 +19,13 @@ func supplierPeriod(c *gin.Context, now time.Time) (int, time.Time, time.Time, e
 	}
 	since, startErr := time.Parse(time.DateOnly, start)
 	last, endErr := time.Parse(time.DateOnly, end)
-	if startErr != nil || endErr != nil || last.Before(since) || !last.Before(now.UTC().Truncate(24*time.Hour)) || last.After(since.AddDate(0, 0, 89)) {
-		return 0, time.Time{}, time.Time{}, errors.New("Select 1 to 90 complete UTC days, excluding today")
+	today := now.UTC().Truncate(24 * time.Hour)
+	if startErr != nil || endErr != nil || last.Before(since) || since.After(today) || last.After(since.AddDate(0, 0, 89)) {
+		return 0, time.Time{}, time.Time{}, errors.New("Select 1 to 90 complete UTC days; future dates are read up to today")
 	}
-	return 7, since, last.AddDate(0, 0, 1), nil
+	until := last.AddDate(0, 0, 1)
+	if until.After(today) {
+		until = today
+	}
+	return 7, since, until, nil
 }

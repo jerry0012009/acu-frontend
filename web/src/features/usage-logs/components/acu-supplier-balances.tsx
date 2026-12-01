@@ -103,12 +103,12 @@ export function ACUSupplierBalances() {
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [custom, setCustom] = useState<{ start: string; end: string }>()
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+  const today = new Date().toISOString().slice(0, 10)
   const validRange =
     !!start &&
     !!end &&
     start <= end &&
-    end <= yesterday &&
+    start <= today &&
     Date.parse(end) - Date.parse(start) < 90 * 86_400_000
   const params = custom ?? { days: chargeDays }
   const periodKey = custom ? `${custom.start}:${custom.end}` : chargeDays
@@ -407,7 +407,7 @@ export function ACUSupplierBalances() {
                   type='date'
                   className='h-8 w-auto'
                   value={start}
-                  max={end || yesterday}
+                  max={end || undefined}
                   onChange={(event) => setStart(event.target.value)}
                 />
               </label>
@@ -418,7 +418,7 @@ export function ACUSupplierBalances() {
                   className='h-8 w-auto'
                   value={end}
                   min={start || undefined}
-                  max={yesterday}
+                  max={undefined}
                   onChange={(event) => setEnd(event.target.value)}
                 />
               </label>
@@ -434,7 +434,7 @@ export function ACUSupplierBalances() {
             <span className='text-muted-foreground basis-full text-xs'>
               {periodLabel} ·{' '}
               {t(
-                'Complete UTC days, both dates included (1–90 days; today excluded)'
+                'Complete UTC days, both dates included (1–90 days; future dates read up to today)'
               )}
             </span>
             {custom && (
@@ -446,7 +446,9 @@ export function ACUSupplierBalances() {
             )}
             {!validRange && start && end && (
               <span className='text-destructive text-xs'>
-                {t('Select 1 to 90 complete UTC days, excluding today')}
+                {t(
+                  'Select 1 to 90 complete UTC days; future dates are read up to today'
+                )}
               </span>
             )}
             {(charges.isPending || costs.isPending) && (
