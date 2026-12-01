@@ -5927,6 +5927,7 @@
     "Apply": "应用",
     "Enter valid start and end times.": "请输入有效的开始和结束时间。",
     "End time must be after start time.": "结束时间必须晚于开始时间。",
+    "End date cannot be before start date.": "结束日期不能早于起始日期。",
     "Custom range cannot exceed 7 days.": "自定义范围不能超过 7 天。",
     "End time cannot be in the future.": "结束时间不能晚于当前时间。",
     "finalized": "已结算",

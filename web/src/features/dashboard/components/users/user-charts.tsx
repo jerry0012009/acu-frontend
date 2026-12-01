@@ -152,9 +152,9 @@ export function UserCharts(props: UserChartsProps) {
 
   return (
     <div className='space-y-3'>
-      <div className='flex items-center gap-1.5 overflow-x-auto pb-1 sm:gap-2'>
+      <div className='flex flex-wrap items-center gap-2 pb-1'>
         <Tabs
-          value={String(selectedRange)}
+          value={customStart && customEnd ? null : String(selectedRange)}
           onValueChange={(value) => handleRangeChange(Number(value))}
           className='shrink-0'
         >
@@ -172,6 +172,7 @@ export function UserCharts(props: UserChartsProps) {
         </Tabs>
 
         <CompactDateTimeRangePicker
+          dateOnly
           start={customStart}
           end={customEnd}
           onChange={({ start, end }) =>
@@ -181,7 +182,7 @@ export function UserCharts(props: UserChartsProps) {
               customEnd: end,
             })
           }
-          className='w-[min(22rem,calc(100vw-2rem))]'
+          className='w-auto max-w-full'
         />
 
         <Tabs

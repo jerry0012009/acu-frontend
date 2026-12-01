@@ -17,10 +17,7 @@ interface CompactDateTimeRangePickerProps {
   end?: Date
   onChange: (range: { start?: Date; end?: Date }) => void
   className?: string
-}
-
-function toInputValue(date?: Date): string {
-  return date ? dayjs(date).format('YYYY-MM-DDTHH:mm') : ''
+  dateOnly?: boolean
 }
 
 function fromInputValue(value: string): Date | undefined {
@@ -34,47 +31,50 @@ export function CompactDateTimeRangePicker({
   end,
   onChange,
   className,
+  dateOnly = false,
 }: CompactDateTimeRangePickerProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [draftStart, setDraftStart] = useState(toInputValue(start))
-  const [draftEnd, setDraftEnd] = useState(toInputValue(end))
+  const [draftStart, setDraftStart] = useState('')
+  const [draftEnd, setDraftEnd] = useState('')
+  const format = dateOnly ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'
 
   const label = useMemo(() => {
     if (!start && !end) return t('Date Range')
-    // The popover's <input type="datetime-local"> only supports minute
-    // precision, so seconds are always 00 (manual pick) or 59 (preset
-    // end-of-day). Hide them in the trigger label to keep the button
-    // width compact while still showing the meaningful timestamp.
-    const startText = start ? dayjs(start).format('YYYY-MM-DD HH:mm') : '-'
-    const endText = end ? dayjs(end).format('YYYY-MM-DD HH:mm') : '-'
+    const startText = start ? dayjs(start).format(format) : '-'
+    const endText = end ? dayjs(end).format(format) : '-'
     return `${startText} ~ ${endText}`
-  }, [end, start, t])
+  }, [end, format, start, t])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
-      setDraftStart(toInputValue(start))
-      setDraftEnd(toInputValue(end))
+      const inputFormat = dateOnly ? format : 'YYYY-MM-DDTHH:mm'
+      setDraftStart(start ? dayjs(start).format(inputFormat) : '')
+      setDraftEnd(end ? dayjs(end).format(inputFormat) : '')
     }
     setOpen(nextOpen)
   }
 
   const applyDraft = () => {
-    const nextStart = fromInputValue(draftStart)
-    const nextEnd = fromInputValue(draftEnd)
-    if (nextStart && nextEnd && nextEnd <= nextStart) return
+    if (cannotApply) return
     onChange({
-      start: nextStart,
-      end: nextEnd,
+      start: draftStartDate,
+      end: draftEndDate,
     })
     setOpen(false)
   }
 
-  const draftStartDate = fromInputValue(draftStart)
-  const draftEndDate = fromInputValue(draftEnd)
-  const invalidDraftRange = Boolean(
-    draftStartDate && draftEndDate && draftEndDate <= draftStartDate
+  const draftStartDate = fromInputValue(
+    dateOnly && draftStart ? `${draftStart}T00:00` : draftStart
   )
+  const draftEndDate = fromInputValue(
+    dateOnly && draftEnd ? `${draftEnd}T23:59:59` : draftEnd
+  )
+  const invalidDraftRange = Boolean(
+    draftStartDate && draftEndDate && draftEndDate < draftStartDate
+  )
+  const cannotApply =
+    invalidDraftRange || (dateOnly && (!draftStartDate || !draftEndDate))
 
   const applyPreset = (kind: 'today' | '7d' | 'week' | '30d' | 'month') => {
     const now = dayjs()
@@ -101,8 +101,6 @@ export function CompactDateTimeRangePicker({
       },
     }
     const range = presets[kind]
-    setDraftStart(toInputValue(range.start))
-    setDraftEnd(toInputValue(range.end))
     onChange(range)
     setOpen(false)
   }
@@ -131,31 +129,27 @@ export function CompactDateTimeRangePicker({
       >
         <div className='space-y-3'>
           <div className='grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-end'>
-            <div className='space-y-1.5'>
-              <div className='text-muted-foreground text-xs'>
-                {t('Start Time')}
-              </div>
+            <label className='text-muted-foreground block min-w-0 space-y-1.5 text-xs'>
+              <span>{t(dateOnly ? 'Start date' : 'Start Time')}</span>
               <Input
-                type='datetime-local'
+                type={dateOnly ? 'date' : 'datetime-local'}
                 value={draftStart}
                 onChange={(e) => setDraftStart(e.target.value)}
                 className='h-8 text-sm leading-5 tabular-nums'
               />
-            </div>
+            </label>
             <span className='text-muted-foreground hidden pb-2 text-xs sm:block'>
               ~
             </span>
-            <div className='space-y-1.5'>
-              <div className='text-muted-foreground text-xs'>
-                {t('End Time')}
-              </div>
+            <label className='text-muted-foreground block min-w-0 space-y-1.5 text-xs'>
+              <span>{t(dateOnly ? 'End date' : 'End Time')}</span>
               <Input
-                type='datetime-local'
+                type={dateOnly ? 'date' : 'datetime-local'}
                 value={draftEnd}
                 onChange={(e) => setDraftEnd(e.target.value)}
                 className='h-8 text-sm leading-5 tabular-nums'
               />
-            </div>
+            </label>
           </div>
 
           <div className='flex flex-wrap gap-1.5'>
@@ -207,8 +201,10 @@ export function CompactDateTimeRangePicker({
           </div>
 
           {invalidDraftRange && (
-            <div className='text-destructive text-xs'>
-              {t('End time must be after start time.')}
+            <div role='alert' className='text-destructive text-xs'>
+              {dateOnly
+                ? t('End date cannot be before start date.')
+                : t('End time must be after start time.')}
             </div>
           )}
 
@@ -217,7 +213,7 @@ export function CompactDateTimeRangePicker({
               size='sm'
               className='h-8'
               onClick={applyDraft}
-              disabled={invalidDraftRange}
+              disabled={cannotApply}
             >
               {t('Confirm')}
             </Button>
