@@ -36,6 +36,10 @@ export function ACUChannelHealthCard(
     channel: ACUChannelOverview
     generatedAt: string
     showDiagnostics?: boolean
+    monitorProtocol?: Parameters<
+      typeof import('../api').getACUChannelMonitor
+    >[4]
+    probeRange?: import('../api').ACUProbeTimelineRange
   }
 ) {
   const { t } = useTranslation()

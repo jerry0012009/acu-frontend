@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm/clause"
 )
@@ -213,21 +214,27 @@ func acuSupplierCostsInRange(ctx context.Context, days int, models bool, since, 
 		params.Set("since", since.Format(time.RFC3339))
 		params.Set("until", until.Format(time.RFC3339))
 	}
-	response, err := acuRouterAdminRequestWithTimeout(ctx, supplierReportTimeout, http.MethodGet,
-		"/internal/admin/execution-profiles/supplier-period-costs?"+params.Encode(), nil)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, errors.New("supplier upstream cost report unavailable")
-	}
 	rows := make([]supplierPeriodCostRow, 0)
-	if err := common.DecodeJson(response.Body, &rows); err != nil {
-		return nil, err
-	}
-	media, err := getMediaCostsInRange(ctx, days, since, until)
-	if err != nil {
+	var media []mediaCostRow
+	group, bounded := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		response, err := acuRouterAdminRequestWithTimeout(bounded, supplierReportTimeout, http.MethodGet,
+			"/internal/admin/execution-profiles/supplier-period-costs?"+params.Encode(), nil)
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return errors.New("supplier upstream cost report unavailable")
+		}
+		return common.DecodeJson(response.Body, &rows)
+	})
+	group.Go(func() error {
+		var err error
+		media, err = getMediaCostsInRange(bounded, days, since, until)
+		return err
+	})
+	if err := group.Wait(); err != nil {
 		return nil, err
 	}
 	for _, row := range media {

@@ -3,6 +3,9 @@ package dto
 import "encoding/json"
 
 type ACUChannelMonitor struct {
+	View                             string                     `json:"view,omitempty"`
+	SummaryAt                        *string                    `json:"summaryAt,omitempty"`
+	NextCursor                       *string                    `json:"nextCursor,omitempty"`
 	Range                            string                     `json:"range"`
 	SupplyStrategy                   string                     `json:"supplyStrategy"`
 	Scenario                         string                     `json:"scenario"`
@@ -86,6 +89,7 @@ type ACURoutingCatalogProfile struct {
 }
 
 type ACUChannelMonitorProfile struct {
+	LastProbeMode                   string                   `json:"lastProbeMode,omitempty"`
 	LatestTargetedProbeAt           string                   `json:"latestTargetedProbeAt"`
 	RawCostUtility                  *float64                 `json:"rawCostUtility"`
 	RawSpeedUtility                 *float64                 `json:"rawSpeedUtility"`

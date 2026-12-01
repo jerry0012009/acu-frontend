@@ -519,6 +519,7 @@ export type ACUChannelCooldownInterval = {
 }
 
 export type ACUProbeHistoryRow = {
+  probe_attempt_id?: string
   execution_profile_id: string
   channel_id: string
   provider_id: string
@@ -560,6 +561,9 @@ export type ACUSupplyStrategy =
 export type ACUMonitorScenario = 'small' | 'standard' | 'long'
 
 export type ACUChannelMonitor = {
+  view?: 'overview'
+  summaryAt?: string
+  nextCursor?: string
   range: string
   supplyStrategy: ACUSupplyStrategy
   scenario: ACUMonitorScenario
@@ -860,7 +864,13 @@ export async function getACUChannelMonitor(
     | 'responses'
     | 'messages'
     | 'chat_completions'
-    | 'gemini' = 'responses'
+    | 'gemini' = 'responses',
+  options?: {
+    view: 'overview' | 'catalog' | 'history' | 'timeline' | 'trend'
+    profile?: string
+    cursor?: string
+    signal?: AbortSignal
+  }
 ) {
   const params = new URLSearchParams({
     range,
@@ -869,7 +879,18 @@ export async function getACUChannelMonitor(
     probeRange,
     protocol,
   })
-  const res = await api.get(`/api/log/acu-channel-monitor?${params.toString()}`)
+  if (options) {
+    params.set('view', options.view)
+    if (options.profile) params.set('profile', options.profile)
+    if (options.cursor) params.set('cursor', options.cursor)
+  }
+  const res = await api.get(
+    `/api/log/acu-channel-monitor?${params.toString()}`,
+    options && { signal: options.signal, disableDuplicate: true }
+  )
+  if (options && !res.data.success) {
+    throw new Error(res.data.message || 'Monitor unavailable')
+  }
   return res.data as {
     success: boolean
     message?: string

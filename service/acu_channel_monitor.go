@@ -116,7 +116,23 @@ func GetACURetailProfileRanks(ctx context.Context) (dto.ACUChannelMonitor, error
 	return getACUChannelMonitor(ctx, "24h", "balanced", "standard", "48h", "all", true)
 }
 
-func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scenario, probeRange, protocol string, pricingOnly bool) (dto.ACUChannelMonitor, error) {
+func GetACUChannelMonitorView(ctx context.Context, rangeValue, supplyStrategy, scenario, probeRange, protocol, view, profile, cursor string) (dto.ACUChannelMonitor, error) {
+	switch view {
+	case "overview":
+		if supplierChargeOption("ACUChannelMonitorLegacy") {
+			return GetACUChannelMonitor(ctx, rangeValue, supplyStrategy, scenario, probeRange, protocol)
+		}
+		return getACUChannelMonitor(ctx, rangeValue, supplyStrategy, scenario, probeRange, protocol, false, view, profile, cursor)
+	case "history", "catalog", "timeline", "trend":
+		return getACUChannelMonitor(ctx, rangeValue, supplyStrategy, scenario, probeRange, protocol, false, view, profile, cursor)
+	case "":
+		return GetACUChannelMonitor(ctx, rangeValue, supplyStrategy, scenario, probeRange, protocol)
+	default:
+		return dto.ACUChannelMonitor{}, errors.New("invalid monitor view")
+	}
+}
+
+func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scenario, probeRange, protocol string, pricingOnly bool, detail ...string) (dto.ACUChannelMonitor, error) {
 	if rangeValue != "1h" && rangeValue != "6h" && rangeValue != "24h" && rangeValue != "7d" {
 		rangeValue = "24h"
 	}
@@ -141,6 +157,14 @@ func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scena
 	if pricingOnly {
 		query.Set("view", "pricing")
 	}
+	if len(detail) == 3 {
+		query.Set("view", detail[0])
+		if detail[0] == "timeline" {
+			query.Set("profile", detail[1])
+			query.Set("cursor", detail[2])
+		}
+	}
+	cacheable := query.Get("view") != "timeline" && query.Get("view") != "overview" && query.Get("view") != "trend"
 	config, err := GetACURoutingUtilityConfig()
 	if err != nil {
 		return dto.ACUChannelMonitor{}, err
@@ -161,7 +185,7 @@ func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scena
 	cacheKey := query.Encode() + "|" + string(utilityPolicy)
 	now := time.Now()
 	acuChannelMonitorCache.Lock()
-	if entry, ok := acuChannelMonitorCache.entries[cacheKey]; ok {
+	if entry, ok := acuChannelMonitorCache.entries[cacheKey]; ok && cacheable {
 		if now.Before(entry.expiresAt) {
 			acuChannelMonitorCache.Unlock()
 			return entry.result, nil
@@ -197,6 +221,9 @@ func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scena
 		}
 	}
 	result.DefaultCandidatePreferenceScores = config.DefaultCandidatePreferenceScores
+	if !cacheable {
+		return result, nil
+	}
 	acuChannelMonitorCache.Lock()
 	acuChannelMonitorCache.entries[cacheKey] = acuChannelMonitorCacheEntry{
 		result:    result,

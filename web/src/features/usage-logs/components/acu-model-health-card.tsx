@@ -26,6 +26,9 @@ export function ACUModelHealthCard(
     focusedLine?: string
     showDiagnostics?: boolean
     probeRange?: ACUProbeTimelineRange
+    monitorProtocol?: Parameters<
+      typeof import('../api').getACUChannelMonitor
+    >[4]
   }
 ) {
   const { t } = useTranslation()

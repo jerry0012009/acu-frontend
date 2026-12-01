@@ -107,6 +107,14 @@ func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserCha
 	}
 	period := supplierChargePeriod{days: days, models: models}
 	until := time.Now().UTC().Truncate(24 * time.Hour)
+	if model.DB.Dialector.Name() == "postgres" && supplierChargeOption("ACUSupplierChargeDailyRead") {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		rows, ready, err := model.ACUSupplierDailyCharges(ctx, until, days, models)
+		cancel()
+		if ready && err == nil {
+			return rows, nil
+		}
+	}
 	result, err, _ := supplierUserChargesLoads.Do(fmt.Sprintf("%d:%t:%d", days, models, until.Unix()), func() (any, error) {
 		supplierUserChargesCache.Lock()
 		cached := supplierUserChargesCache.entries[period]

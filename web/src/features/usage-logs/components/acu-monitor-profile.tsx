@@ -1,3 +1,4 @@
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { Activity, ChevronDown, Pencil, Save, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -14,16 +15,19 @@ import { Switch } from '@/components/ui/switch'
 import { publicChannelAlias } from '@/features/acu/lib/public-channel-alias'
 import { formatMultiplier } from '@/lib/format'
 
-import type {
-  ACUChannelMonitorProfile,
-  ACUGlobalRoutingPolicy,
-  ACUProbeTimelineRange,
-  ACUTokenProfileRoutingScope,
+import {
+  getACUChannelMonitor,
+  type ACUChannelMonitorProfile,
+  type ACUGlobalRoutingPolicy,
+  type ACUProbeTimelineRange,
+  type ACUTokenProfileRoutingScope,
 } from '../api'
 import {
+  buildProbeBuckets,
   classifyProbeBucket,
   formatProbeResult,
   probeBucketTitle,
+  probeTimelineSpec,
 } from './acu-channel-health-model'
 import { modelAccessFor } from './acu-global-routing-policy'
 import { StatusTimeline } from './acu-health-timeline'
@@ -98,6 +102,7 @@ export function ACUMonitorProfile(
     showModel?: boolean
     showDiagnostics?: boolean
     probeRange?: ACUProbeTimelineRange
+    monitorProtocol?: Parameters<typeof getACUChannelMonitor>[4]
   }
 ) {
   const { t } = useTranslation()
@@ -528,7 +533,7 @@ export function ACUMonitorProfile(
           />
         </Button>
       </div>
-      <div className='mt-2'>
+      {!props.monitorProtocol && <div className='mt-2'>
         <StatusTimeline
           label={`${t('Probe')} · ${props.probeRange ?? '48h'}`}
           buckets={(profile.probeBuckets ?? []).map((bucket) => ({
@@ -537,7 +542,7 @@ export function ACUMonitorProfile(
             title: probeBucketTitle(bucket),
           }))}
         />
-      </div>
+      </div>}
       {detailsOpen && (
         <div className='mt-3 space-y-3 text-xs'>
           {props.showDiagnostics && (
@@ -631,8 +636,87 @@ export function ACUMonitorProfile(
             {profile.probeLatencyMs != null &&
               ` · ${profile.probeLatencyMs} ms`}
           </div>
+          {props.monitorProtocol && (
+            <ProfileProbeTimeline
+              id={id}
+              protocol={props.monitorProtocol}
+              range={props.probeRange ?? '48h'}
+            />
+          )}
         </div>
       )}
     </article>
+  )
+}
+
+function ProfileProbeTimeline(props: {
+  id: string
+  protocol: Parameters<typeof getACUChannelMonitor>[4]
+  range: ACUProbeTimelineRange
+}) {
+  const { t } = useTranslation()
+  const timeline = useInfiniteQuery({
+    queryKey: [
+      'acu-profile-probe-timeline',
+      props.id,
+      props.protocol,
+      props.range,
+    ],
+    queryFn: ({ pageParam, signal }) =>
+      getACUChannelMonitor(
+        '24h',
+        'balanced',
+        'standard',
+        props.range,
+        props.protocol,
+        { view: 'timeline', profile: props.id, cursor: pageParam, signal }
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.data?.nextCursor,
+    staleTime: 15_000,
+  })
+  const probes = timeline.data?.pages.flatMap((page) => page.data?.probeHistory ?? [])
+  const { bucketMs, bucketCount } = probeTimelineSpec(props.range)
+  const buckets = probes ? buildProbeBuckets(probes, bucketMs, Math.floor(timeline.dataUpdatedAt / bucketMs) * bucketMs, bucketCount) : []
+  return (
+    <div className='grid gap-1'>
+      {timeline.isPending && <span role='status'>{t('Loading')}</span>}
+      {timeline.isError && (
+        <Button
+          variant='outline'
+          onClick={() =>
+            void (timeline.isFetchNextPageError
+              ? timeline.fetchNextPage()
+              : timeline.refetch())
+          }
+        >
+          {t('Retry')}
+        </Button>
+      )}
+      {probes && !timeline.hasNextPage && <StatusTimeline label={`${t('Probe')} · ${props.range}`} buckets={buckets.map((bucket) => ({ key: bucket.bucket, tone: classifyProbeBucket(bucket), title: probeBucketTitle(bucket) }))} />}
+      {probes?.map((probe) => (
+          <div
+            key={
+              probe.probe_attempt_id ??
+              `${probe.started_at}:${probe.execution_profile_id}`
+            }
+          >
+            {new Date(probe.started_at).toLocaleString()} ·{' '}
+            {formatProbeResult(probe)}
+          </div>
+        ))}
+      {timeline.data?.pages[0]?.data?.probeHistory?.length === 0 && (
+        <span>{t('No samples')}</span>
+      )}
+      {timeline.hasNextPage && (
+        <Button
+          variant='outline'
+          disabled={timeline.isFetchingNextPage}
+          onClick={() => void timeline.fetchNextPage()}
+        >
+          {t('Next page')}
+        </Button>
+      )}
+    </div>
   )
 }

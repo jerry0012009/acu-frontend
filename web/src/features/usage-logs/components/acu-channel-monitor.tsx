@@ -84,7 +84,7 @@ import { ACUMonitorQuickCalibration } from './acu-monitor-quick-calibration'
 import { ACUProfileProbeInspector } from './acu-profile-probe-inspector'
 import { ACUVeridropInspector } from './acu-veridrop-inspector'
 
-const MONITOR_REFRESH_MS = 30 * 60_000
+const MONITOR_REFRESH_MS = 15_000
 const ACUSupplierBalances = lazy(() =>
   import('./acu-supplier-balances').then(({ ACUSupplierBalances }) => ({
     default: ACUSupplierBalances,
@@ -266,6 +266,9 @@ export function ACUChannelMonitor(
   )
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('overview')
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [showTrends, setShowTrends] = useState(false)
+  const [probeCursor, setProbeCursor] = useState<string>()
   const [overviewLayout, setOverviewLayout] = useState<'channel' | 'model'>(
     isAdmin ? 'channel' : 'model'
   )
@@ -309,19 +312,63 @@ export function ACUChannelMonitor(
       probeRange,
       protocol,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       getACUChannelMonitor(
         range,
         supplyStrategy,
         'standard',
         probeRange,
-        protocol
+        protocol,
+        { view: 'overview', signal }
       ),
     staleTime: MONITOR_REFRESH_MS,
     gcTime: MONITOR_REFRESH_MS,
     enabled: activeTab !== 'suppliers',
     refetchInterval: MONITOR_REFRESH_MS,
   })
+  let detailView: 'history' | 'timeline' | 'catalog' = 'catalog'
+  if (activeTab === 'history') detailView = 'history'
+  if (activeTab === 'probes') detailView = 'timeline'
+  const detailQuery = useQuery({
+    queryKey: [
+      'acu-channel-monitor-detail',
+      detailView,
+      range,
+      probeRange,
+      protocol,
+      probeCursor,
+    ],
+    queryFn: ({ signal }) =>
+      getACUChannelMonitor(
+        range,
+        'balanced',
+        'standard',
+        probeRange,
+        protocol,
+        {
+          view: detailView,
+          cursor: detailView === 'timeline' ? probeCursor : undefined,
+          signal,
+        }
+      ),
+    enabled: ['history', 'probes', 'inventory', 'models', 'routing'].includes(
+      activeTab
+    ),
+    staleTime: MONITOR_REFRESH_MS,
+  })
+  const details = detailQuery.data?.data
+  const trend = useQuery({
+    queryKey: ['acu-monitor-trends', range],
+    queryFn: ({ signal }) =>
+      getACUChannelMonitor(range, 'balanced', 'standard', '48h', 'all', {
+        view: 'trend',
+        signal,
+      }),
+    enabled: showTrends && activeTab === 'overview',
+    refetchInterval: (query) =>
+      query.state.data?.data?.summaryAt ? 60_000 : 5_000,
+  })
+  const trendRows = (showTrends ? trend.data?.data?.history : undefined) ?? query.data?.data?.history
   const apiKeysQuery = useQuery({
     queryKey: ['channel-monitor-api-keys'],
     queryFn: () => getApiKeys({ p: 1, size: 100 }),
@@ -656,7 +703,7 @@ export function ACUChannelMonitor(
     return sortMonitorChannels(
       groupACUChannels(
         protocolProfiles,
-        query.data?.data?.history ?? [],
+        trendRows ?? [],
         range,
         query.data?.data?.generatedAt,
         query.data?.data?.probeHistory ?? []
@@ -667,7 +714,7 @@ export function ACUChannelMonitor(
     activeTab,
     protocolProfiles,
     query.data?.data?.generatedAt,
-    query.data?.data?.history,
+    trendRows,
     query.data?.data?.probeHistory,
     range,
     sort,
@@ -679,7 +726,7 @@ export function ACUChannelMonitor(
     const groups = sortMonitorModels(
       groupACUModels(
         protocolProfiles,
-        query.data?.data?.history ?? [],
+        trendRows ?? [],
         range,
         query.data?.data?.generatedAt,
         query.data?.data?.probeHistory ?? [],
@@ -695,7 +742,7 @@ export function ACUChannelMonitor(
     overviewLayout,
     protocolProfiles,
     query.data?.data?.generatedAt,
-    query.data?.data?.history,
+    trendRows,
     query.data?.data?.probeHistory,
     probeRange,
     props.focus,
@@ -906,7 +953,13 @@ export function ACUChannelMonitor(
     [t('Cooling down or recovering'), summary.recovering, Clock3],
     [t('Independent available channels'), summary.channels, Network],
     [t('Available models'), summary.models, ShieldCheck],
-    [t('Production requests in range'), summary.requests, Table2],
+    [
+      t('Production requests in range'),
+      query.data?.data?.view === 'overview' && !query.data.data.summaryAt
+        ? '—'
+        : summary.requests,
+      Table2,
+    ],
   ] as const
   return (
     <div className='flex h-full min-h-0 flex-col gap-4 overflow-x-hidden overflow-y-auto pb-4'>
@@ -933,11 +986,14 @@ export function ACUChannelMonitor(
         )}
       </div>
       {isRoot && (
-        <details className='border-y px-3 py-2 text-xs'>
+        <details
+          className='border-y px-3 py-2 text-xs'
+          onToggle={(event) => setQuickOpen(event.currentTarget.open)}
+        >
           <summary className='w-fit cursor-pointer font-medium'>
             {t('Quick Profile configuration')}
           </summary>
-          <ACUMonitorQuickCalibration />
+          {quickOpen && <ACUMonitorQuickCalibration />}
         </details>
       )}
       <div className='bg-card/50 rounded-lg border p-3 sm:p-4'>
@@ -1137,7 +1193,10 @@ export function ACUChannelMonitor(
                   variant={protocol === value ? 'default' : 'ghost'}
                   className='h-7 min-w-0 flex-1 px-2 text-xs'
                   aria-pressed={protocol === value}
-                  onClick={() => setProtocol(value)}
+                  onClick={() => {
+                    setProtocol(value)
+                    setProbeCursor(undefined)
+                  }}
                 >
                   <span className='truncate'>{label}</span>
                 </Button>
@@ -1221,7 +1280,9 @@ export function ACUChannelMonitor(
                 </TabsTrigger>
                 <TabsTrigger value='models'>{t('Model pool')}</TabsTrigger>
                 {isRoot && (
-                  <TabsTrigger value='suppliers'>{t('Supplier balances')}</TabsTrigger>
+                  <TabsTrigger value='suppliers'>
+                    {t('Supplier balances')}
+                  </TabsTrigger>
                 )}
                 {isRoot && (
                   <TabsTrigger value='routing'>
@@ -1233,6 +1294,36 @@ export function ACUChannelMonitor(
           </TabsList>
         </div>
         <TabsContent value='overview' className='min-w-0 space-y-3'>
+          <Button
+            size='sm'
+            variant='outline'
+            aria-pressed={showTrends}
+            onClick={() => setShowTrends((value) => !value)}
+          >
+            <Activity className='size-4' />
+            {t('Production trends')}
+          </Button>
+          {showTrends && (
+            <span role='status' className='text-muted-foreground text-xs'>
+              {trend.data?.data?.summaryAt
+                ? `${t('Last updated')}: ${new Date(trend.data.data.summaryAt).toLocaleString()}`
+                : t('No samples')}
+            </span>
+          )}
+          {query.data?.data?.view === 'overview' && (
+            <div className='text-muted-foreground text-xs' role='status'>
+              {query.data.data.summaryAt ? (
+                <>
+                  {t('Last updated')}:{' '}
+                  {new Date(query.data.data.summaryAt).toLocaleString()}
+                  {Date.now() - Date.parse(query.data.data.summaryAt) >
+                    300_000 && ` · ${t('Stale')}`}
+                </>
+              ) : (
+                t('No samples')
+              )}
+            </div>
+          )}
           {(isAdmin || overviewLayout === 'model') && (
             <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-2'>
               <div className='flex min-w-0 flex-wrap items-center gap-2'>
@@ -1285,7 +1376,10 @@ export function ACUChannelMonitor(
                           variant={probeRange === value ? 'default' : 'ghost'}
                           className='h-7 px-2.5 text-xs'
                           aria-pressed={probeRange === value}
-                          onClick={() => setProbeRange(value)}
+                          onClick={() => {
+                            setProbeRange(value)
+                            setProbeCursor(undefined)
+                          }}
                         >
                           {value}
                         </Button>
@@ -1312,6 +1406,8 @@ export function ACUChannelMonitor(
                     channel={channel}
                     showDiagnostics={isAdmin}
                     generatedAt={query.data?.data?.generatedAt ?? ''}
+                    probeRange={probeRange}
+                    monitorProtocol={protocol}
                     profileActions={profileActions}
                     globalProfileActions={globalProfileActions}
                     veridropActions={veridropActions}
@@ -1327,6 +1423,7 @@ export function ACUChannelMonitor(
                     focusedLine={props.focus?.line}
                     showDiagnostics={isAdmin}
                     probeRange={probeRange}
+                    monitorProtocol={protocol}
                     profileActions={profileActions}
                     globalProfileActions={globalProfileActions}
                     veridropActions={veridropActions}
@@ -1439,33 +1536,63 @@ export function ACUChannelMonitor(
         </TabsContent>
         <TabsContent value='probes' className='min-w-0'>
           <ProbeTable
-            rows={(query.data?.data?.probeHistory ?? []).filter(
+            rows={(details?.probeHistory ?? []).filter(
               (row) => protocol === 'all' || row.protocol === protocol
             )}
           />
+          {detailQuery.isError && (
+            <Button
+              variant='outline'
+              onClick={() => void detailQuery.refetch()}
+            >
+              {t('Retry')}
+            </Button>
+          )}
+          {details?.nextCursor && (
+            <Button
+              variant='outline'
+              onClick={() => setProbeCursor(details.nextCursor)}
+            >
+              {t('Next page')}
+            </Button>
+          )}
+          {probeCursor && (
+            <Button variant='ghost' onClick={() => setProbeCursor(undefined)}>
+              {t('First page')}
+            </Button>
+          )}
         </TabsContent>
         <TabsContent value='history' className='min-w-0 space-y-3'>
           <ACUChannelHistory
             range={range}
             onRangeChange={setRange}
             profiles={protocolProfiles}
-            rows={query.data?.data?.history ?? []}
-            cooldownIntervals={query.data?.data?.cooldownIntervals ?? []}
+            rows={details?.history ?? []}
+            cooldownIntervals={details?.cooldownIntervals ?? []}
           />
         </TabsContent>
         <TabsContent value='inventory' className='min-w-0'>
           <InventoryTable
-            rows={(query.data?.data?.supplyInventory ?? []).filter(
+            rows={(details?.supplyInventory ?? []).filter(
               (row) => protocol === 'all' || row.protocol === protocol
             )}
           />
         </TabsContent>
         <TabsContent value='models' className='min-w-0'>
           <ModelPoolTable
-            rows={(query.data?.data?.modelPool ?? []).filter(
-              (model) =>
-                protocol === 'all' || model.protocols.includes(protocol)
-            )}
+            rows={(details?.modelPool ?? [])
+              .map((model) => ({
+                ...model,
+                profiles:
+                  model.profiles ??
+                  allProfiles.filter(
+                    (profile) => profile.canonicalModel === model.modelId
+                  ),
+              }))
+              .filter(
+                (model) =>
+                  protocol === 'all' || model.protocols.includes(protocol)
+              )}
           />
         </TabsContent>
         {isRoot && (
@@ -1481,7 +1608,7 @@ export function ACUChannelMonitor(
           <TabsContent value='routing' className='min-w-0'>
             {activeTab === 'routing' && (
               <RouterConfigurationTab
-                modelPool={query.data?.data?.modelPool ?? []}
+                modelPool={details?.modelPool ?? []}
                 profiles={query.data?.data?.profiles ?? []}
               />
             )}

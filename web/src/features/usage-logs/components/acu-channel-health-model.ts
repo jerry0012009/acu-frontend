@@ -385,14 +385,18 @@ export function groupACUModels(
           ),
         }))
       )
-      const requestCount = sourceHistory.reduce(
-        (total, row) => total + row.request_count,
-        0
-      )
-      const successCount = sourceHistory.reduce(
-        (total, row) => total + row.success_count,
-        0
-      )
+      const requestCount = sourceHistory.length
+        ? sourceHistory.reduce((total, row) => total + row.request_count, 0)
+        : modelProfiles.reduce(
+            (total, profile) => total + (profile.requestCount ?? 0),
+            0
+          )
+      const successCount = sourceHistory.length
+        ? sourceHistory.reduce((total, row) => total + row.success_count, 0)
+        : modelProfiles.reduce(
+            (total, profile) => total + (profile.successCount ?? 0),
+            0
+          )
       return {
         modelId,
         profiles: profilesWithProbes,
@@ -517,14 +521,18 @@ export function groupACUChannels(
         bucketMs,
         lastBucketTime
       )
-      const requestCount = observedBuckets.reduce(
-        (total, row) => total + row.request_count,
-        0
-      )
-      const successCount = observedBuckets.reduce(
-        (total, row) => total + row.success_count,
-        0
-      )
+      const requestCount = observedBuckets.length
+        ? observedBuckets.reduce((total, row) => total + row.request_count, 0)
+        : channelProfiles.reduce(
+            (total, profile) => total + (profile.requestCount ?? 0),
+            0
+          )
+      const successCount = observedBuckets.length
+        ? observedBuckets.reduce((total, row) => total + row.success_count, 0)
+        : channelProfiles.reduce(
+            (total, profile) => total + (profile.successCount ?? 0),
+            0
+          )
       const latestProbeByProfile = new Map<string, ACUProbeHistoryRow>()
       const probesByProfile = new Map<string, ACUProbeHistoryRow[]>()
       for (const probe of channelProbes) {
