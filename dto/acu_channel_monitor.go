@@ -1,6 +1,45 @@
 package dto
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/QuantumNous/new-api/common"
+)
+
+// ACUCompactOverview omits absent diagnostics without changing the legacy DTO.
+// Known false availability flags must still be sent to the browser.
+func ACUCompactOverview(result ACUChannelMonitor) any {
+	profiles := make([]map[string]json.RawMessage, 0, len(result.Profiles))
+	for _, profile := range result.Profiles {
+		var fields map[string]json.RawMessage
+		raw, err := common.Marshal(profile)
+		if err != nil || common.Unmarshal(raw, &fields) != nil {
+			return result
+		}
+		for key, value := range fields {
+			switch string(value) {
+			case `null`, `""`, `[]`:
+				delete(fields, key)
+			}
+		}
+		for _, key := range []string{"enabled", "administratorAllowed", "providerStateRaw", "probeStateRaw", "priceVersion", "lastSuccessAt", "nextRoutingEligibleAt", "endpointHost", "usageTrusted", "recentSuccessRate", "errorCount", "consecutiveFailures", "probeCostCny", "probeDailySpendCny", "probeSuccessRate", "formulaVersion", "explicitRoutingEligibility", "channelState"} {
+			delete(fields, key)
+		}
+		if profile.ExplicitRoutingEligible == profile.RoutingEligible {
+			delete(fields, "explicitRoutingEligible")
+		}
+		for _, key := range []string{"firstEventSampleCount", "judgeAttemptCount", "judgeSuccessCount", "targetedProbeCount", "targetedProbeSuccessCount", "productionReliabilitySamples", "productionReliabilitySuccesses", "fullPoolProbeCount", "fullPoolProbeSuccessCount", "fullPoolProbeLatencySampleCount", "fullPoolProbeLatencyP50Ms", "fullPoolProbeLatencyP90Ms", "scoredProbeCount", "scoredProbeSuccessCount", "scoredProbeLatencySampleCount", "scoredProbeLatencyP50Ms", "scoredProbeLatencyP90Ms", "p50FirstModelEventLatencyMs", "p95FirstModelEventLatencyMs", "probeLatencyMs"} {
+			if string(fields[key]) == "0" {
+				delete(fields, key)
+			}
+		}
+		profiles = append(profiles, fields)
+	}
+	return struct {
+		ACUChannelMonitor
+		Profiles []map[string]json.RawMessage `json:"profiles"`
+	}{result, profiles}
+}
 
 type ACUChannelMonitor struct {
 	View                             string                     `json:"view,omitempty"`
