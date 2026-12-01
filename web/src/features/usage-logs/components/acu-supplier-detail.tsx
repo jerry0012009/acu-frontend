@@ -39,7 +39,8 @@ type Calibration = {
 export function ACUSupplierDetail(props: {
   wallet: { id: string; name: string }
   view: 'models' | 'calibrations'
-  days: 7 | 30
+  params: { days: 7 | 30 } | { start: string; end: string }
+  periodLabel: string
   onClose: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -48,20 +49,21 @@ export function ACUSupplierDetail(props: {
   const path = `/api/log/acu-channel-monitor/supplier-balances/${encodeURIComponent(props.wallet.id)}`
   const isModels = props.view === 'models'
   const models = useQuery({
-    queryKey: ['acu-supplier-detail', props.wallet.id, 'models', props.days],
+    queryKey: ['acu-supplier-detail', props.wallet.id, 'models', props.params],
     enabled: isModels,
     retry: false,
     staleTime: 120_000,
     queryFn: async ({ signal }) => {
-      const { data } = await api.get<{ success: boolean; data: ModelTotal[] }>(
-        `${path}/models`,
-        {
-          params: { days: props.days },
-          signal,
-          timeout: 35_000,
-        }
-      )
-      if (!data.success) throw new Error('Supplier model details unavailable')
+      const { data } = await api.get<{
+        success: boolean
+        message?: string
+        data: ModelTotal[]
+      }>(`${path}/models`, {
+        params: props.params,
+        signal,
+        timeout: 35_000,
+      })
+      if (!data.success) throw new Error(data.message)
       return data.data
     },
   })
@@ -106,15 +108,19 @@ export function ACUSupplierDetail(props: {
           </DialogTitle>
           {isModels && (
             <p className='text-muted-foreground text-xs'>
-              {props.days === 7 ? t('Last 7 days') : t('Last 30 days')} ·{' '}
-              {t('Completed UTC days')}
+              {props.periodLabel} · {t('Completed UTC days')}
             </p>
           )}
         </DialogHeader>
         {selected.isPending && <p role='status'>{t('Loading')}</p>}
         {selected.isError && (
           <div role='alert' className='flex items-center gap-2'>
-            <span>{t('Could not load supplier details.')}</span>
+            <span>
+              {selected.error.message ===
+              'Supplier report timed out; select a shorter date range'
+                ? t('Supplier report timed out; select a shorter date range')
+                : t('Could not load supplier details.')}
+            </span>
             <Button
               size='sm'
               variant='outline'

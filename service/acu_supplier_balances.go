@@ -97,8 +97,29 @@ var supplierUserChargesLoads singleflight.Group
 const supplierUserChargesTimeout = 45 * time.Second
 const supplierUserChargesTTL = 10 * time.Minute
 
-func ACUSupplierUserCharges(days int) ([]model.ACUSupplierUserChargesRow, error) {
+func ACUSupplierUserCharges(ctx context.Context, days int, since, until time.Time) ([]model.ACUSupplierUserChargesRow, error) {
+	if !since.IsZero() {
+		ctx, cancel := context.WithTimeout(ctx, 23*time.Second)
+		defer cancel()
+		rows, err := supplierRangeCharges(ctx, since, until, false)
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("Supplier report timed out; select a shorter date range")
+		}
+		return rows, err
+	}
 	return supplierCompletedCharges(days, false)
+}
+
+func supplierRangeCharges(ctx context.Context, since, until time.Time, models bool) ([]model.ACUSupplierUserChargesRow, error) {
+	if model.DB.Dialector.Name() == "postgres" && supplierChargeOption("ACUSupplierChargeDailyRead") &&
+		since.Equal(since.UTC().Truncate(24*time.Hour)) && until.Equal(until.UTC().Truncate(24*time.Hour)) {
+		rows, ready, err := model.ACUSupplierDailyCharges(ctx, until, int(until.Sub(since)/(24*time.Hour)), models)
+		if ready || err != nil {
+			return rows, err
+		}
+	}
+	// For a partially covered interval use one exact scan, never add overlapping totals.
+	return model.ACUSupplierChargesInRange(ctx, since, until, models)
 }
 
 func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserChargesRow, error) {

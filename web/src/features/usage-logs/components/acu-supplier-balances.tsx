@@ -100,6 +100,20 @@ export function ACUSupplierBalances() {
     view: 'models' | 'calibrations'
   }>()
   const [chargeDays, setChargeDays] = useState<7 | 30>(7)
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [custom, setCustom] = useState<{ start: string; end: string }>()
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+  const validRange =
+    !!start &&
+    !!end &&
+    start <= end &&
+    end <= yesterday &&
+    Date.parse(end) - Date.parse(start) < 90 * 86_400_000
+  const params = custom ?? { days: chargeDays }
+  const periodKey = custom ? `${custom.start}:${custom.end}` : chargeDays
+  const shortcutLabel = chargeDays === 7 ? t('Last 7 days') : t('Last 30 days')
+  const periodLabel = custom ? `${custom.start} – ${custom.end}` : shortcutLabel
   const [unassignedOpen, setUnassignedOpen] = useState(false)
   const [channelFilter, setChannelFilter] = useState('')
   const channelFilterRef = useRef<HTMLInputElement>(null)
@@ -116,37 +130,39 @@ export function ACUSupplierBalances() {
     refetchInterval: 30_000,
   })
   const charges = useQuery({
-    queryKey: ['acu-supplier-user-charges', chargeDays],
+    queryKey: ['acu-supplier-user-charges', periodKey],
     staleTime: 120_000,
     retry: false,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{
         success: boolean
+        message?: string
         data: SupplierUserCharge[]
       }>('/api/log/acu-channel-monitor/supplier-user-charges', {
-        params: { days: chargeDays },
+        params,
         signal,
         disableDuplicate: true,
         timeout: 55_000,
       })
-      if (!data.success) throw new Error('Supplier user charges unavailable')
+      if (!data.success) throw new Error(data.message)
       return data.data
     },
   })
   const costs = useQuery({
-    queryKey: ['acu-supplier-period-costs', chargeDays],
+    queryKey: ['acu-supplier-period-costs', periodKey],
     staleTime: 120_000,
     retry: false,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{
         success: boolean
+        message?: string
         data: SupplierPeriodCost[]
       }>('/api/log/acu-channel-monitor/supplier-period-costs', {
-        params: { days: chargeDays },
+        params,
         signal,
         timeout: 28_000,
       })
-      if (!data.success) throw new Error('Supplier period costs unavailable')
+      if (!data.success) throw new Error(data.message)
       return data.data
     },
   })
@@ -195,6 +211,13 @@ export function ACUSupplierBalances() {
   const amount = (value: string | null) =>
     value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
   const wallets = query.data?.wallets ?? []
+  const chargeAvailable =
+    !!charges.data &&
+    !!costs.data &&
+    (!custom ||
+      charges.data.length > 0 ||
+      costs.data.some((row) => row.mediaChargeCny !== undefined))
+  const costAvailable = !!costs.data && (!custom || costs.data.length > 0)
   const bindings = new Map(
     query.data?.channels.map((channel) => [channel.id, channel.walletId])
   )
@@ -350,31 +373,94 @@ export function ACUSupplierBalances() {
             >
               <Button
                 size='sm'
-                variant={chargeDays === 7 ? 'default' : 'outline'}
-                aria-pressed={chargeDays === 7}
-                onClick={() => setChargeDays(7)}
+                variant={!custom && chargeDays === 7 ? 'default' : 'outline'}
+                aria-pressed={!custom && chargeDays === 7}
+                onClick={() => {
+                  setCustom(undefined)
+                  setChargeDays(7)
+                }}
               >
                 {t('Last 7 days')}
               </Button>
               <Button
                 size='sm'
-                variant={chargeDays === 30 ? 'default' : 'outline'}
-                aria-pressed={chargeDays === 30}
-                onClick={() => setChargeDays(30)}
+                variant={!custom && chargeDays === 30 ? 'default' : 'outline'}
+                aria-pressed={!custom && chargeDays === 30}
+                onClick={() => {
+                  setCustom(undefined)
+                  setChargeDays(30)
+                }}
               >
                 {t('Last 30 days')}
               </Button>
             </div>
-            <span className='text-muted-foreground text-xs'>
-              {t('ACU user charge period')} · {t('Completed UTC days')}
+            <form
+              className='flex flex-wrap items-end gap-2'
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (validRange) setCustom({ start, end })
+              }}
+            >
+              <label className='text-xs'>
+                {t('Start date')}
+                <Input
+                  type='date'
+                  className='h-8 w-auto'
+                  value={start}
+                  max={end || yesterday}
+                  onChange={(event) => setStart(event.target.value)}
+                />
+              </label>
+              <label className='text-xs'>
+                {t('End date')}
+                <Input
+                  type='date'
+                  className='h-8 w-auto'
+                  value={end}
+                  min={start || undefined}
+                  max={yesterday}
+                  onChange={(event) => setEnd(event.target.value)}
+                />
+              </label>
+              <Button
+                size='sm'
+                type='submit'
+                variant='outline'
+                disabled={!validRange}
+              >
+                {t('Apply')}
+              </Button>
+            </form>
+            <span className='text-muted-foreground basis-full text-xs'>
+              {periodLabel} ·{' '}
+              {t(
+                'Complete UTC days, both dates included (1–90 days; today excluded)'
+              )}
             </span>
+            {custom && (
+              <span className='text-muted-foreground basis-full text-xs'>
+                {t(
+                  'Historical totals reflect records still available. Empty history is not a verified zero.'
+                )}
+              </span>
+            )}
+            {!validRange && start && end && (
+              <span className='text-destructive text-xs'>
+                {t('Select 1 to 90 complete UTC days, excluding today')}
+              </span>
+            )}
             {(charges.isPending || costs.isPending) && (
               <span role='status'>{t('Loading')}</span>
             )}
             {charges.isError && (
               <div className='flex items-center gap-2'>
                 <span role='alert' className='text-destructive text-sm'>
-                  {t('Could not load ACU user charges.')}
+                  {charges.error.message ===
+                  'Supplier report timed out; select a shorter date range'
+                    ? t(
+                        'Supplier report timed out; select a shorter date range'
+                      )
+                    : t('Could not load ACU user charges.')}
                 </span>
                 <Button
                   size='sm'
@@ -388,7 +474,10 @@ export function ACUSupplierBalances() {
             )}
             {costs.isError && (
               <span role='alert' className='text-destructive text-sm'>
-                {t('Could not load supplier period costs.')}
+                {costs.error.message ===
+                'Supplier report timed out; select a shorter date range'
+                  ? t('Supplier report timed out; select a shorter date range')
+                  : t('Could not load supplier period costs.')}
               </span>
             )}
           </div>
@@ -448,14 +537,14 @@ export function ACUSupplierBalances() {
                       )}
                     </td>
                     <td className='tabular-nums'>
-                      {charges.data
+                      {chargeAvailable
                         ? cnyFormatter.format(
                             chargesByWallet.get(wallet.id) ?? 0
                           )
                         : '—'}
                     </td>
                     <td className='tabular-nums'>
-                      {costs.data
+                      {costAvailable
                         ? cnyFormatter.format(costsByWallet.get(wallet.id) ?? 0)
                         : '—'}
                     </td>
@@ -535,12 +624,14 @@ export function ACUSupplierBalances() {
                       {t('Without a supplier binding')}
                     </th>
                     <td className='tabular-nums'>
-                      {charges.data
+                      {chargeAvailable
                         ? cnyFormatter.format(unassignedCharges)
                         : '—'}
                     </td>
                     <td className='tabular-nums'>
-                      {costs.data ? cnyFormatter.format(unassignedCosts) : '—'}
+                      {costAvailable
+                        ? cnyFormatter.format(unassignedCosts)
+                        : '—'}
                     </td>
                     <td>
                       <Button
@@ -558,10 +649,12 @@ export function ACUSupplierBalances() {
                       {t('Period total')}
                     </th>
                     <td className='tabular-nums'>
-                      {charges.data ? cnyFormatter.format(totalCharges) : '—'}
+                      {chargeAvailable
+                        ? cnyFormatter.format(totalCharges)
+                        : '—'}
                     </td>
                     <td className='tabular-nums'>
-                      {costs.data ? cnyFormatter.format(totalCosts) : '—'}
+                      {costAvailable ? cnyFormatter.format(totalCosts) : '—'}
                     </td>
                     <td className='text-muted-foreground text-xs'>
                       {missingCnySnapshots > 0 &&
@@ -735,13 +828,14 @@ export function ACUSupplierBalances() {
         <ACUSupplierDetail
           wallet={detail.wallet}
           view={detail.view}
-          days={chargeDays}
+          params={params}
+          periodLabel={periodLabel}
           onClose={() => setDetail(undefined)}
         />
       )}
       {unassignedOpen && (
         <ACUSupplierUnassigned
-          days={chargeDays}
+          periodLabel={periodLabel}
           costs={costs.data ? unassignedCostRows : undefined}
           charges={charges.data ? unassignedChargeRows : undefined}
           money={cnyFormatter}

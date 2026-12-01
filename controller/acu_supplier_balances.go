@@ -13,12 +13,12 @@ import (
 )
 
 func ACUSupplierDetails(c *gin.Context) {
-	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
-	if err != nil || (days != 7 && days != 30) {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Range must be 7 or 30 days"})
+	days, since, until, err := supplierPeriod(c, time.Now())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	result, err := service.ACUSupplierModelDetails(c.Request.Context(), c.Param("wallet"), days)
+	result, err := service.ACUSupplierModelDetails(c.Request.Context(), c.Param("wallet"), days, since, until)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -36,14 +36,14 @@ func ACUSupplierCalibrations(c *gin.Context) {
 }
 
 func ACUSupplierPeriodCosts(c *gin.Context) {
-	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
-	if err != nil || (days != 7 && days != 30) {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Range must be 7 or 30 days"})
+	days, since, until, err := supplierPeriod(c, time.Now())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 26*time.Second)
 	defer cancel()
-	rows, err := service.ACUSupplierPeriodCosts(ctx, days)
+	rows, err := service.ACUSupplierPeriodCosts(ctx, days, since, until)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -66,12 +66,12 @@ func ACUSupplierEconomics(c *gin.Context) {
 }
 
 func ACUSupplierUserCharges(c *gin.Context) {
-	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
-	if err != nil || (days != 7 && days != 30) {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Range must be 7 or 30 days"})
+	days, since, until, err := supplierPeriod(c, time.Now())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	result, err := service.ACUSupplierUserCharges(days)
+	result, err := service.ACUSupplierUserCharges(c.Request.Context(), days, since, until)
 	if err != nil {
 		common.ApiError(c, err)
 		return

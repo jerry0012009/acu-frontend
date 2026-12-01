@@ -205,8 +205,8 @@ func getMediaCostsInRange(ctx context.Context, days int, since, until time.Time)
 	return result, nil
 }
 
-func ACUSupplierPeriodCosts(ctx context.Context, days int) ([]supplierPeriodCostRow, error) {
-	return acuSupplierCostsInRange(ctx, days, false, time.Time{}, time.Time{})
+func ACUSupplierPeriodCosts(ctx context.Context, days int, since, until time.Time) ([]supplierPeriodCostRow, error) {
+	return acuSupplierCostsInRange(ctx, days, false, since, until)
 }
 
 func acuSupplierCostsInRange(ctx context.Context, days int, models bool, since, until time.Time) ([]supplierPeriodCostRow, error) {
@@ -229,7 +229,15 @@ func acuSupplierCostsInRange(ctx context.Context, days int, models bool, since, 
 		}
 		defer response.Body.Close()
 		if response.StatusCode != http.StatusOK {
-			return errors.New("supplier upstream cost report unavailable")
+			var failure struct {
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if common.DecodeJson(response.Body, &failure) == nil && strings.Contains(failure.Error.Message, "statement timeout") {
+				return errors.New("Supplier report timed out; select a shorter date range")
+			}
+			return errors.New("Supplier upstream cost report unavailable")
 		}
 		return common.DecodeJson(response.Body, &rows)
 	})

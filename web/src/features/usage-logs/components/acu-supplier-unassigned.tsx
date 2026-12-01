@@ -14,7 +14,7 @@ import type {
 } from '../lib/acu-supplier-attribution'
 
 type Props = {
-  days: 7 | 30
+  periodLabel: string
   costs?: SupplierPeriodCost[]
   charges?: SupplierUserCharge[]
   money: Intl.NumberFormat
@@ -59,8 +59,7 @@ export function ACUSupplierUnassigned(props: Props) {
         <DialogHeader>
           <DialogTitle>{t('Without a supplier binding')}</DialogTitle>
           <DialogDescription>
-            {props.days === 7 ? t('Last 7 days') : t('Last 30 days')} ·{' '}
-            {t('Completed UTC days')}
+            {props.periodLabel} · {t('Completed UTC days')}
           </DialogDescription>
         </DialogHeader>
         {(!props.costs || !props.charges) && (

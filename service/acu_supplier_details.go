@@ -55,14 +55,14 @@ func supplierRead(ctx context.Context, path string, out any) error {
 	return common.DecodeJson(response.Body, out)
 }
 
-func ACUSupplierModelDetails(ctx context.Context, wallet string, days int) (any, error) {
+func ACUSupplierModelDetails(ctx context.Context, wallet string, days int, since, until time.Time) (any, error) {
 	var inventory supplierInventory
 	if err := supplierRead(ctx, "supplier-balances", &inventory); err != nil {
 		return nil, err
 	}
 	for _, w := range inventory.Wallets {
 		if w.ID == wallet {
-			return supplierReport(ctx, inventory, wallet, days, time.Time{}, time.Time{}, true)
+			return supplierReport(ctx, inventory, wallet, days, since, until, true)
 		}
 	}
 	return nil, fmt.Errorf("unknown supplier wallet")
@@ -118,7 +118,7 @@ func supplierReport(ctx context.Context, inventory supplierInventory, wallet str
 		if since.IsZero() {
 			charges, err = supplierCompletedCharges(days, models)
 		} else {
-			charges, err = model.ACUSupplierChargesInRange(bounded, since, until, models)
+			charges, err = supplierRangeCharges(bounded, since, until, models)
 		}
 		return err
 	})
