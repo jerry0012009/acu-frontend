@@ -73,6 +73,7 @@ import {
   monitorReason,
   monitorProfileEligible,
   monitorStateLabel,
+  protocolCompactLabel,
   protocolLabel,
   sortMonitorChannels,
   sortMonitorModels,
@@ -1195,12 +1196,12 @@ export function ACUChannelMonitor(
           <div className='min-w-0 space-y-1 text-xs sm:col-span-2 xl:col-span-1'>
             <span className='text-muted-foreground'>{t('Protocol')}</span>
             <div
-              className='bg-muted flex min-h-8 max-w-full flex-wrap rounded-md p-0.5'
+              className='bg-muted flex min-h-8 max-w-full flex-nowrap overflow-x-auto rounded-md p-0.5'
               aria-label={t('Protocol')}
             >
               {(
                 [
-                  ['all', t('All protocols')],
+                  ['all', t('All')],
                   ...(
                     [
                       'responses',
@@ -1217,14 +1218,14 @@ export function ACUChannelMonitor(
                   type='button'
                   size='sm'
                   variant={protocol === value ? 'default' : 'ghost'}
-                  className='h-auto min-h-7 max-w-full px-2 text-left text-xs whitespace-normal'
+                  className='h-7 shrink-0 whitespace-nowrap px-2 text-xs'
                   aria-pressed={protocol === value}
                   onClick={() => {
                     setProtocol(value)
                     setProbeCursor(undefined)
                   }}
                 >
-                  <span className='truncate'>{label}</span>
+                  <span>{value === 'all' ? label : protocolCompactLabel(value)}</span>
                 </Button>
               ))}
             </div>
