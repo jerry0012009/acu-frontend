@@ -578,6 +578,28 @@ export type ACUChannelMonitor = {
   defaultCandidatePreferenceScores: Record<string, number>
 }
 
+export type ACUMonitorProbeSummary = {
+  endAt: number
+  observedAt: number
+  byProtocol: Record<string, Record<string, string>>
+}
+
+export async function getACUMonitorProbeSummary(signal: AbortSignal) {
+  const { data } = await api.get<{
+    success: boolean
+    data?: { probeSummary?: ACUMonitorProbeSummary }
+  }>('/api/log/acu-channel-monitor?view=probe-summary', {
+    signal,
+    disableDuplicate: true,
+    skipErrorHandler: true,
+    timeout: 12_000,
+  })
+  if (!data.success || !data.data?.probeSummary) {
+    throw new Error('Probe summary unavailable')
+  }
+  return data.data.probeSummary
+}
+
 export type ACUExecutionProfile = {
   executionProfileId: string
   modelId: string

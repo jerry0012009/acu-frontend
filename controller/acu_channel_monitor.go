@@ -26,6 +26,10 @@ func GetACUChannelMonitor(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if c.Query("view") == "probe-summary" {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"probeSummary": result.ProbeSummary}})
+		return
+	}
 	if result.View == "overview" {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": dto.ACUCompactOverview(result)})
 		return

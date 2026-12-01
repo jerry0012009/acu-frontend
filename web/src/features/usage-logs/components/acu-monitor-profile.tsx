@@ -38,6 +38,8 @@ import {
   profileLatencyDisplay,
   protocolShortLabel,
 } from './acu-monitor-presentation'
+import type { ProbeBarCell } from './acu-probe-bar-model'
+import { ACUProbeBar } from './acu-probe-bars'
 import { ACUProfileScoreDetails } from './acu-profile-score-details'
 import { ACUTokenProfileWeight } from './acu-token-profile-weight'
 
@@ -102,6 +104,7 @@ export function ACUMonitorProfile(
     showModel?: boolean
     showDiagnostics?: boolean
     probeRange?: ACUProbeTimelineRange
+    probeBarCells?: ProbeBarCell[]
     monitorProtocol?: Parameters<typeof getACUChannelMonitor>[4]
   }
 ) {
@@ -533,16 +536,28 @@ export function ACUMonitorProfile(
           />
         </Button>
       </div>
-      {!props.monitorProtocol && <div className='mt-2'>
-        <StatusTimeline
-          label={`${t('Probe')} · ${props.probeRange ?? '48h'}`}
-          buckets={(profile.probeBuckets ?? []).map((bucket) => ({
-            key: bucket.bucket,
-            tone: classifyProbeBucket(bucket),
-            title: probeBucketTitle(bucket),
-          }))}
-        />
-      </div>}
+      {props.probeBarCells && (
+        <div className='mt-2'>
+          <ACUProbeBar
+            cells={props.probeBarCells}
+            range={props.probeRange ?? '48h'}
+          />
+        </div>
+      )}
+      {!props.probeBarCells &&
+        (!props.monitorProtocol ||
+          profile.probeBuckets?.some((bucket) => bucket.totalCount > 0)) && (
+          <div className='mt-2'>
+            <StatusTimeline
+              label={`${t('Probe')} · ${props.probeRange ?? '48h'}`}
+              buckets={(profile.probeBuckets ?? []).map((bucket) => ({
+                key: bucket.bucket,
+                tone: classifyProbeBucket(bucket),
+                title: probeBucketTitle(bucket),
+              }))}
+            />
+          </div>
+        )}
       {detailsOpen && (
         <div className='mt-3 space-y-3 text-xs'>
           {props.showDiagnostics && (
@@ -675,9 +690,18 @@ function ProfileProbeTimeline(props: {
     getNextPageParam: (page) => page.data?.nextCursor,
     staleTime: 15_000,
   })
-  const probes = timeline.data?.pages.flatMap((page) => page.data?.probeHistory ?? [])
+  const probes = timeline.data?.pages.flatMap(
+    (page) => page.data?.probeHistory ?? []
+  )
   const { bucketMs, bucketCount } = probeTimelineSpec(props.range)
-  const buckets = probes ? buildProbeBuckets(probes, bucketMs, Math.floor(timeline.dataUpdatedAt / bucketMs) * bucketMs, bucketCount) : []
+  const buckets = probes
+    ? buildProbeBuckets(
+        probes,
+        bucketMs,
+        Math.floor(timeline.dataUpdatedAt / bucketMs) * bucketMs,
+        bucketCount
+      )
+    : []
   return (
     <div className='grid gap-1'>
       {timeline.isPending && <span role='status'>{t('Loading')}</span>}
@@ -693,18 +717,27 @@ function ProfileProbeTimeline(props: {
           {t('Retry')}
         </Button>
       )}
-      {probes && !timeline.hasNextPage && <StatusTimeline label={`${t('Probe')} · ${props.range}`} buckets={buckets.map((bucket) => ({ key: bucket.bucket, tone: classifyProbeBucket(bucket), title: probeBucketTitle(bucket) }))} />}
+      {probes && !timeline.hasNextPage && (
+        <StatusTimeline
+          label={`${t('Probe')} · ${props.range}`}
+          buckets={buckets.map((bucket) => ({
+            key: bucket.bucket,
+            tone: classifyProbeBucket(bucket),
+            title: probeBucketTitle(bucket),
+          }))}
+        />
+      )}
       {probes?.map((probe) => (
-          <div
-            key={
-              probe.probe_attempt_id ??
-              `${probe.started_at}:${probe.execution_profile_id}`
-            }
-          >
-            {new Date(probe.started_at).toLocaleString()} ·{' '}
-            {formatProbeResult(probe)}
-          </div>
-        ))}
+        <div
+          key={
+            probe.probe_attempt_id ??
+            `${probe.started_at}:${probe.execution_profile_id}`
+          }
+        >
+          {new Date(probe.started_at).toLocaleString()} ·{' '}
+          {formatProbeResult(probe)}
+        </div>
+      ))}
       {timeline.data?.pages[0]?.data?.probeHistory?.length === 0 && (
         <span>{t('No samples')}</span>
       )}

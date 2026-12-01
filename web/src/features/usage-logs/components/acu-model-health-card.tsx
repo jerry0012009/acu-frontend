@@ -19,6 +19,8 @@ import {
   ACUMonitorProfile,
   type ACUMonitorProfileActions,
 } from './acu-monitor-profile'
+import { mergeProbeBars, type ProbeBarCell } from './acu-probe-bar-model'
+import { ACUProbeBar } from './acu-probe-bars'
 
 export function ACUModelHealthCard(
   props: ACUMonitorProfileActions & {
@@ -26,6 +28,7 @@ export function ACUModelHealthCard(
     focusedLine?: string
     showDiagnostics?: boolean
     probeRange?: ACUProbeTimelineRange
+    probeBars?: ReadonlyMap<string, ProbeBarCell[]>
     monitorProtocol?: Parameters<
       typeof import('../api').getACUChannelMonitor
     >[4]
@@ -89,14 +92,29 @@ export function ACUModelHealthCard(
             }))}
           />
         )}
-        <StatusTimeline
-          label={`${t('Probe')} · ${props.probeRange ?? '48h'}`}
-          buckets={props.model.probeBuckets.map((bucket) => ({
-            key: bucket.bucket,
-            tone: classifyModelProbeBucket(bucket),
-            title: probeBucketTitle(bucket),
-          }))}
-        />
+        {props.probeBars ? (
+          <ACUProbeBar
+            range={props.probeRange ?? '48h'}
+            cells={mergeProbeBars(
+              props.model.profiles.map((profile) => profile.executionProfileId),
+              props.probeBars
+            )}
+          />
+        ) : null}
+        {!props.probeBars &&
+          (!props.monitorProtocol ||
+            props.model.probeBuckets.some(
+              (bucket) => bucket.totalCount > 0
+            )) && (
+            <StatusTimeline
+              label={`${t('Probe')} · ${props.probeRange ?? '48h'}`}
+              buckets={props.model.probeBuckets.map((bucket) => ({
+                key: bucket.bucket,
+                tone: classifyModelProbeBucket(bucket),
+                title: probeBucketTitle(bucket),
+              }))}
+            />
+          )}
         {props.showDiagnostics && (
           <div className='text-muted-foreground text-xs'>
             {props.model.availability === null
@@ -141,6 +159,10 @@ export function ACUModelHealthCard(
                 {...props}
                 key={`${token?.scope?.tokenId ?? ''}:${profile.executionProfileId}`}
                 profile={profile}
+                probeBarCells={
+                  props.probeBars?.get(profile.executionProfileId) ??
+                  props.probeBars?.get('')
+                }
               />
             ))}
           </div>

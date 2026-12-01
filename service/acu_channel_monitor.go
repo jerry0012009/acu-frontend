@@ -118,6 +118,19 @@ func GetACURetailProfileRanks(ctx context.Context) (dto.ACUChannelMonitor, error
 
 func GetACUChannelMonitorView(ctx context.Context, rangeValue, supplyStrategy, scenario, probeRange, protocol, view, profile, cursor string) (dto.ACUChannelMonitor, error) {
 	switch view {
+	case "probe-summary":
+		// A separate compact snapshot, independent of routing policy and range.
+		res, err := acuRouterAdminRequestWithTimeout(ctx, 10*time.Second, http.MethodGet, "/internal/admin/channel-monitor/probe-summary", nil)
+		if err != nil {
+			return dto.ACUChannelMonitor{}, err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return dto.ACUChannelMonitor{}, fmt.Errorf("probe summary returned HTTP %d", res.StatusCode)
+		}
+		var result dto.ACUChannelMonitor
+		err = common.DecodeJson(res.Body, &result)
+		return result, err
 	case "overview":
 		if supplierChargeOption("ACUChannelMonitorLegacy") {
 			return GetACUChannelMonitor(ctx, rangeValue, supplyStrategy, scenario, probeRange, protocol)

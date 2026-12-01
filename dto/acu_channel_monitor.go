@@ -42,6 +42,7 @@ func ACUCompactOverview(result ACUChannelMonitor) any {
 }
 
 type ACUChannelMonitor struct {
+	ProbeSummary                     *ACUMonitorProbeSummary    `json:"probeSummary,omitempty"`
 	View                             string                     `json:"view,omitempty"`
 	SummaryAt                        *string                    `json:"summaryAt,omitempty"`
 	NextCursor                       *string                    `json:"nextCursor,omitempty"`
@@ -60,6 +61,12 @@ type ACUChannelMonitor struct {
 	SupplyInventory                  []map[string]interface{}   `json:"supplyInventory"`
 	ModelPool                        []map[string]interface{}   `json:"modelPool"`
 	DefaultCandidatePreferenceScores map[string]float64         `json:"defaultCandidatePreferenceScores"`
+}
+
+type ACUMonitorProbeSummary struct {
+	EndAt      int64                        `json:"endAt"`
+	ObservedAt int64                        `json:"observedAt"`
+	ByProtocol map[string]map[string]string `json:"byProtocol"`
 }
 
 // ACURoutingCatalog is the user-safe subset required to configure an API

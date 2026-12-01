@@ -32,6 +32,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getACUChannelMonitor,
+  getACUMonitorProbeSummary,
   getACUGlobalRoutingPolicy,
   getACURoutingUtilityConfig,
   getACUTokenProfileRouting,
@@ -81,6 +82,7 @@ import {
   type ACUMonitorSort,
 } from './acu-monitor-presentation'
 import { ACUMonitorQuickCalibration } from './acu-monitor-quick-calibration'
+import { buildProbeBars } from './acu-probe-bar-model'
 import { ACUProfileProbeInspector } from './acu-profile-probe-inspector'
 import { ACUVeridropInspector } from './acu-veridrop-inspector'
 
@@ -309,23 +311,36 @@ export function ACUChannelMonitor(
       range,
       supplyStrategy,
       'standard',
-      probeRange,
+      '48h',
       protocol,
     ],
     queryFn: ({ signal }) =>
-      getACUChannelMonitor(
-        range,
-        supplyStrategy,
-        'standard',
-        probeRange,
-        protocol,
-        { view: 'overview', signal }
-      ),
+      getACUChannelMonitor(range, supplyStrategy, 'standard', '48h', protocol, {
+        view: 'overview',
+        signal,
+      }),
     staleTime: MONITOR_REFRESH_MS,
     gcTime: MONITOR_REFRESH_MS,
     enabled: activeTab !== 'suppliers',
     refetchInterval: MONITOR_REFRESH_MS,
   })
+  const showModelOverview =
+    activeTab === 'overview' && overviewLayout === 'model'
+  const probeSummary = useQuery({
+    queryKey: ['acu-monitor-probe-summary'],
+    queryFn: ({ signal }) => getACUMonitorProbeSummary(signal),
+    enabled: showModelOverview,
+    staleTime: 30_000,
+    refetchInterval: ({ state }) => (state.data ? 60_000 : 15_000),
+    retry: false,
+  })
+  const probeBars = useMemo(
+    () =>
+      probeSummary.data
+        ? buildProbeBars(probeSummary.data, protocol, probeRange)
+        : undefined,
+    [probeSummary.data, protocol, probeRange]
+  )
   let detailView: 'history' | 'timeline' | 'catalog' = 'catalog'
   if (activeTab === 'history') detailView = 'history'
   if (activeTab === 'probes') detailView = 'timeline'
@@ -368,7 +383,9 @@ export function ACUChannelMonitor(
     refetchInterval: (query) =>
       query.state.data?.data?.summaryAt ? 60_000 : 5_000,
   })
-  const trendRows = (showTrends ? trend.data?.data?.history : undefined) ?? query.data?.data?.history
+  const trendRows =
+    (showTrends ? trend.data?.data?.history : undefined) ??
+    query.data?.data?.history
   const apiKeysQuery = useQuery({
     queryKey: ['channel-monitor-api-keys'],
     queryFn: () => getApiKeys({ p: 1, size: 100 }),
@@ -1385,6 +1402,26 @@ export function ACUChannelMonitor(
                         </Button>
                       ))}
                     </div>
+                    <span
+                      className='text-muted-foreground text-xs'
+                      role='status'
+                    >
+                      {!probeSummary.data &&
+                        (probeSummary.isError
+                          ? t('Probe snapshot unavailable')
+                          : t('Probe snapshot pending'))}
+                      {probeSummary.data &&
+                        t('Probe snapshot: {{time}}', {
+                          time: new Date(
+                            probeSummary.data.observedAt
+                          ).toLocaleTimeString(),
+                        })}
+                      {probeSummary.data &&
+                        (probeSummary.isError ||
+                          Date.now() - probeSummary.data.observedAt >
+                            6 * 60_000) &&
+                        ` · ${t('Stale')}`}
+                    </span>
                   </>
                 )}
               </div>
@@ -1420,6 +1457,7 @@ export function ACUChannelMonitor(
                   <ACUModelHealthCard
                     key={model.modelId}
                     model={model}
+                    probeBars={probeBars}
                     focusedLine={props.focus?.line}
                     showDiagnostics={isAdmin}
                     probeRange={probeRange}

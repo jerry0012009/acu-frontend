@@ -54,6 +54,73 @@ await i18n
 ).IS_REACT_ACT_ENVIRONMENT = true
 after(() => domWindow.close())
 
+test('expanded model shows each Profile probe bar without opening its details', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const at = Date.UTC(2026, 11, 1, 10)
+  const profiles = ['pass', 'fail', 'empty'].map((id) => ({
+    executionProfileId: id,
+    canonicalModel: 'test-model',
+    channel: id,
+    provider: id,
+    protocol: ['messages'],
+    routingEnabled: true,
+    state: 'healthy',
+  })) as Parameters<typeof ACUMonitorProfile>[0]['profile'][]
+  try {
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <ACUModelHealthCard
+            probeRange='24h'
+            monitorProtocol='messages'
+            probeBars={
+              new Map([
+                ['', [{ at, result: 0 }]],
+                ['pass', [{ at, result: 1 }]],
+                ['fail', [{ at, result: 2 }]],
+              ])
+            }
+            model={{
+              modelId: 'test-model',
+              profiles,
+              buckets: [],
+              probeBuckets: [],
+              totalCount: 3,
+              eligibleCount: 3,
+              requestCount: 0,
+              successCount: 0,
+              availability: null,
+            }}
+          />
+        </I18nextProvider>
+      )
+    })
+    const timeline = '[aria-label="Probe · 24h timeline"]'
+    const colors = () =>
+      [...container.querySelectorAll(`${timeline} > span`)].map((cell) =>
+        cell.getAttribute('title')?.split(' · ').at(-1)
+      )
+    assert.deepEqual(colors(), ['Success and failure'])
+    await act(async () => container.querySelector('button')?.click())
+    assert.deepEqual(colors(), [
+      'Success and failure',
+      'Success',
+      'Failed',
+      'No samples',
+    ])
+    assert.equal(
+      container.querySelectorAll('article button[aria-expanded="false"]')
+        .length,
+      3
+    )
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
+})
+
 test('renders anonymous model lines and isolates user-facing supply evidence', async () => {
   const container = document.createElement('div')
   document.body.append(container)
