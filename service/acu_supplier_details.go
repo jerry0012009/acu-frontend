@@ -62,6 +62,9 @@ func ACUSupplierModelDetails(ctx context.Context, wallet string, days int, since
 	}
 	for _, w := range inventory.Wallets {
 		if w.ID == wallet {
+			if !since.IsZero() && !since.Before(until) {
+				return []supplierModelTotal{}, nil
+			}
 			return supplierReport(ctx, inventory, wallet, days, since, until, true)
 		}
 	}

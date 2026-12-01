@@ -103,12 +103,10 @@ export function ACUSupplierBalances() {
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [custom, setCustom] = useState<{ start: string; end: string }>()
-  const today = new Date().toISOString().slice(0, 10)
   const validRange =
     !!start &&
     !!end &&
     start <= end &&
-    start <= today &&
     Date.parse(end) - Date.parse(start) < 90 * 86_400_000
   const params = custom ?? { days: chargeDays }
   const periodKey = custom ? `${custom.start}:${custom.end}` : chargeDays
@@ -418,7 +416,6 @@ export function ACUSupplierBalances() {
                   className='h-8 w-auto'
                   value={end}
                   min={start || undefined}
-                  max={undefined}
                   onChange={(event) => setEnd(event.target.value)}
                 />
               </label>
@@ -434,7 +431,7 @@ export function ACUSupplierBalances() {
             <span className='text-muted-foreground basis-full text-xs'>
               {periodLabel} ·{' '}
               {t(
-                'Complete UTC days, both dates included (1–90 days; future dates read up to today)'
+                'Complete UTC days only (1–90 days, both dates inclusive; open and future days excluded)'
               )}
             </span>
             {custom && (
@@ -446,9 +443,7 @@ export function ACUSupplierBalances() {
             )}
             {!validRange && start && end && (
               <span className='text-destructive text-xs'>
-                {t(
-                  'Select 1 to 90 complete UTC days; future dates are read up to today'
-                )}
+                {t('Select a date range of 1 to 90 days')}
               </span>
             )}
             {(charges.isPending || costs.isPending) && (

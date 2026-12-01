@@ -41,6 +41,10 @@ func ACUSupplierPeriodCosts(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
 	}
+	if !since.IsZero() && !since.Before(until) {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": []any{}})
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 26*time.Second)
 	defer cancel()
 	rows, err := service.ACUSupplierPeriodCosts(ctx, days, since, until)
@@ -69,6 +73,10 @@ func ACUSupplierUserCharges(c *gin.Context) {
 	days, since, until, err := supplierPeriod(c, time.Now())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if !since.IsZero() && !since.Before(until) {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": []any{}})
 		return
 	}
 	result, err := service.ACUSupplierUserCharges(c.Request.Context(), days, since, until)
