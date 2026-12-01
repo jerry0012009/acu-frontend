@@ -369,6 +369,7 @@ export type ACUChannelMonitorProfile = {
   profilePreferenceScore?: number | null
   profilePreferenceMultiplier?: number | null
   profileRank: number | null
+  profileRankProtocol?: string
   profileCandidateCount: number | null
   profileCost: number | null
   profileLatencyMs: number | null
@@ -563,11 +564,18 @@ export type ACUMonitorScenario = 'small' | 'standard' | 'long'
 export type ACUChannelMonitor = {
   view?: 'overview'
   summaryAt?: string
+  rankSummaryAt?: string
   nextCursor?: string
   range: string
   supplyStrategy: ACUSupplyStrategy
   scenario: ACUMonitorScenario
-  protocol: 'all' | 'responses' | 'messages' | 'chat_completions' | 'gemini'
+  protocol:
+    | 'all'
+    | 'responses'
+    | 'messages'
+    | 'chat_completions'
+    | 'gemini'
+    | 'systemone'
   generatedAt: string
   profiles: ACUChannelMonitorProfile[]
   history: ACUChannelHistoryRow[]
@@ -886,7 +894,8 @@ export async function getACUChannelMonitor(
     | 'responses'
     | 'messages'
     | 'chat_completions'
-    | 'gemini' = 'responses',
+    | 'gemini'
+    | 'systemone' = 'responses',
   options?: {
     view: 'overview' | 'catalog' | 'history' | 'timeline' | 'trend'
     profile?: string

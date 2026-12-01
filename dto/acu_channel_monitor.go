@@ -45,6 +45,7 @@ type ACUChannelMonitor struct {
 	ProbeSummary                     *ACUMonitorProbeSummary    `json:"probeSummary,omitempty"`
 	View                             string                     `json:"view,omitempty"`
 	SummaryAt                        *string                    `json:"summaryAt,omitempty"`
+	RankSummaryAt                    *string                    `json:"rankSummaryAt,omitempty"`
 	NextCursor                       *string                    `json:"nextCursor,omitempty"`
 	Range                            string                     `json:"range"`
 	SupplyStrategy                   string                     `json:"supplyStrategy"`
@@ -217,6 +218,7 @@ type ACUChannelMonitorProfile struct {
 	ReasoningControlMode            string                   `json:"reasoningControlMode,omitempty"`
 	ProfileUtility                  *float64                 `json:"profileUtility"`
 	ProfileRank                     *int                     `json:"profileRank"`
+	ProfileRankProtocol             string                   `json:"profileRankProtocol,omitempty"`
 	ProfileCandidateCount           *int                     `json:"profileCandidateCount"`
 	ProfilePreferenceScore          *float64                 `json:"profilePreferenceScore"`
 	ProfilePreferenceMultiplier     *float64                 `json:"profilePreferenceMultiplier"`

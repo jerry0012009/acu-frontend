@@ -94,9 +94,10 @@ export function ACUModelHealthCard(
         )}
         {props.probeBars ? (
           <ACUProbeBar
+            anySuccess
             range={props.probeRange ?? '48h'}
             cells={mergeProbeBars(
-              props.model.profiles.map((profile) => profile.executionProfileId),
+              profiles.map((profile) => profile.executionProfileId),
               props.probeBars
             )}
           />

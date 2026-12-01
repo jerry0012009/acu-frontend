@@ -102,14 +102,10 @@ test('expanded model shows each Profile probe bar without opening its details', 
       [...container.querySelectorAll(`${timeline} > span`)].map((cell) =>
         cell.getAttribute('title')?.split(' · ').at(-1)
       )
-    assert.deepEqual(colors(), ['Success and failure'])
+    assert.deepEqual(colors(), ['Success'])
+    assert.ok(container.querySelector(`${timeline} > .bg-success`))
     await act(async () => container.querySelector('button')?.click())
-    assert.deepEqual(colors(), [
-      'Success and failure',
-      'Success',
-      'Failed',
-      'No samples',
-    ])
+    assert.deepEqual(colors(), ['Success', 'Success', 'Failed', 'No samples'])
     assert.equal(
       container.querySelectorAll('article button[aria-expanded="false"]')
         .length,

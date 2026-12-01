@@ -36,7 +36,7 @@ import {
   monitorReason,
   monitorStateLabel,
   profileLatencyDisplay,
-  protocolShortLabel,
+  protocolLabel,
 } from './acu-monitor-presentation'
 import type { ProbeBarCell } from './acu-probe-bar-model'
 import { ACUProbeBar } from './acu-probe-bars'
@@ -168,11 +168,28 @@ export function ACUMonitorProfile(
               </span>
             )}
           </div>
-          <div className='text-muted-foreground text-xs'>
+          <div className='text-muted-foreground text-xs wrap-anywhere'>
+            {t('Native probe protocol')}:{' '}
             {profile.protocol
-              .map((value) => protocolShortLabel(value, t))
+              .map((value) => protocolLabel(value, t))
               .join(' · ')}
           </div>
+          <div className='text-muted-foreground text-xs wrap-anywhere'>
+            {t('Ingress protocols')}:{' '}
+            {(profile.executableProtocols ?? profile.protocol)
+              .map((value) => protocolLabel(value, t))
+              .join(' · ')}
+          </div>
+          {props.showDiagnostics && (
+            <div className='text-muted-foreground text-xs wrap-anywhere'>
+              {t('Rank')}:{' '}
+              {profile.profileRank == null
+                ? t('Not scored')
+                : `#${profile.profileRank}/${profile.profileCandidateCount ?? '?'}`}
+              {profile.profileRankProtocol &&
+                ` · ${protocolLabel(profile.profileRankProtocol, t)}`}
+            </div>
+          )}
           {editing ? (
             <form
               className='flex min-w-0 flex-wrap items-center gap-1'
@@ -568,9 +585,7 @@ export function ACUMonitorProfile(
               <ACUProfileScoreDetails profile={profile} />
               <div>
                 {t('Routing score')}:{' '}
-                {profile.profileUtility?.toFixed(3) ?? t('Not scored')} · #
-                {profile.profileRank ?? '?'}/
-                {profile.profileCandidateCount ?? '?'}
+                {profile.profileUtility?.toFixed(3) ?? t('Not scored')}
               </div>
               <div>
                 {t('Multiplier')}:{' '}

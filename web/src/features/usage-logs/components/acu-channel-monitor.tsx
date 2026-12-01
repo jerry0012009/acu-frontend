@@ -1201,10 +1201,15 @@ export function ACUChannelMonitor(
               {(
                 [
                   ['all', t('All protocols')],
-                  ['responses', t('Responses')],
-                  ['messages', t('Messages')],
-                  ['chat_completions', t('Chat')],
-                  ['gemini', t('Gemini')],
+                  ...(
+                    [
+                      'responses',
+                      'messages',
+                      'chat_completions',
+                      'gemini',
+                      'systemone',
+                    ] as const
+                  ).map((value) => [value, protocolLabel(value, t)] as const),
                 ] as const
               ).map(([value, label]) => (
                 <Button
@@ -1212,7 +1217,7 @@ export function ACUChannelMonitor(
                   type='button'
                   size='sm'
                   variant={protocol === value ? 'default' : 'ghost'}
-                  className='h-7 min-w-0 flex-1 px-2 text-xs'
+                  className='h-auto min-h-7 max-w-full px-2 text-left text-xs whitespace-normal'
                   aria-pressed={protocol === value}
                   onClick={() => {
                     setProtocol(value)
@@ -1340,6 +1345,21 @@ export function ACUChannelMonitor(
                   ` · ${t('Stale')}`}
               </div>
             )}
+          {isAdmin && query.data?.data?.view === 'overview' && (
+            <div className='text-muted-foreground text-xs' role='status'>
+              {query.data.data.rankSummaryAt
+                ? t('Ranking snapshot: {{time}}', {
+                    time: new Date(
+                      query.data.data.rankSummaryAt
+                    ).toLocaleTimeString(),
+                  })
+                : t('Ranking snapshot pending')}
+              {query.data.data.rankSummaryAt &&
+                Date.now() - Date.parse(query.data.data.rankSummaryAt) >
+                  6 * 60_000 &&
+                ` · ${t('Stale')}`}
+            </div>
+          )}
           {(isAdmin || overviewLayout === 'model') && (
             <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-2'>
               <div className='flex min-w-0 flex-wrap items-center gap-2'>

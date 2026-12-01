@@ -158,7 +158,7 @@ func getACUChannelMonitor(ctx context.Context, rangeValue, supplyStrategy, scena
 	if probeRange != "24h" && probeRange != "48h" && probeRange != "7d" {
 		probeRange = "48h"
 	}
-	if protocol != "all" && protocol != "responses" && protocol != "messages" && protocol != "chat_completions" && protocol != "gemini" {
+	if protocol != "all" && protocol != "responses" && protocol != "messages" && protocol != "chat_completions" && protocol != "gemini" && protocol != "systemone" {
 		protocol = "responses"
 	}
 	query := url.Values{}

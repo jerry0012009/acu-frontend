@@ -15,6 +15,7 @@ export type ACUMonitorProtocol =
   | 'messages'
   | 'chat_completions'
   | 'gemini'
+  | 'systemone'
 
 export function modelProfilePriceRange(
   profiles: ACUChannelMonitorProfile[],
@@ -75,7 +76,8 @@ export function protocolLabel(protocol: string, t: TFunction): string {
   if (protocol === 'responses') return t('OpenAI Responses (Codex)')
   if (protocol === 'messages') return t('Anthropic Messages (Claude protocol)')
   if (protocol === 'chat_completions') return t('OpenAI Chat Completions')
-  if (protocol === 'gemini') return t('Gemini')
+  if (protocol === 'gemini') return t('Gemini GenerateContent')
+  if (protocol === 'systemone') return t('System One')
   return protocol
 }
 

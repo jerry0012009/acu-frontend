@@ -268,6 +268,10 @@ function sortProfilesByRank(
 ): ACUChannelMonitorProfile[] {
   return [...profiles].sort(
     (left, right) =>
+      Number(left.profileRank == null) - Number(right.profileRank == null) ||
+      (left.profileRankProtocol ?? '').localeCompare(
+        right.profileRankProtocol ?? ''
+      ) ||
       (left.profileRank ?? Number.POSITIVE_INFINITY) -
         (right.profileRank ?? Number.POSITIVE_INFINITY) ||
       (right.profileUtility ?? Number.NEGATIVE_INFINITY) -

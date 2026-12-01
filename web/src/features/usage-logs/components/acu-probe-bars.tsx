@@ -12,6 +12,7 @@ const bucketTimeFormat = new Intl.DateTimeFormat(undefined, {
 export function ACUProbeBar(props: {
   cells?: ProbeBarCell[]
   range: ACUProbeTimelineRange
+  anySuccess?: boolean
 }) {
   const { t } = useTranslation()
   const label = `${t('Probe')} · ${props.range}`
@@ -26,11 +27,14 @@ export function ACUProbeBar(props: {
   return (
     <StatusTimeline
       label={label}
-      buckets={props.cells.map(({ at, result }) => ({
-        key: String(at),
-        tone: tones[result],
-        title: `${bucketTimeFormat.format(at)} · ${statuses[result]}`,
-      }))}
+      buckets={props.cells.map(({ at, result }) => {
+        const displayResult = props.anySuccess && (result & 1) ? 1 : result
+        return {
+          key: String(at),
+          tone: tones[displayResult],
+          title: `${bucketTimeFormat.format(at)} · ${statuses[displayResult]}`,
+        }
+      })}
     />
   )
 }
