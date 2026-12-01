@@ -89,6 +89,15 @@ export function protocolShortLabel(protocol: string, t: TFunction): string {
   return protocol
 }
 
+export function protocolCompactLabel(protocol: string): string {
+  if (protocol === 'responses') return 'Resp'
+  if (protocol === 'messages') return 'Msg'
+  if (protocol === 'chat_completions') return 'Chat'
+  if (protocol === 'gemini') return 'Gem'
+  if (protocol === 'systemone') return 'Sys'
+  return protocol
+}
+
 export function monitorStateLabel(state: string, t: TFunction): string {
   const keys: Record<string, string> = {
     healthy: 'Healthy',

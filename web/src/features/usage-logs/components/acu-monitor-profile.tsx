@@ -36,6 +36,7 @@ import {
   monitorReason,
   monitorStateLabel,
   profileLatencyDisplay,
+  protocolCompactLabel,
   protocolLabel,
 } from './acu-monitor-presentation'
 import type { ProbeBarCell } from './acu-probe-bar-model'
@@ -168,17 +169,20 @@ export function ACUMonitorProfile(
               </span>
             )}
           </div>
-          <div className='text-muted-foreground text-xs wrap-anywhere'>
-            {t('Native probe protocol')}:{' '}
-            {profile.protocol
-              .map((value) => protocolLabel(value, t))
-              .join(' · ')}
-          </div>
-          <div className='text-muted-foreground text-xs wrap-anywhere'>
-            {t('Ingress protocols')}:{' '}
-            {(profile.executableProtocols ?? profile.protocol)
-              .map((value) => protocolLabel(value, t))
-              .join(' · ')}
+          <div
+            className='text-muted-foreground flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs'
+            title={`${t('Native probe protocol')}: ${profile.protocol.map((value) => protocolLabel(value, t)).join(' · ')} · ${t('Ingress protocols')}: ${(profile.executableProtocols ?? profile.protocol).map((value) => protocolLabel(value, t)).join(' · ')}`}
+          >
+            <span className='shrink-0'>{t('Protocols')}:</span>
+            <span className='truncate'>
+              {t('Native')}{' '}
+              {profile.protocol.map(protocolCompactLabel).join(' · ')}
+              {' · '}
+              {t('Ingress')}{' '}
+              {(profile.executableProtocols ?? profile.protocol)
+                .map(protocolCompactLabel)
+                .join(' · ')}
+            </span>
           </div>
           {props.showDiagnostics && (
             <div className='text-muted-foreground text-xs wrap-anywhere'>
