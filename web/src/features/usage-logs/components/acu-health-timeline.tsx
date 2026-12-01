@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
 
 const bucketTone = {
-  empty: 'bg-muted',
+  empty: 'bg-muted-foreground/25',
   success: 'bg-success',
   mixed: 'bg-warning',
   failed: 'bg-destructive',

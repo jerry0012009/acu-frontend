@@ -5855,6 +5855,7 @@
     "Probe snapshot: {{time}}": "Probe snapshot: {{time}}",
     "Probe snapshot pending": "Probe snapshot pending",
     "Probe snapshot unavailable": "Probe snapshot unavailable",
+    "{{sampled}} of {{total}} Profiles sampled": "{{sampled}} of {{total}} Profiles sampled",
     "Stale": "Stale",
     "Never verified": "Never verified",
     "A fresh Probe only means a recent check ran; it does not mean the check passed.": "A fresh Probe only means a recent check ran; it does not mean the check passed.",

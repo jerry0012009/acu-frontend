@@ -324,12 +324,10 @@ export function ACUChannelMonitor(
     enabled: activeTab !== 'suppliers',
     refetchInterval: MONITOR_REFRESH_MS,
   })
-  const showModelOverview =
-    activeTab === 'overview' && overviewLayout === 'model'
   const probeSummary = useQuery({
     queryKey: ['acu-monitor-probe-summary'],
     queryFn: ({ signal }) => getACUMonitorProbeSummary(signal),
-    enabled: showModelOverview,
+    enabled: activeTab === 'overview',
     staleTime: 30_000,
     refetchInterval: ({ state }) => (state.data ? 60_000 : 15_000),
     retry: false,
@@ -716,7 +714,7 @@ export function ACUChannelMonitor(
     )
   }, [activeTab, appliedFilters, protocolProfiles, sort])
   const channelGroups = useMemo(() => {
-    if (activeTab !== 'overview') return []
+    if (activeTab !== 'overview' || overviewLayout !== 'channel') return []
     return sortMonitorChannels(
       groupACUChannels(
         protocolProfiles,
@@ -729,6 +727,7 @@ export function ACUChannelMonitor(
     )
   }, [
     activeTab,
+    overviewLayout,
     protocolProfiles,
     query.data?.data?.generatedAt,
     trendRows,
@@ -1331,20 +1330,15 @@ export function ACUChannelMonitor(
                 : t('No samples')}
             </span>
           )}
-          {query.data?.data?.view === 'overview' && (
-            <div className='text-muted-foreground text-xs' role='status'>
-              {query.data.data.summaryAt ? (
-                <>
-                  {t('Last updated')}:{' '}
-                  {new Date(query.data.data.summaryAt).toLocaleString()}
-                  {Date.now() - Date.parse(query.data.data.summaryAt) >
-                    300_000 && ` · ${t('Stale')}`}
-                </>
-              ) : (
-                t('No samples')
-              )}
-            </div>
-          )}
+          {query.data?.data?.view === 'overview' &&
+            query.data.data.summaryAt && (
+              <div className='text-muted-foreground text-xs' role='status'>
+                {t('Last updated')}:{' '}
+                {new Date(query.data.data.summaryAt).toLocaleString()}
+                {Date.now() - Date.parse(query.data.data.summaryAt) > 300_000 &&
+                  ` · ${t('Stale')}`}
+              </div>
+            )}
           {(isAdmin || overviewLayout === 'model') && (
             <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-2'>
               <div className='flex min-w-0 flex-wrap items-center gap-2'>
@@ -1384,50 +1378,42 @@ export function ACUChannelMonitor(
                     </div>
                   </>
                 )}
-                {overviewLayout === 'model' && (
-                  <>
-                    <span className='text-muted-foreground ml-1 text-xs font-medium'>
-                      {t('Probe history')}
-                    </span>
-                    <div className='bg-muted inline-flex rounded-md p-0.5'>
-                      {(['24h', '48h', '7d'] as const).map((value) => (
-                        <Button
-                          key={value}
-                          size='sm'
-                          variant={probeRange === value ? 'default' : 'ghost'}
-                          className='h-7 px-2.5 text-xs'
-                          aria-pressed={probeRange === value}
-                          onClick={() => {
-                            setProbeRange(value)
-                            setProbeCursor(undefined)
-                          }}
-                        >
-                          {value}
-                        </Button>
-                      ))}
-                    </div>
-                    <span
-                      className='text-muted-foreground text-xs'
-                      role='status'
+                <span className='text-muted-foreground ml-1 text-xs font-medium'>
+                  {t('Probe history')}
+                </span>
+                <div className='bg-muted inline-flex rounded-md p-0.5'>
+                  {(['24h', '48h', '7d'] as const).map((value) => (
+                    <Button
+                      key={value}
+                      size='sm'
+                      variant={probeRange === value ? 'default' : 'ghost'}
+                      className='h-7 px-2.5 text-xs'
+                      aria-pressed={probeRange === value}
+                      onClick={() => {
+                        setProbeRange(value)
+                        setProbeCursor(undefined)
+                      }}
                     >
-                      {!probeSummary.data &&
-                        (probeSummary.isError
-                          ? t('Probe snapshot unavailable')
-                          : t('Probe snapshot pending'))}
-                      {probeSummary.data &&
-                        t('Probe snapshot: {{time}}', {
-                          time: new Date(
-                            probeSummary.data.observedAt
-                          ).toLocaleTimeString(),
-                        })}
-                      {probeSummary.data &&
-                        (probeSummary.isError ||
-                          Date.now() - probeSummary.data.observedAt >
-                            6 * 60_000) &&
-                        ` · ${t('Stale')}`}
-                    </span>
-                  </>
-                )}
+                      {value}
+                    </Button>
+                  ))}
+                </div>
+                <span className='text-muted-foreground text-xs' role='status'>
+                  {!probeSummary.data &&
+                    (probeSummary.isError
+                      ? t('Probe snapshot unavailable')
+                      : t('Probe snapshot pending'))}
+                  {probeSummary.data &&
+                    t('Probe snapshot: {{time}}', {
+                      time: new Date(
+                        probeSummary.data.observedAt
+                      ).toLocaleTimeString(),
+                    })}
+                  {probeSummary.data &&
+                    (probeSummary.isError ||
+                      Date.now() - probeSummary.data.observedAt > 6 * 60_000) &&
+                    ` · ${t('Stale')}`}
+                </span>
               </div>
               {isAdmin ? (
                 <div className='text-muted-foreground flex items-center gap-2 text-xs'>
@@ -1447,6 +1433,7 @@ export function ACUChannelMonitor(
                     channel={channel}
                     showDiagnostics={isAdmin}
                     generatedAt={query.data?.data?.generatedAt ?? ''}
+                    probeBars={probeBars}
                     probeRange={probeRange}
                     monitorProtocol={protocol}
                     profileActions={profileActions}

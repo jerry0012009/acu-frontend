@@ -22,6 +22,8 @@ import {
   ACUMonitorProfile,
   type ACUMonitorProfileActions,
 } from './acu-monitor-profile'
+import { mergeProbeBars, type ProbeBarCell } from './acu-probe-bar-model'
+import { ACUProbeBar } from './acu-probe-bars'
 
 const stateVariant = {
   healthy: 'success',
@@ -40,10 +42,28 @@ export function ACUChannelHealthCard(
       typeof import('../api').getACUChannelMonitor
     >[4]
     probeRange?: import('../api').ACUProbeTimelineRange
+    probeBars?: ReadonlyMap<string, ProbeBarCell[]>
   }
 ) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
+  const profileIds = props.channel.profiles.map(
+    (profile) => profile.executionProfileId
+  )
+  const sampledProfiles =
+    props.probeBars &&
+    profileIds.filter((id) =>
+      props.probeBars?.get(id)?.some((cell) => cell.result !== 0)
+    ).length
+  let probeCoverage = t('Not actively verified')
+  if (sampledProfiles !== undefined) {
+    probeCoverage = t('{{sampled}} of {{total}} Profiles sampled', {
+      sampled: sampledProfiles,
+      total: profileIds.length,
+    })
+  } else if (props.channel.probeCount > 0) {
+    probeCoverage = `${props.channel.probedProfileCount} / ${props.channel.enabledProfileCount} ${t('Profiles passed')}`
+  }
   return (
     <section
       className={cn(
@@ -112,15 +132,13 @@ export function ACUChannelHealthCard(
         </div>
         <div>
           <div className='text-muted-foreground'>{t('Probe coverage')}</div>
-          <div className='mt-1 font-medium'>
-            {props.channel.probeCount === 0
-              ? t('Not actively verified')
-              : `${props.channel.probedProfileCount} / ${props.channel.enabledProfileCount} ${t('Profiles passed')}`}
-          </div>
-          <div className='text-muted-foreground mt-1'>
-            {t('Targeted')} {props.channel.targetedProbeSuccessCount} /{' '}
-            {props.channel.targetedProbeCount}
-          </div>
+          <div className='mt-1 font-medium'>{probeCoverage}</div>
+          {!props.probeBars && props.channel.probeCount > 0 && (
+            <div className='text-muted-foreground mt-1'>
+              {t('Targeted')} {props.channel.targetedProbeSuccessCount} /{' '}
+              {props.channel.targetedProbeCount}
+            </div>
+          )}
           {props.channel.latestFullPoolProbeAt && (
             <div className='text-muted-foreground mt-1'>
               {t('Full pool')}:{' '}
@@ -145,14 +163,23 @@ export function ACUChannelHealthCard(
             title: `${new Date(bucket.bucket).toLocaleString()} · ${bucket.success_count}/${bucket.request_count}`,
           }))}
         />
-        <StatusTimeline
-          label={t('Probe')}
-          buckets={props.channel.probeBuckets.map((bucket) => ({
-            key: bucket.bucket,
-            tone: classifyProbeBucket(bucket),
-            title: probeBucketTitle(bucket),
-          }))}
-        />
+        {props.probeBars ? (
+          <ACUProbeBar
+            range={props.probeRange ?? '48h'}
+            cells={mergeProbeBars(profileIds, props.probeBars)}
+          />
+        ) : (
+          (!props.monitorProtocol || props.channel.probeCount > 0) && (
+            <StatusTimeline
+              label={t('Probe')}
+              buckets={props.channel.probeBuckets.map((bucket) => ({
+                key: bucket.bucket,
+                tone: classifyProbeBucket(bucket),
+                title: probeBucketTitle(bucket),
+              }))}
+            />
+          )
+        )}
         <div className='text-muted-foreground flex flex-wrap justify-between gap-2 text-xs'>
           <span>
             {props.channel.modelCount} {t('models')}
@@ -182,6 +209,10 @@ export function ACUChannelHealthCard(
               {...props}
               key={`${props.tokenProfileActions?.scope?.tokenId ?? ''}:${profile.executionProfileId}`}
               profile={profile}
+              probeBarCells={
+                props.probeBars?.get(profile.executionProfileId) ??
+                props.probeBars?.get('')
+              }
               showModel
               showDiagnostics={props.showDiagnostics}
             />

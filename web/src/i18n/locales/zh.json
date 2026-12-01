@@ -6053,6 +6053,7 @@
     "Probe snapshot: {{time}}": "探针更新于 {{time}}",
     "Probe snapshot pending": "正在等待探针摘要",
     "Probe snapshot unavailable": "探针摘要暂不可用",
+    "{{sampled}} of {{total}} Profiles sampled": "{{sampled}} / {{total}} 条 Profile 有探针样本",
     "Stale": "数据未更新",
     "Never verified": "尚未验证",
     "A fresh Probe only means a recent check ran; it does not mean the check passed.": "表示最近执行过探针，不代表探针一定成功。请同时查看探针结果。",

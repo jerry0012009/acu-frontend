@@ -41,6 +41,8 @@ const { createRoot } = await import('react-dom/client')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { ACUChannelHealthCard } = await import('../acu-channel-health-card')
+const { groupACUChannels } = await import('../acu-channel-health-model')
+const { buildProbeBars } = await import('../acu-probe-bar-model')
 
 const i18n = createInstance()
 await i18n
@@ -50,6 +52,72 @@ await i18n
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 after(() => domWindow.close())
+
+test('compact channel shows a failed probe and an unsampled Profile without opening details', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const channel = groupACUChannels(
+    ['sampled', 'unsampled'].map(
+      (id) =>
+        ({
+          executionProfileId: id,
+          canonicalModel: id,
+          channel: 'example',
+          provider: 'example',
+          protocol: ['responses'],
+          state: 'healthy',
+        }) as never
+    ),
+    []
+  )[0]
+  const endAt = Date.UTC(2026, 7, 5, 12)
+  const probeBars = buildProbeBars(
+    {
+      endAt,
+      observedAt: endAt,
+      byProtocol: { responses: { sampled: `${'0'.repeat(83)}2` } },
+    },
+    'responses',
+    '24h'
+  )
+  try {
+    await act(async () =>
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <ACUChannelHealthCard
+            channel={channel}
+            generatedAt=''
+            monitorProtocol='responses'
+            probeRange='24h'
+            probeBars={probeBars}
+          />
+        </I18nextProvider>
+      )
+    )
+    const selector = '[aria-label="Probe · 24h timeline"]'
+    assert.match(
+      container
+        .querySelector(`${selector} span:last-child`)
+        ?.getAttribute('title') ?? '',
+      /Failed/
+    )
+    await act(async () => container.querySelector('button')?.click())
+    const rows = [...container.querySelectorAll(`article ${selector}`)]
+    assert.equal(rows.length, 2)
+    assert.match(
+      rows[0].lastElementChild?.getAttribute('title') ?? '',
+      /Failed/
+    )
+    assert.match(
+      rows[1].lastElementChild?.getAttribute('title') ?? '',
+      /No samples/
+    )
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
+})
 
 test('shows separate Production and Probe evidence and expands all Profile evidence', async () => {
   const container = document.createElement('div')
