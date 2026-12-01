@@ -36,7 +36,7 @@ interface TimingMetricsCellProps {
   useTimeSec: number
   completionTokens: number
   frtMs?: number
-  routerObserved?: boolean
+  preciseFirstResponse?: boolean
   isStream: boolean
   className?: string
   /**
@@ -64,7 +64,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
   )
   let firstTokenLabel = '—'
   if (firstTokenSeconds != null) {
-    firstTokenLabel = props.routerObserved
+    firstTokenLabel = props.preciseFirstResponse
       ? `${firstTokenSeconds.toFixed(2)}s`
       : formatUseTime(firstTokenSeconds)
   }
@@ -84,9 +84,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
             />
           )}
           <span className='text-muted-foreground shrink-0'>
-            {props.routerObserved
-              ? t('Router-observed first response')
-              : t('First response')}
+            {t('First response')}
           </span>
           <span className={cn('tabular-nums', textColorMap[firstTokenVariant])}>
             {firstTokenLabel}

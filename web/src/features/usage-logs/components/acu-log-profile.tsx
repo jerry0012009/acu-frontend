@@ -9,7 +9,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getACUChannelMonitor } from '../api'
-import type { acuLogProfile } from '../lib/acu-log-view'
+import { acuLogProfileName, type acuLogProfile } from '../lib/acu-log-view'
 import { useSupplierProfiles } from '../lib/acu-supplier-profiles'
 import { monitorStateLabel } from './acu-monitor-presentation'
 
@@ -101,6 +101,9 @@ function ProfileContent(props: { target: Target }) {
   })
   const cash = (value: string | number | null | undefined) =>
     value == null ? '—' : `¥${value}`
+  let periodCost = cash(period.data?.costCny)
+  if (period.isPending) periodCost = t('Loading…')
+  if (period.isError) periodCost = t('Unavailable')
   const provider = profile?.provider ?? props.target.provider
   const channelName =
     balances.data?.channels.find((item) => item.id === channel)?.name ??
@@ -113,7 +116,7 @@ function ProfileContent(props: { target: Target }) {
       t('Channel'),
       channelName && channelName !== channel
         ? channelName
-        : publicChannelAlias(undefined, channel),
+        : publicChannelAlias(provider, channel),
     ],
     [t('Model'), profile?.canonicalModel ?? props.target.model ?? '—'],
     [
@@ -166,8 +169,7 @@ function ProfileContent(props: { target: Target }) {
             {charge?.missingCnySnapshots ? `(${t('Partial data')})` : ''}
           </p>
           <p>
-            {t('Recent Profile cash cost')}:{' '}
-            {period.isPending ? t('Loading…') : cash(period.data?.costCny)}{' '}
+            {t('Recent Profile cash cost')}: {periodCost}{' '}
             {period.data?.incomplete ? `(${t('Partial data')})` : ''}
           </p>
         </section>
@@ -180,9 +182,7 @@ export function ACULogProfile(props: { target: Target; visible?: boolean }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   if (props.visible === false) return <span>••••</span>
-  const label =
-    props.target.name ??
-    `${publicChannelAlias(undefined, props.target.channel)} · ${props.target.model ?? t('Profile')}`
+  const label = acuLogProfileName(props.target) ?? t('Execution Profile')
   return (
     <>
       <button

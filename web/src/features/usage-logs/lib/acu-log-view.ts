@@ -72,7 +72,10 @@ export function acuLogProfile(breakdown?: AcuCostBreakdown) {
       breakdown?.actual_provider ??
       breakdown?.private_acu_provider,
     channel: attempt?.channel_id ?? attempt?.channel ?? breakdown?.channel_id,
-    name: attempt?.channel_name ?? breakdown?.channel_name,
+    name:
+      attempt?.channel_name ??
+      breakdown?.channel_name ??
+      breakdown?.routing_group,
     model:
       attempt?.model ??
       breakdown?.canonical_model ??
@@ -82,6 +85,12 @@ export function acuLogProfile(breakdown?: AcuCostBreakdown) {
       attempt?.effective_cost_cny ??
       breakdown?.effective_provider_cash_cost_cny,
   }
+}
+
+export function acuLogProfileName(target: { name?: string; channel?: string }) {
+  const name = target.name?.trim()
+  if (name && name !== target.channel) return name
+  return target.channel?.replace(/^managed-(.+)-[a-f0-9]{12}$/i, '$1')
 }
 
 export function acuHasRecovery(breakdown?: AcuCostBreakdown): boolean {

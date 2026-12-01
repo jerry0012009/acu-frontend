@@ -7,11 +7,22 @@ import type { LogOtherData } from '../../types'
 import {
   acuBreakdownForView,
   acuLogProfile,
+  acuLogProfileName,
   acuPriceComparisonRows,
   acuResolvedReasoningEffort,
   acuSuccessfulAttempt,
   frozenOfficialPriceComparison,
 } from '../acu-log-view'
+
+test('uses the configured Profile name or a readable channel name without repeating model or line number', () => {
+  const channel = 'managed-sub2api-55331a0217aa'
+  assert.equal(
+    acuLogProfileName({ channel, name: 'Production East' }),
+    'Production East'
+  )
+  assert.equal(acuLogProfileName({ channel, name: channel }), 'sub2api')
+  assert.equal(acuLogProfileName({}), undefined)
+})
 
 test('Neon compares the settled yuan amount with the version-matched official tariff on every protocol', () => {
   const model = {

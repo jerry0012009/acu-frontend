@@ -298,14 +298,19 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
     breakdown: ReturnType<typeof acuBreakdownForView>,
     log: UsageLog
   ) => {
+    const profile = acuLogProfile(breakdown)
     const attempt = acuSuccessfulAttempt(breakdown)
-    const provider = attempt?.provider ?? breakdown?.actual_provider
+    const provider =
+      profile?.provider ?? attempt?.provider ?? breakdown?.actual_provider
     const channel =
-      attempt?.channel_id ?? attempt?.channel ?? breakdown?.channel_id
+      profile?.channel ??
+      attempt?.channel_id ??
+      attempt?.channel ??
+      breakdown?.channel_id
     const line = publicChannelAlias(provider, channel)
     const model =
       breakdown?.canonical_model ?? breakdown?.selected_model ?? log.model_name
-    const protocol = breakdown?.protocol
+    const protocol = profile?.protocol ?? breakdown?.protocol
     if (
       line === 'ACU 线路' ||
       !model ||
@@ -440,10 +445,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
           const acuRecovered = acuHasRecovery(acuBreakdown)
           const isAcuFinalized = isFinalizedAcuUsageLog(log, other)
           const publicRoute = isAcuFinalized
-            ? publicChannelAlias(
-                acuBreakdown?.private_acu ? undefined : acuProvider,
-                acuChannelId
-              )
+            ? publicChannelAlias(acuProvider, acuChannelId)
             : undefined
           const affinity = other?.admin_info?.channel_affinity
           const rawUseChannel = other?.admin_info?.use_channel ?? []
@@ -585,10 +587,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
                   </div>
                   {profile && (
                     <ACULogProfile
-                      target={{
-                        ...profile,
-                        model: profile.model ?? log.model_name,
-                      }}
+                      target={profile}
                       visible={sensitiveVisible}
                     />
                   )}
@@ -961,7 +960,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
             useTimeSec={useTime}
             completionTokens={log.completion_tokens}
             frtMs={acuFirstTokenMs(other)}
-            routerObserved={acuRouterFirstTokenMs(other) != null}
+            preciseFirstResponse={acuRouterFirstTokenMs(other) != null}
             isStream={log.is_stream || finalizedAcu}
           />
         )

@@ -288,7 +288,7 @@ function MobileStreamTimingField({ log }: { log: UsageLog }) {
         useTimeSec={useTime}
         completionTokens={log.completion_tokens}
         frtMs={acuFirstTokenMs(other)}
-        routerObserved={acuRouterFirstTokenMs(other) != null}
+        preciseFirstResponse={acuRouterFirstTokenMs(other) != null}
         isStream={log.is_stream || finalizedAcu}
         indicator='dot'
         className='min-w-0 flex-1'
