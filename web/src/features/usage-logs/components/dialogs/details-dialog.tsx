@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import {
   Copy,
@@ -40,6 +41,7 @@ import { publicChannelAlias } from '@/features/acu/lib/public-channel-alias'
 import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-pricing-breakdown'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { api } from '@/lib/api'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import {
   formatLogQuota,
@@ -52,11 +54,13 @@ import { cn } from '@/lib/utils'
 import type { UsageLog } from '../../data/schema'
 import {
   acuBreakdownForView,
+  acuLogProfile,
   acuPriceComparisonRows,
   acuResolvedReasoningEffort,
   acuSuccessfulAttempt,
   type FrozenComparisonUsage,
 } from '../../lib/acu-log-view'
+import { streamDeliveryMessage } from '../../lib/acu-stream-delivery'
 import { formatExactDecimal } from '../../lib/decimal-format'
 import {
   parseLogOther,
@@ -72,6 +76,7 @@ import {
   acuCacheReadTokens,
   acuDurationSeconds,
   acuFirstTokenMs,
+  acuRouterFirstTokenMs,
   acuLogPresentation,
 } from '../../lib/format'
 import {
@@ -79,7 +84,12 @@ import {
   isPerCallBilling,
   isTimingLogType,
 } from '../../lib/utils'
-import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import {
+  USAGE_BILLING_PATH,
+  type AcuStreamDelivery,
+  type LogOtherData,
+} from '../../types'
+import { ACULogProfile } from '../acu-log-profile'
 import { FrozenCostReference, OfficialBillReference } from '../log-cost-display'
 import { ACUSessionTracePanel } from './acu-session-trace'
 import {
@@ -1575,6 +1585,7 @@ export function AcuDecisionVisualization(props: {
 interface DetailsDialogProps {
   log: UsageLog
   isAdmin: boolean
+  sensitiveVisible?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -1582,15 +1593,70 @@ interface DetailsDialogProps {
 export function DetailsDialog(props: DetailsDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const details = props.log.content ?? ''
   const other = parseLogOther(props.log.other)
+  const deliveryMessage = streamDeliveryMessage(other, t)
+  const storedDelivery =
+    other?.acu_log_delivery?.stream_delivery ??
+    other?.acu_cost_breakdown?.stream_delivery
+  const historicalDelivery = useQuery({
+    queryKey: [
+      'acu-log-delivery',
+      other?.acu_logical_request_id,
+      props.log.request_id,
+      props.isAdmin,
+    ],
+    enabled:
+      props.open &&
+      !!deliveryMessage &&
+      !!other?.acu_logical_request_id &&
+      storedDelivery?.router_body_bytes_queued == null,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const res = await api.get<{ data?: AcuStreamDelivery }>(
+        `/api/log/self/acu-delivery/${encodeURIComponent(other?.acu_logical_request_id ?? '')}`,
+        {
+          params: { request_id: props.log.request_id },
+          signal,
+          timeout: 2500,
+          skipErrorHandler: true,
+        }
+      )
+      return res.data.data ?? null
+    },
+  })
+  const delivery = storedDelivery
+    ? { ...historicalDelivery.data, ...storedDelivery }
+    : historicalDelivery.data
+  const routerFirst = acuRouterFirstTokenMs(other)
+  const details = deliveryMessage
+    ? JSON.stringify(
+        {
+          request_id: props.log.request_id,
+          router_logical_request_id: other?.acu_logical_request_id,
+          http_status: other?.status_code,
+          router_first_model_event_ms: routerFirst,
+          console_duration_seconds: props.log.use_time || undefined,
+          router_duration_ms:
+            other?.acu_log_delivery?.end_to_end_latency_ms ??
+            other?.acu_cost_breakdown?.end_to_end_latency_ms,
+          delivery,
+        },
+        null,
+        2
+      )
+    : (props.log.content ?? '')
   const finalizedAcu = isFinalizedAcuUsageLog(props.log, other)
   const showAcuInternalDetails = shouldShowAcuInternalDetails(
     props.log,
     other,
     props.isAdmin
   )
-  const acuRoute = acuBreakdownForView(other, props.isAdmin)
+  const acuRoute = acuBreakdownForView(
+    other,
+    props.isAdmin && props.sensitiveVisible !== false
+  )
+  const profile = props.isAdmin ? acuLogProfile(acuRoute) : undefined
   const acuDecision = acuRoute?.route_decision
   const actualRouteChannel =
     acuRoute?.channel_id ??
@@ -1774,7 +1840,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
         <>
           {t('Log Details')}
           <StatusBadge
-            label={t(typeConfig.label)}
+            label={deliveryMessage?.[0] ?? t(typeConfig.label)}
             variant={typeConfig.color as StatusBadgeProps['variant']}
             size='sm'
             copyable={false}
@@ -1796,6 +1862,84 @@ export function DetailsDialog(props: DetailsDialogProps) {
       bodyClassName='pr-2 sm:pr-4'
     >
       <div className='w-full max-w-full min-w-0 space-y-2.5 overflow-x-hidden py-1 sm:space-y-3'>
+        {deliveryMessage && (
+          <DetailSection label={t('What happened')}>
+            <p className='text-sm'>{deliveryMessage[1]}</p>
+            {props.log.request_id && (
+              <DetailRow
+                label={t('Request ID')}
+                value={props.log.request_id}
+                mono
+              />
+            )}
+            {other?.acu_logical_request_id && (
+              <DetailRow
+                label={t('Router request ID')}
+                value={other.acu_logical_request_id}
+                mono
+              />
+            )}
+            {routerFirst != null && (
+              <DetailRow
+                label={t('Router-observed first response')}
+                value={`${(routerFirst / 1000).toFixed(2)} s`}
+              />
+            )}
+            {delivery?.client && (
+              <DetailRow
+                label={t('Client')}
+                value={[delivery.client.name, delivery.client.version]
+                  .filter(Boolean)
+                  .join(' ')}
+              />
+            )}
+            {delivery?.ingress_host && (
+              <DetailRow
+                label={t('Ingress host')}
+                value={delivery.ingress_host}
+              />
+            )}
+            {delivery?.router_body_bytes_queued != null && (
+              <DetailRow
+                label={t('Body bytes queued by Router (not client receipt)')}
+                value={delivery.router_body_bytes_queued.toLocaleString()}
+              />
+            )}
+            {delivery?.last_body_write_at && (
+              <DetailRow
+                label={t('Last Router body write')}
+                value={new Date(delivery.last_body_write_at).toLocaleString()}
+              />
+            )}
+            {delivery?.last_body_write_age_ms != null && (
+              <DetailRow
+                label={t('Last Router write before stream end')}
+                value={`${delivery.last_body_write_age_ms} ms`}
+              />
+            )}
+            {delivery?.protocol_completed != null && (
+              <DetailRow
+                label={t('Normal stream completion observed')}
+                value={delivery.protocol_completed ? t('Yes') : t('No')}
+              />
+            )}
+            {(delivery?.attempt_count ?? 0) > 1 && (
+              <DetailRow
+                label={t('Automatic retry result')}
+                value={t(
+                  'Additional attempts were made, but this request did not complete.'
+                )}
+              />
+            )}
+            {delivery?.attempt_count === 1 &&
+              delivery.recovery_reason === 'output_already_visible' && (
+                <DetailRow
+                  label={t('Automatic retry')}
+                  value={t('Not retried because output had already started.')}
+                />
+              )}
+          </DetailSection>
+        )}
         {props.isAdmin && props.open && other?.acu_logical_request_id && (
           <AcuSessionTraceDisclosure
             identifier={other.acu_logical_request_id}
@@ -1854,6 +1998,35 @@ export function DetailsDialog(props: DetailsDialogProps) {
             </div>
           </DetailSection>
         )}
+        {profile && props.sensitiveVisible !== false && (
+          <DetailSection label={t('Execution Profile')}>
+            <ACULogProfile target={profile} />
+            <p className='font-mono text-xs break-all'>{profile.id}</p>
+          </DetailSection>
+        )}
+        {props.isAdmin &&
+          props.sensitiveVisible !== false &&
+          acuRoute?.judge_attempts?.some((a) => a.execution_profile_id) && (
+            <DetailSection label={t('Judge Profiles')}>
+              {acuRoute.judge_attempts.map(
+                (attempt) =>
+                  attempt.execution_profile_id && (
+                    <ACULogProfile
+                      key={`${attempt.execution_profile_id}:${attempt.attempt_index}`}
+                      target={{
+                        id: attempt.execution_profile_id,
+                        channel: attempt.channel_id ?? attempt.channel,
+                        provider: attempt.provider,
+                        name: attempt.channel_name,
+                        protocol: attempt.protocol ?? acuRoute.judge_protocol,
+                        model: attempt.model,
+                        cost: attempt.effective_cost_cny,
+                      }}
+                    />
+                  )
+              )}
+            </DetailSection>
+          )}
         {showAcuInternalDetails && acuDecision && acuRoute && other && (
           <AcuDecisionVisualization
             route={acuDecision}
@@ -1967,8 +2140,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
                         )}
                       >
                         {' '}
-                        ({t('First response')}:{' '}
-                        {formatUseTime((acuFirstTokenMs(other) ?? 0) / 1000)})
+                        (
+                        {routerFirst != null
+                          ? t('Router-observed first response')
+                          : t('First response')}
+                        : {formatUseTime((acuFirstTokenMs(other) ?? 0) / 1000)})
                       </span>
                     )}
                 </span>
@@ -2874,7 +3050,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
         {/* Content */}
         {details && (
           <div className='space-y-1.5'>
-            <Label className='text-xs font-semibold'>{t('Content')}</Label>
+            <Label className='text-xs font-semibold'>
+              {deliveryMessage ? t('Diagnostics') : t('Content')}
+            </Label>
             <div className='bg-muted/30 relative min-w-0 overflow-hidden rounded-md border p-2.5'>
               <Button
                 variant='ghost'

@@ -6,6 +6,7 @@ import type { PricingModel } from '@/features/pricing/types'
 import type { LogOtherData } from '../../types'
 import {
   acuBreakdownForView,
+  acuLogProfile,
   acuPriceComparisonRows,
   acuResolvedReasoningEffort,
   acuSuccessfulAttempt,
@@ -117,6 +118,20 @@ test('keeps public breakdown isolated from admin routing identity', () => {
     breakdown?.channel_attempts?.[0]?.execution_profile_id,
     undefined
   )
+})
+
+test('Private observer resolves the executed Profile without a provider attempt', () => {
+  const profile = acuLogProfile({
+    execution_profile_id: 'managed-sub2api-55331a0217aa:gpt-6-luna:responses',
+    channel_id: 'managed-sub2api-55331a0217aa',
+    private_acu_provider: 'managed-sub2api-55331a0217aa',
+    private_acu_model: 'gpt-6-luna',
+    effective_provider_cash_cost_cny: 0.000934,
+  })
+  assert.equal(profile?.id, 'managed-sub2api-55331a0217aa:gpt-6-luna:responses')
+  assert.equal(profile?.model, 'gpt-6-luna')
+  assert.equal(profile?.protocol, 'responses')
+  assert.equal(profile?.cost, 0.000934)
 })
 
 test('hydrates admin attempts only when public attempts lack internal identity', () => {

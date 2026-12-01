@@ -22,10 +22,12 @@ import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
+import { streamDeliveryMessage } from '../lib/acu-stream-delivery'
 import {
   acuCacheReadTokens,
   acuDurationSeconds,
   acuFirstTokenMs,
+  acuRouterFirstTokenMs,
   parseLogOther,
 } from '../lib/format'
 import {
@@ -144,15 +146,18 @@ function SummaryField<TData>({
 function MobileLogTimeStatus({
   createdAt,
   type,
+  other,
 }: {
   createdAt: unknown
   type: unknown
+  other?: UsageLog['other']
 }) {
   const { t } = useTranslation()
   const timestamp = typeof createdAt === 'number' ? createdAt : undefined
   const logType = typeof type === 'number' ? type : undefined
   const config = getLogTypeConfig(logType ?? LOG_TYPE_ENUM.UNKNOWN)
-  const variant = config.color as StatusVariant
+  const delivery = streamDeliveryMessage(parseLogOther(other ?? ''), t)
+  const variant = (delivery ? 'orange' : config.color) as StatusVariant
 
   return (
     <div className='space-y-1'>
@@ -169,7 +174,7 @@ function MobileLogTimeStatus({
           className={cn('size-1.5 shrink-0 rounded-full', dotColorMap[variant])}
           aria-hidden='true'
         />
-        <span>{t(config.label)}</span>
+        <span>{delivery?.[0] ?? t(config.label)}</span>
       </div>
     </div>
   )
@@ -283,6 +288,7 @@ function MobileStreamTimingField({ log }: { log: UsageLog }) {
         useTimeSec={useTime}
         completionTokens={log.completion_tokens}
         frtMs={acuFirstTokenMs(other)}
+        routerObserved={acuRouterFirstTokenMs(other) != null}
         isStream={log.is_stream || finalizedAcu}
         indicator='dot'
         className='min-w-0 flex-1'
@@ -323,6 +329,7 @@ function CommonLogsCard<TData>({
           <MobileLogTimeStatus
             createdAt={rowData?.created_at}
             type={rowData?.type}
+            other={rowData?.other}
           />
         </div>
         <SummaryField

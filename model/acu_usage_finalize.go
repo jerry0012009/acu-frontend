@@ -435,6 +435,7 @@ var acuPublicRoutingTelemetryKeys = []string{
 	"judge_latency_ms",
 	"provider_latency_ms",
 	"first_model_event_latency_ms",
+	"stream_delivery",
 	"usageSource",
 	"billing_status",
 	"official_catalog_cost_usd",

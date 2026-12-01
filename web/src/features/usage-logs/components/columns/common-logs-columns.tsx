@@ -35,7 +35,9 @@ import {
   acuHasRecovery,
   acuResolvedReasoningEffort,
   acuSuccessfulAttempt,
+  acuLogProfile,
 } from '../../lib/acu-log-view'
+import { streamDeliveryMessage } from '../../lib/acu-stream-delivery'
 import {
   formatModelName,
   getTieredBillingSummary,
@@ -43,6 +45,7 @@ import {
   acuCacheReadTokens,
   acuDurationSeconds,
   acuFirstTokenMs,
+  acuRouterFirstTokenMs,
   acuLogPresentation,
   parseLogOther,
   isViolationFeeLog,
@@ -55,6 +58,7 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
+import { ACULogProfile } from '../acu-log-profile'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { isFinalizedAcuUsageLog } from '../dialogs/details-dialog-model'
 import { LogCostDisplay } from '../log-cost-display'
@@ -334,6 +338,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
         const log = row.original
         const timestamp = row.getValue('created_at') as number
         const config = getLogTypeConfig(log.type)
+        const delivery = streamDeliveryMessage(parseLogOther(log.other), t)
 
         return (
           <div className='flex min-w-0 flex-col gap-0.5'>
@@ -341,8 +346,12 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
               {formatTimestampToDate(timestamp)}
             </span>
             <StatusBadge
-              label={t(config.label)}
-              variant={config.color as StatusBadgeProps['variant']}
+              label={delivery?.[0] ?? t(config.label)}
+              variant={
+                delivery
+                  ? 'orange'
+                  : (config.color as StatusBadgeProps['variant'])
+              }
               size='sm'
               copyable={false}
               className='-ml-1.5 !text-xs [&_span]:!text-xs'
@@ -415,19 +424,26 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
 
           const other = parseLogOther(log.other)
           const acuBreakdown = acuBreakdownForView(other, true)
+          const profile = acuLogProfile(acuBreakdown)
           const finalAcuAttempt = acuSuccessfulAttempt(acuBreakdown)
           const acuChannelId =
+            profile?.channel ??
             finalAcuAttempt?.channel_id ??
             finalAcuAttempt?.channel ??
             acuBreakdown?.channel_id
           const acuProvider =
-            finalAcuAttempt?.provider ?? acuBreakdown?.actual_provider
+            profile?.provider ??
+            finalAcuAttempt?.provider ??
+            acuBreakdown?.actual_provider
           const acuChannelName =
             finalAcuAttempt?.channel_name ?? acuBreakdown?.channel_name
           const acuRecovered = acuHasRecovery(acuBreakdown)
           const isAcuFinalized = isFinalizedAcuUsageLog(log, other)
           const publicRoute = isAcuFinalized
-            ? publicChannelAlias(acuProvider, acuChannelId)
+            ? publicChannelAlias(
+                acuBreakdown?.private_acu ? undefined : acuProvider,
+                acuChannelId
+              )
             : undefined
           const affinity = other?.admin_info?.channel_affinity
           const rawUseChannel = other?.admin_info?.use_channel ?? []
@@ -567,13 +583,25 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
                       </button>
                     )}
                   </div>
-                  {(displayChannelName || (isAcuFinalized && acuProvider)) && (
-                    <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
-                      {sensitiveVisible
-                        ? [acuProvider, channelName].filter(Boolean).join(' · ')
-                        : channelName}
-                    </span>
+                  {profile && (
+                    <ACULogProfile
+                      target={{
+                        ...profile,
+                        model: profile.model ?? log.model_name,
+                      }}
+                      visible={sensitiveVisible}
+                    />
                   )}
+                  {!profile &&
+                    (displayChannelName || (isAcuFinalized && acuProvider)) && (
+                      <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
+                        {sensitiveVisible
+                          ? [acuProvider, channelName]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : channelName}
+                      </span>
+                    )}
                 </TooltipTrigger>
                 <TooltipContent>
                   <div className='space-y-1'>
@@ -933,6 +961,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
             useTimeSec={useTime}
             completionTokens={log.completion_tokens}
             frtMs={acuFirstTokenMs(other)}
+            routerObserved={acuRouterFirstTokenMs(other) != null}
             isStream={log.is_stream || finalizedAcu}
           />
         )
@@ -944,10 +973,14 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
       header: t('Details'),
       cell: function DetailsCell({ row }) {
         const [dialogOpen, setDialogOpen] = useState(false)
+        const { sensitiveVisible } = useUsageLogsContext()
         const log = row.original
         const other = parseLogOther(log.other)
 
-        const segments = buildDetailSegments(log, other, t, isAdmin)
+        const delivery = streamDeliveryMessage(other, t)
+        const segments = delivery
+          ? [{ text: delivery[0], danger: true, muted: false }]
+          : buildDetailSegments(log, other, t, isAdmin)
         const primary = segments[0]
         const hasMore = segments.length > 1
         let primaryTextClass = 'text-foreground'
@@ -991,12 +1024,15 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
             >
               {detailPreview}
             </button>
-            <DetailsDialog
-              log={log}
-              isAdmin={isAdmin}
-              open={dialogOpen}
-              onOpenChange={setDialogOpen}
-            />
+            {dialogOpen && (
+              <DetailsDialog
+                log={log}
+                isAdmin={isAdmin}
+                sensitiveVisible={sensitiveVisible}
+                open={dialogOpen}
+                onOpenChange={setDialogOpen}
+              />
+            )}
           </>
         )
       },

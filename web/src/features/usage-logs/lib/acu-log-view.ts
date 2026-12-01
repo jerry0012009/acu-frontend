@@ -8,16 +8,6 @@ import type {
   LogOtherData,
 } from '../types'
 
-function hasInternalAttemptIdentity(attempts: AcuChannelAttempt[]): boolean {
-  return attempts.some(
-    (attempt) =>
-      Boolean(attempt.provider) ||
-      Boolean(attempt.channel) ||
-      Boolean(attempt.channel_id) ||
-      Boolean(attempt.execution_profile_id)
-  )
-}
-
 export function acuBreakdownForView(
   other: LogOtherData | null,
   isAdmin: boolean
@@ -33,9 +23,7 @@ export function acuBreakdownForView(
   const adminAttempts = adminBreakdown.channel_attempts ?? []
   let attempts = publicAttempts
   if (
-    !(
-      publicAttempts.length > 0 && hasInternalAttemptIdentity(publicAttempts)
-    ) &&
+    !publicAttempts.some((attempt) => attempt.execution_profile_id) &&
     adminAttempts.length > 0
   ) {
     attempts = adminAttempts
@@ -70,6 +58,30 @@ export function acuSuccessfulAttempt(
     (left, right) => (right.attempt_index ?? 0) - (left.attempt_index ?? 0)
   )
   return attempts.find((attempt) => attempt.status === 'success')
+}
+
+export function acuLogProfile(breakdown?: AcuCostBreakdown) {
+  const attempts = breakdown?.channel_attempts ?? []
+  const attempt = acuSuccessfulAttempt(breakdown) ?? attempts.at(-1)
+  const id = breakdown?.execution_profile_id ?? attempt?.execution_profile_id
+  if (!id) return undefined
+  return {
+    id,
+    provider:
+      attempt?.provider ??
+      breakdown?.actual_provider ??
+      breakdown?.private_acu_provider,
+    channel: attempt?.channel_id ?? attempt?.channel ?? breakdown?.channel_id,
+    name: attempt?.channel_name ?? breakdown?.channel_name,
+    model:
+      attempt?.model ??
+      breakdown?.canonical_model ??
+      breakdown?.private_acu_model,
+    protocol: id.split(':').at(-1),
+    cost:
+      attempt?.effective_cost_cny ??
+      breakdown?.effective_provider_cash_cost_cny,
+  }
 }
 
 export function acuHasRecovery(breakdown?: AcuCostBreakdown): boolean {

@@ -39,7 +39,7 @@ export const supplierCostAmount = (value: number | null) =>
 export const supplierCostRatio = (value: number | null) =>
   value == null ? '—' : `×${supplierCostAmount(value)}`
 
-export function useSupplierProfiles(channel: string) {
+export function useSupplierProfiles(channel: string, enabled = true) {
   return useQuery({
     queryKey: ['acu-supplier-profiles', channel],
     queryFn: async ({ signal }) => {
@@ -56,6 +56,7 @@ export function useSupplierProfiles(channel: string) {
       return data.data
     },
     staleTime: 15_000,
+    enabled,
     retry: false,
   })
 }

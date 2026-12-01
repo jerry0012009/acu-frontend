@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { TFunction } from 'i18next'
+
 import type { UsageLog } from '../../data/schema'
+import { streamDeliveryMessage } from '../acu-stream-delivery'
 import {
   acuCacheReadTokens,
   acuDurationSeconds,
@@ -33,6 +36,28 @@ const log: UsageLog = {
   request_id: '',
   upstream_request_id: '',
 }
+
+test('historical cancellation keeps the observed first event and distinguishes a bare 499', () => {
+  const translate = ((key: string) => key) as TFunction
+  const other = {
+    status_code: 499,
+    acu_log_delivery: {
+      first_model_event_latency_ms: 4236,
+      end_to_end_latency_ms: 42790,
+      stream_delivery: { status: 'client_cancelled_after_output' },
+    },
+  }
+  assert.equal(acuFirstTokenMs(other), 4236)
+  assert.equal(acuDurationSeconds({ ...log, use_time: 43 }, other), 42.79)
+  assert.equal(
+    streamDeliveryMessage(other, translate)?.[0],
+    'Disconnected after output'
+  )
+  assert.equal(
+    streamDeliveryMessage({ status_code: 499 }, translate)?.[0],
+    'Connection closed'
+  )
+})
 
 test('ACU logs use end-to-end latency and successful provider first token fallbacks', () => {
   const other = parseLogOther(

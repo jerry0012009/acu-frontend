@@ -158,17 +158,20 @@ export function acuDurationSeconds(
   log: UsageLog,
   other: LogOtherData | null
 ): number {
+  const latency = other?.acu_log_delivery?.end_to_end_latency_ms
+  if (latency != null && latency > 0) return latency / 1000
   if (log.use_time > 0) return log.use_time
-  const latency = other?.acu_cost_breakdown?.end_to_end_latency_ms
-  return latency != null && latency > 0 ? latency / 1000 : 0
+  const routerLatency = other?.acu_cost_breakdown?.end_to_end_latency_ms
+  return routerLatency != null && routerLatency > 0 ? routerLatency / 1000 : 0
 }
 
-export function acuFirstTokenMs(
+export function acuRouterFirstTokenMs(
   other: LogOtherData | null
 ): number | undefined {
-  const requestLatency = other?.acu_cost_breakdown?.first_model_event_latency_ms
+  const requestLatency =
+    other?.acu_log_delivery?.first_model_event_latency_ms ??
+    other?.acu_cost_breakdown?.first_model_event_latency_ms
   if (requestLatency != null && requestLatency > 0) return requestLatency
-  if (other?.frt != null && other.frt > 0) return other.frt
   const attempts = other?.acu_cost_breakdown?.channel_attempts ?? []
   const successful = attempts
     .filter(
@@ -179,7 +182,21 @@ export function acuFirstTokenMs(
     .sort(
       (left, right) => (left.attempt_index ?? 0) - (right.attempt_index ?? 0)
     )
-  return successful[0]?.first_model_event_latency_ms ?? undefined
+  return (
+    successful[0]?.first_model_event_latency_ms ??
+    attempts.find((attempt) => (attempt.first_model_event_latency_ms ?? 0) > 0)
+      ?.first_model_event_latency_ms ??
+    undefined
+  )
+}
+
+export function acuFirstTokenMs(
+  other: LogOtherData | null
+): number | undefined {
+  return (
+    acuRouterFirstTokenMs(other) ??
+    (other?.frt && other.frt > 0 ? other.frt : undefined)
+  )
 }
 
 type ACUJudgePresentationMode =

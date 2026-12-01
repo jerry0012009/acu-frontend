@@ -6,9 +6,32 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
+
+func GetACULogDelivery(c *gin.Context) {
+	if c.GetInt("id") <= 0 {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	result, err := service.GetACULogDelivery(c.Request.Context(), c.Param("identifier"), c.GetInt("id"), c.Query("request_id"), c.GetInt("role") >= common.RoleAdminUser)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	common.ApiSuccess(c, result)
+}
+
+func GetACULogProfileCost(c *gin.Context) {
+	result, err := service.GetACULogProfileCost(c.Request.Context(), c.Query("profile"), c.Query("days"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
+}
 
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
@@ -27,6 +50,7 @@ func GetAllLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.ProjectACULogDelivery(c.Request.Context(), logs)
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
@@ -49,6 +73,7 @@ func GetUserLogs(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.ProjectACULogDelivery(c.Request.Context(), logs)
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)

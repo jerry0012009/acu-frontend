@@ -196,6 +196,9 @@ export interface AcuChannelAttempt {
 }
 
 export interface AcuCostBreakdown {
+  execution_profile_id?: string
+  judge_attempts?: AcuChannelAttempt[]
+  stream_delivery?: AcuStreamDelivery
   retail_price_version?: string
   retail_model_id?: string
   retail_model_multiplier?: string
@@ -342,7 +345,21 @@ export interface AcuCostBreakdown {
   usage_status_detail?: string
 }
 
+export interface AcuStreamDelivery {
+  status?: string
+  client?: { name: string; version?: string }
+  ingress_host?: string
+  protocol_completed?: boolean
+  router_body_bytes_queued?: number
+  last_body_write_age_ms?: number
+  last_body_write_at?: string
+  recovery_reason?: string
+  attempt_count?: number
+}
+
 export interface LogOtherData {
+  acu_log_delivery?: AcuCostBreakdown
+  status_code?: number | string
   admin_info?: {
     is_multi_key?: boolean
     multi_key_index?: number
