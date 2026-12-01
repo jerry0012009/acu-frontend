@@ -190,6 +190,8 @@ export interface UserChartsFilters {
   timeGranularity: TimeGranularity
   selectedRange: number
   topUserLimit: number
+  customStart?: Date
+  customEnd?: Date
 }
 
 // ============================================================================

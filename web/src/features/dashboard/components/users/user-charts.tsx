@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { VChart } from '@visactor/react-vchart'
-import { Users, Loader2 } from 'lucide-react'
+import { CalendarClock, Users, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { DateTimePicker } from '@/components/datetime-picker'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTheme } from '@/context/theme-provider'
@@ -66,19 +68,41 @@ export function UserCharts(props: UserChartsProps) {
   const timeGranularity = props.filters.timeGranularity
   const selectedRange = props.filters.selectedRange
   const topUserLimit = props.filters.topUserLimit
+  const customStart = props.filters.customStart
+  const customEnd = props.filters.customEnd
   const onFiltersChange = props.onFiltersChange
 
   const timeRange = useMemo(() => {
+    if (customStart && customEnd) {
+      return {
+        start_timestamp: Math.floor(customStart.getTime() / 1000),
+        end_timestamp: Math.floor(customEnd.getTime() / 1000),
+      }
+    }
     const { start, end } = getRollingDateRange(selectedRange)
     return {
       start_timestamp: Math.floor(start.getTime() / 1000),
       end_timestamp: Math.floor(end.getTime() / 1000),
     }
-  }, [selectedRange])
+  }, [customEnd, customStart, selectedRange])
+
+  const handleCustomRangeChange = useCallback(
+    (key: 'customStart' | 'customEnd', value: Date | undefined) => {
+      const rounded = value ? new Date(value) : undefined
+      rounded?.setMinutes(0, 0, 0)
+      onFiltersChange({ ...props.filters, [key]: rounded })
+    },
+    [onFiltersChange, props.filters]
+  )
 
   const handleRangeChange = useCallback(
     (days: number) => {
-      onFiltersChange({ ...props.filters, selectedRange: days })
+      onFiltersChange({
+        ...props.filters,
+        selectedRange: days,
+        customStart: undefined,
+        customEnd: undefined,
+      })
     },
     [onFiltersChange, props.filters]
   )
@@ -156,6 +180,24 @@ export function UserCharts(props: UserChartsProps) {
             ))}
           </TabsList>
         </Tabs>
+
+        <div className='flex shrink-0 items-center gap-1.5'>
+          <CalendarClock className='text-muted-foreground size-4' />
+          <Label className='sr-only'>{t('Custom Time Range')}</Label>
+          <DateTimePicker
+            value={customStart}
+            onChange={(value) => handleCustomRangeChange('customStart', value)}
+            placeholder={t('Start Time')}
+            className='w-[12rem]'
+          />
+          <span className='text-muted-foreground text-xs'>-</span>
+          <DateTimePicker
+            value={customEnd}
+            onChange={(value) => handleCustomRangeChange('customEnd', value)}
+            placeholder={t('End Time')}
+            className='w-[12rem]'
+          />
+        </div>
 
         <Tabs
           value={timeGranularity}
