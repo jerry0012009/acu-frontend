@@ -291,7 +291,7 @@ export function groupACUModels(
   range: ACUMonitorRange = '24h',
   generatedAt = new Date().toISOString(),
   probeHistory: ACUProbeHistoryRow[] = [],
-  probeRange: ACUProbeTimelineRange = '48h'
+  probeRange: ACUProbeTimelineRange | null = '48h'
 ): ACUModelOverview[] {
   const profilesByModel = new Map<string, ACUChannelMonitorProfile[]>()
   for (const profile of profiles) {
@@ -320,17 +320,27 @@ export function groupACUModels(
     probesByProfile.set(probe.execution_profile_id, profileProbes)
   }
   const bucketMs = monitorBucketSpec(range)
-  const probeSpec = probeTimelineSpec(probeRange)
+  const probeSpec = probeRange && probeTimelineSpec(probeRange)
   const generatedTime = new Date(generatedAt).getTime()
   const lastBucketTime =
     Math.floor(
       (Number.isFinite(generatedTime) ? generatedTime : Date.now()) / bucketMs
     ) * bucketMs
-  const probeLastBucketTime =
-    Math.floor(
-      (Number.isFinite(generatedTime) ? generatedTime : Date.now()) /
-        probeSpec.bucketMs
-    ) * probeSpec.bucketMs
+  const probeLastBucketTime = probeSpec
+    ? Math.floor(
+        (Number.isFinite(generatedTime) ? generatedTime : Date.now()) /
+          probeSpec.bucketMs
+      ) * probeSpec.bucketMs
+    : 0
+  const probeBuckets = (probes: ACUProbeHistoryRow[]) =>
+    probeSpec
+      ? buildProbeBuckets(
+          probes,
+          probeSpec.bucketMs,
+          probeLastBucketTime,
+          probeSpec.bucketCount
+        )
+      : []
 
   return [...profilesByModel.entries()]
     .map(([modelId, modelProfiles]) => {
@@ -377,11 +387,8 @@ export function groupACUModels(
         modelProfiles.map((profile) => ({
           ...profile,
           latestProbe: latestProbeByProfile.get(profile.executionProfileId),
-          probeBuckets: buildProbeBuckets(
-            probesByProfile.get(profile.executionProfileId) ?? [],
-            probeSpec.bucketMs,
-            probeLastBucketTime,
-            probeSpec.bucketCount
+          probeBuckets: probeBuckets(
+            probesByProfile.get(profile.executionProfileId) ?? []
           ),
         }))
       )
@@ -401,12 +408,7 @@ export function groupACUModels(
         modelId,
         profiles: profilesWithProbes,
         buckets,
-        probeBuckets: buildProbeBuckets(
-          modelProbes,
-          probeSpec.bucketMs,
-          probeLastBucketTime,
-          probeSpec.bucketCount
-        ),
+        probeBuckets: probeBuckets(modelProbes),
         requestCount,
         successCount,
         availability: requestCount > 0 ? successCount / requestCount : null,

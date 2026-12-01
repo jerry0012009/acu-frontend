@@ -736,6 +736,10 @@ export function ACUChannelMonitor(
     range,
     sort,
   ])
+  const legacyModelProbeRange =
+    !probeSummary.data && query.data?.data?.probeHistory?.length
+      ? probeRange
+      : null
   const modelGroups = useMemo(() => {
     if (activeTab !== 'overview' || (isAdmin && overviewLayout !== 'model')) {
       return []
@@ -747,7 +751,7 @@ export function ACUChannelMonitor(
         range,
         query.data?.data?.generatedAt,
         query.data?.data?.probeHistory ?? [],
-        probeRange
+        legacyModelProbeRange
       ),
       sort
     )
@@ -761,7 +765,7 @@ export function ACUChannelMonitor(
     query.data?.data?.generatedAt,
     trendRows,
     query.data?.data?.probeHistory,
-    probeRange,
+    legacyModelProbeRange,
     props.focus,
     range,
     sort,

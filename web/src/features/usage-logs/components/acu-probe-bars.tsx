@@ -4,6 +4,11 @@ import type { ACUProbeTimelineRange } from '../api'
 import { StatusTimeline } from './acu-health-timeline'
 import type { ProbeBarCell } from './acu-probe-bar-model'
 
+const bucketTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'short',
+  timeStyle: 'medium',
+})
+
 export function ACUProbeBar(props: {
   cells?: ProbeBarCell[]
   range: ACUProbeTimelineRange
@@ -24,7 +29,7 @@ export function ACUProbeBar(props: {
       buckets={props.cells.map(({ at, result }) => ({
         key: String(at),
         tone: tones[result],
-        title: `${new Date(at).toLocaleString()} · ${statuses[result]}`,
+        title: `${bucketTimeFormat.format(at)} · ${statuses[result]}`,
       }))}
     />
   )
