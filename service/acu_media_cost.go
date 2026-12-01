@@ -106,6 +106,10 @@ type supplierPeriodCostRow struct {
 	Incomplete     string  `json:"incomplete"`
 	MediaCharge    string  `json:"mediaChargeCny,omitempty"`
 	Model          string  `json:"model,omitempty"`
+	ProfileID      string  `json:"profileId,omitempty"`
+	Provider       string  `json:"provider,omitempty"`
+	WalletID       string  `json:"walletId,omitempty"`
+	Source         string  `json:"source,omitempty"`
 	MatchedCostCny *string `json:"matchedCostCny,omitempty"`
 	ReferenceCny   *string `json:"referenceCny,omitempty"`
 }

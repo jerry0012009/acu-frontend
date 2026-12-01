@@ -29,10 +29,16 @@ import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
 import { updateACUChannelConnection } from '../api'
+import {
+  supplierCostOwner,
+  type SupplierPeriodCost,
+  type SupplierUserCharge,
+} from '../lib/acu-supplier-attribution'
 import { ACUSupplierChannelCostPreview } from './acu-supplier-channel-cost-preview'
 import { ACUSupplierDetail } from './acu-supplier-detail'
 import { ACUSupplierEconomics } from './acu-supplier-economics'
 import { ACUSupplierProfileCosts } from './acu-supplier-profile-costs'
+import { ACUSupplierUnassigned } from './acu-supplier-unassigned'
 
 type WalletRow = {
   id: string
@@ -55,21 +61,6 @@ type SupplierData = {
     creditsPerCny: string | null
     costOverride: string | null
   }[]
-}
-
-type SupplierUserCharge = {
-  channelId: string
-  chargeCny: string
-  missingCnySnapshots: number
-}
-
-type SupplierPeriodCost = {
-  channelId: string
-  endpoint?: string
-  kind: 'model' | 'private' | 'judge' | 'probe' | 'image' | 'video'
-  costCny: string
-  incomplete: string
-  mediaChargeCny?: string
 }
 
 type Edit =
@@ -109,6 +100,7 @@ export function ACUSupplierBalances() {
     view: 'models' | 'calibrations'
   }>()
   const [chargeDays, setChargeDays] = useState<7 | 30>(7)
+  const [unassignedOpen, setUnassignedOpen] = useState(false)
   const [channelFilter, setChannelFilter] = useState('')
   const channelFilterRef = useRef<HTMLInputElement>(null)
   const query = useQuery({
@@ -217,6 +209,7 @@ export function ACUSupplierBalances() {
     }
   }
   let unassignedCharges = 0
+  const unassignedChargeRows: SupplierUserCharge[] = []
   let totalCharges = 0
   let missingCnySnapshots = 0
   for (const row of charges.data ?? []) {
@@ -228,16 +221,16 @@ export function ACUSupplierBalances() {
       chargesByWallet.set(wallet, (chargesByWallet.get(wallet) ?? 0) + amount)
     } else {
       unassignedCharges += amount
+      unassignedChargeRows.push(row)
     }
   }
   let totalCosts = 0
   let unassignedCosts = 0
+  const unassignedCostRows: SupplierPeriodCost[] = []
   let incompleteCosts = 0
   const costByKind = new Map<SupplierPeriodCost['kind'], number>()
   for (const row of costs.data ?? []) {
-    const owners = row.endpoint ? endpointWallets.get(row.endpoint) : undefined
-    const wallet =
-      owners?.size === 1 ? [...owners][0] : bindings.get(row.channelId)
+    const wallet = supplierCostOwner(row, bindings, endpointWallets)
     const value = Number(row.costCny)
     totalCosts += value
     incompleteCosts += Number(row.incomplete)
@@ -246,6 +239,7 @@ export function ACUSupplierBalances() {
       costsByWallet.set(wallet, (costsByWallet.get(wallet) ?? 0) + value)
     } else {
       unassignedCosts += value
+      unassignedCostRows.push(row)
     }
     if (row.mediaChargeCny !== undefined && charges.data) {
       const charge = Number(row.mediaChargeCny)
@@ -548,7 +542,16 @@ export function ACUSupplierBalances() {
                     <td className='tabular-nums'>
                       {costs.data ? cnyFormatter.format(unassignedCosts) : '—'}
                     </td>
-                    <td />
+                    <td>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={() => setUnassignedOpen(true)}
+                      >
+                        <List />
+                        {t('Details')}
+                      </Button>
+                    </td>
                   </tr>
                   <tr>
                     <th scope='row' colSpan={2}>
@@ -734,6 +737,15 @@ export function ACUSupplierBalances() {
           view={detail.view}
           days={chargeDays}
           onClose={() => setDetail(undefined)}
+        />
+      )}
+      {unassignedOpen && (
+        <ACUSupplierUnassigned
+          days={chargeDays}
+          costs={costs.data ? unassignedCostRows : undefined}
+          charges={charges.data ? unassignedChargeRows : undefined}
+          money={cnyFormatter}
+          onClose={() => setUnassignedOpen(false)}
         />
       )}
       {profileChannel && (

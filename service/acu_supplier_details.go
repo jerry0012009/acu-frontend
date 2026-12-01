@@ -165,6 +165,9 @@ func aggregateSupplierModels(inventory supplierInventory, wallet string, charges
 		if row.Endpoint != "" {
 			owner = endpoints[row.Endpoint]
 		}
+		if row.ChannelID == "" && row.Endpoint == "" {
+			owner = row.WalletID
+		}
 		if owner != wallet {
 			continue
 		}
