@@ -134,7 +134,8 @@ export function ACUSupplierBalances() {
       }>('/api/log/acu-channel-monitor/supplier-user-charges', {
         params: { days: chargeDays },
         signal,
-        timeout: 25_000,
+        disableDuplicate: true,
+        timeout: 55_000,
       })
       if (!data.success) throw new Error('Supplier user charges unavailable')
       return data.data
@@ -377,9 +378,19 @@ export function ACUSupplierBalances() {
               <span role='status'>{t('Loading')}</span>
             )}
             {charges.isError && (
-              <span role='alert' className='text-destructive text-sm'>
-                {t('Could not load ACU user charges.')}
-              </span>
+              <div className='flex items-center gap-2'>
+                <span role='alert' className='text-destructive text-sm'>
+                  {t('Could not load ACU user charges.')}
+                </span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={charges.isFetching}
+                  onClick={() => void charges.refetch()}
+                >
+                  {t('Retry')}
+                </Button>
+              </div>
             )}
             {costs.isError && (
               <span role='alert' className='text-destructive text-sm'>

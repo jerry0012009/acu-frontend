@@ -94,6 +94,9 @@ var supplierUserChargesCache = struct {
 }{entries: make(map[supplierChargePeriod]supplierUserChargesEntry)}
 var supplierUserChargesLoads singleflight.Group
 
+const supplierUserChargesTimeout = 45 * time.Second
+const supplierUserChargesTTL = 10 * time.Minute
+
 func ACUSupplierUserCharges(days int) ([]model.ACUSupplierUserChargesRow, error) {
 	return supplierCompletedCharges(days, false)
 }
@@ -112,13 +115,13 @@ func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserCha
 			return cached.rows, nil
 		}
 		// A single slow or disconnected browser must not cancel the shared result.
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), supplierUserChargesTimeout)
 		defer cancel()
 		rows, err := model.ACUSupplierChargesInRange(ctx, until.AddDate(0, 0, -days), until, models)
 		if err != nil {
 			return nil, err
 		}
-		expires := time.Now().Add(2 * time.Minute)
+		expires := time.Now().Add(supplierUserChargesTTL)
 		if midnight := until.Add(24 * time.Hour); expires.After(midnight) {
 			expires = midnight
 		}
