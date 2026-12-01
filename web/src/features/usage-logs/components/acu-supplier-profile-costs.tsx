@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Save } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Pencil, Play, Save } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -11,42 +11,29 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
-type Profile = {
-  id: string
-  model: string
-  upstreamModel: string
-  protocols: string[]
-  health: 'eligible' | 'degraded' | 'temporarily_unavailable' | 'disabled'
-  cooldownUntil: string | null
-  lastError: string | null
-  recentSuccessRate: number | null
-  weight: number
-  costStatus: string | null
-  revision: string
-  multiplier: number | null
-  creditsPerCny: number | null
-  inheritedMultiplier: number | null
-  inheritedCreditsPerCny: number | null
-  multiplierOverride: number | null
-  creditsOverride: number | null
-  officialMultiplier: number | null
-  multiplierPerCashRate: number | null
-}
+import {
+  probeACUExecutionProfileById,
+  updateACUGlobalProfileRouting,
+} from '../api'
+import {
+  supplierCostAmount as amount,
+  supplierCostRatio as ratio,
+  supplierProfilesEndpoint as endpoint,
+  useSupplierProfiles,
+  type ProbeProtocol,
+  type SupplierProfile,
+} from '../lib/acu-supplier-profiles'
 
-const endpoint = '/api/log/acu-channel-monitor/supplier-profiles'
 const statusLabels = {
   eligible: 'Healthy',
   degraded: 'Degraded',
   temporarily_unavailable: 'Cooling down',
   disabled: 'Disabled',
 }
-const amount = (value: number | null) =>
-  value == null ? '—' : Number(value.toPrecision(8)).toString()
-const ratio = (value: number | null) =>
-  value == null ? '—' : `×${amount(value)}`
 const valid = (text: string) =>
   text === '' || (Number(text) >= 1e-6 && Number(text) <= 10000)
 
@@ -58,30 +45,61 @@ export function ACUSupplierProfileCosts(props: {
   const client = useQueryClient()
   const [filter, setFilter] = useState('')
   const [draft, setDraft] = useState<{
-    profile: Profile
+    profile: SupplierProfile
     multiplier: string
     credits: string
   }>()
+  const [probeTarget, setProbeTarget] = useState<{
+    profile: SupplierProfile
+    protocol: ProbeProtocol
+  }>()
   const params = { channel: props.channel.id }
   const key = ['acu-supplier-profiles', props.channel.id]
-  const query = useQuery({
-    queryKey: key,
-    queryFn: async ({ signal }) => {
-      const { data } = await api.get<{ success: boolean; data: Profile[] }>(
-        endpoint,
-        { params, signal, disableDuplicate: true, timeout: 10_000 }
+  const query = useSupplierProfiles(props.channel.id)
+  const routing = useMutation({
+    mutationFn: (change: { id: string; enabled: boolean }) =>
+      updateACUGlobalProfileRouting(change.id, { enabled: change.enabled }),
+    onSuccess: async (_, change) => {
+      client.setQueryData<SupplierProfile[]>(key, (rows) =>
+        rows?.map((row) =>
+          row.id === change.id
+            ? { ...row, routingEnabled: change.enabled }
+            : row
+        )
       )
-      if (!data.success) throw new Error('Could not load channel profiles')
-      return data.data
+      for (const name of [
+        'acu-supplier-balances',
+        'acu-global-routing-policy',
+        'acu-channel-monitor',
+        'acu-token-profile-routing',
+        'acu-retail-profile-ranks',
+        'acu-execution-profiles',
+        'pricing',
+      ]) {
+        void client.invalidateQueries({ queryKey: [name] })
+      }
+      await client.invalidateQueries({ queryKey: key })
     },
-    staleTime: 15_000,
-    retry: false,
+  })
+  const probe = useMutation({
+    mutationFn: async (target: NonNullable<typeof probeTarget>) => {
+      const response = await probeACUExecutionProfileById(
+        target.profile.id,
+        target.protocol
+      )
+      if (!response.data) throw new Error(t('Probe failed'))
+      return response.data
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: key })
+      void client.invalidateQueries({ queryKey: ['acu-channel-monitor'] })
+    },
   })
   const save = useMutation({
     mutationFn: async (change: NonNullable<typeof draft>) => {
       const { data } = await api.put<{
         success: boolean
-        data: Profile[]
+        data: SupplierProfile[]
         message?: string
       }>(
         endpoint,
@@ -138,7 +156,14 @@ export function ACUSupplierProfileCosts(props: {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !save.isPending) props.onClose()
+        if (
+          !open &&
+          !save.isPending &&
+          !routing.isPending &&
+          !probe.isPending
+        ) {
+          props.onClose()
+        }
       }}
     >
       <DialogContent className='max-h-[85vh] min-w-0 overflow-y-auto sm:max-w-5xl'>
@@ -154,6 +179,80 @@ export function ACUSupplierProfileCosts(props: {
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
+        {probeTarget && (
+          <section className='space-y-2 border-b pb-3 text-sm'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <span className='font-medium wrap-anywhere'>
+                {probeTarget.profile.model}
+              </span>
+              <select
+                aria-label={t('Protocol')}
+                className='bg-background max-w-full rounded-md border p-1.5'
+                value={probeTarget.protocol}
+                disabled={
+                  probe.isPending || routing.isPending || save.isPending
+                }
+                onChange={(event) => {
+                  const protocol = probeTarget.profile.protocols.find(
+                    (value) => value === event.target.value
+                  )
+                  if (protocol) {
+                    probe.reset()
+                    setProbeTarget({ ...probeTarget, protocol })
+                  }
+                }}
+              >
+                {probeTarget.profile.protocols.map((protocol) => (
+                  <option key={protocol}>{protocol}</option>
+                ))}
+              </select>
+              <Button
+                size='sm'
+                disabled={
+                  probe.isPending || routing.isPending || save.isPending
+                }
+                onClick={() => probe.mutate(probeTarget)}
+              >
+                <Play />
+                {probe.isPending ? t('Probing') : t('Send probe')}
+              </Button>
+              <Button
+                size='sm'
+                variant='ghost'
+                disabled={probe.isPending}
+                onClick={() => setProbeTarget(undefined)}
+              >
+                {t('Close')}
+              </Button>
+            </div>
+            {probe.isPending && (
+              <p role='status'>{t('Running targeted Probe...')}</p>
+            )}
+            {probe.isError && (
+              <p role='alert' className='text-destructive wrap-anywhere'>
+                {probe.error.message}
+              </p>
+            )}
+            {probe.data && (
+              <p role='status' className='wrap-anywhere tabular-nums'>
+                {probe.data.success ? t('Probe passed') : t('Probe failed')}
+                {probe.data.httpStatus != null &&
+                  ` · HTTP ${probe.data.httpStatus}`}
+                {probe.data.latencyMs != null &&
+                  ` · ${probe.data.latencyMs} ms`}
+                {` · ${t('Probe cost CNY')}: ¥${probe.data.costCny.toFixed(8)}`}
+                {!probe.data.success &&
+                  probe.data.errorClass &&
+                  ` · ${probe.data.errorClass}`}
+              </p>
+            )}
+          </section>
+        )}
+        {routing.isError && (
+          <p role='alert' className='text-destructive wrap-anywhere'>
+            {routing.error.message}
+          </p>
+        )}
         {query.isPending && <p role='status'>{t('Loading...')}</p>}
         {query.isError && (
           <div role='alert' className='flex items-center gap-2'>
@@ -233,7 +332,7 @@ export function ACUSupplierProfileCosts(props: {
                           )}
                         </div>
                       )}
-                      {profile.lastError && (
+                      {profile.lastError && profile.lastError !== 'none' && (
                         <div className='text-muted-foreground text-xs'>
                           {profile.lastError}
                         </div>
@@ -268,24 +367,75 @@ export function ACUSupplierProfileCosts(props: {
                       )}
                     </td>
                     <td>
-                      <Button
-                        size='icon-sm'
-                        variant='ghost'
-                        disabled={save.isPending}
-                        title={t('Edit Profile costs')}
-                        aria-label={`${t('Edit Profile costs')}: ${profile.model}`}
-                        onClick={() => {
-                          save.reset()
-                          setDraft({
-                            profile,
-                            multiplier:
-                              profile.multiplierOverride?.toString() ?? '',
-                            credits: profile.creditsOverride?.toString() ?? '',
-                          })
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
+                      <div className='flex items-center gap-3'>
+                        {profile.routingEnabled !== undefined && (
+                          <Switch
+                            size='sm'
+                            aria-label={`${t('Global routing')}: ${profile.model}`}
+                            title={t('Global routing')}
+                            checked={profile.routingEnabled}
+                            disabled={
+                              routing.isPending ||
+                              save.isPending ||
+                              !!draft ||
+                              probe.isPending
+                            }
+                            onCheckedChange={(enabled) => {
+                              if (
+                                window.confirm(
+                                  `${t(enabled ? 'Enable this Profile for global routing?' : 'Disable this Profile from global routing?')}\n${profile.id}`
+                                )
+                              ) {
+                                routing.mutate({ id: profile.id, enabled })
+                              }
+                            }}
+                          />
+                        )}
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          disabled={
+                            probe.isPending ||
+                            save.isPending ||
+                            routing.isPending ||
+                            profile.protocols.length === 0
+                          }
+                          title={t('Probe now')}
+                          aria-label={`${t('Probe now')}: ${profile.model}`}
+                          onClick={() => {
+                            const protocol = profile.protocols[0]
+                            if (!protocol) return
+                            probe.reset()
+                            setProbeTarget({ profile, protocol })
+                            probe.mutate({ profile, protocol })
+                          }}
+                        >
+                          <Play />
+                        </Button>
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          disabled={
+                            save.isPending ||
+                            routing.isPending ||
+                            probe.isPending
+                          }
+                          title={t('Edit Profile costs')}
+                          aria-label={`${t('Edit Profile costs')}: ${profile.model}`}
+                          onClick={() => {
+                            save.reset()
+                            setDraft({
+                              profile,
+                              multiplier:
+                                profile.multiplierOverride?.toString() ?? '',
+                              credits:
+                                profile.creditsOverride?.toString() ?? '',
+                            })
+                          }}
+                        >
+                          <Pencil />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}

@@ -1002,13 +1002,24 @@ export async function updateACUExecutionProfile(
 
 export async function updateACUChannelConnection(
   id: string,
-  input: { baseUrl?: string; fallbackBaseUrls?: string[]; apiKey?: string }
+  input: {
+    baseUrl?: string
+    fallbackBaseUrls?: string[]
+    apiKey?: string
+    displayName?: string
+  }
 ) {
   const res = await api.patch(
     `/api/log/acu-execution-profiles/channels/${encodeURIComponent(id)}`,
     input
   )
-  return requireACUSuccess(res.data as { success: boolean; message?: string })
+  return requireACUSuccess(
+    res.data as {
+      success: boolean
+      message?: string
+      data?: { displayName?: string }
+    }
+  )
 }
 
 export async function probeACUExecutionProfile(
@@ -1030,7 +1041,7 @@ export async function probeACUExecutionProfile(
 
 export async function probeACUExecutionProfileById(
   executionProfileId: string,
-  protocol: ACUExecutionProfile['protocols'][number]
+  protocol: ACUExecutionProfile['protocols'][number] | 'systemone'
 ) {
   const res = await api.post('/api/log/acu-execution-profiles/probe', {
     executionProfileId,

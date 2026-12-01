@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Rename channel": "Rename channel",
+    "Masked API key": "Masked API key",
+    "Official API cost multiplier after changes": "Official API cost multiplier after changes",
+    "Profile cost comparison": "Profile cost comparison",
+    "Probe now": "Probe now",
+    "Disable this Profile from global routing?": "Disable this Profile from global routing?",
     "Paid-call recorded cost": "Paid-call recorded cost",
     "Paid-call cost multiplier": "Paid-call cost multiplier",
     "Current profile cost multiplier": "Current profile cost multiplier",

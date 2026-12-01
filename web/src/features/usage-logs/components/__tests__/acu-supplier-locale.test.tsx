@@ -51,6 +51,7 @@ for (const language of ['zhCN', 'zhTW']) {
           id: 'relay-a',
           name: 'A',
           endpoints: ['https://example.com'],
+          apiKeyMasked: 'sk-a********1234',
           walletId: 'qa',
         },
         { id: 'relay-b', name: 'B', endpoints: [], walletId: 'qa' },
@@ -97,6 +98,21 @@ for (const language of ['zhCN', 'zhTW']) {
     )
     assert.match(html, /QA dated wallet/)
     assert.match(html, /ACU user charges<\/th>/)
+    const header = html.match(/<thead[^>]*>(.*?)<\/thead>/)?.[1] ?? ''
+    assert.deepEqual(
+      Array.from(
+        header.matchAll(/<th scope="col">(.*?)<\/th>/g),
+        (match) => match[1]
+      ),
+      [
+        'Supplier',
+        'Estimated balance',
+        'ACU user charges',
+        'Period supplier cost incl. estimates',
+        'Actions',
+      ]
+    )
+    assert.match(html, /sk-a\*{8}1234/)
     assert.match(
       html,
       /<a href="\/system-settings\/billing\/acu-model-pricing"[^>]*>.*?Static model prices<\/a>/

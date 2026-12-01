@@ -28,6 +28,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
+import { updateACUChannelConnection } from '../api'
+import { ACUSupplierChannelCostPreview } from './acu-supplier-channel-cost-preview'
 import { ACUSupplierDetail } from './acu-supplier-detail'
 import { ACUSupplierEconomics } from './acu-supplier-economics'
 import { ACUSupplierProfileCosts } from './acu-supplier-profile-costs'
@@ -46,6 +48,7 @@ type SupplierData = {
     id: string
     name: string
     endpoints: string[]
+    apiKeyMasked?: string | null
     walletId: string | null
     minMultiplier: string | null
     maxMultiplier: string | null
@@ -78,6 +81,7 @@ type Edit =
       lowBalanceCny: string
     }
   | { action: 'calibrate'; id: string; balanceCny: string; note: string }
+  | { action: 'channel-name'; channelId: string; displayName: string }
   | {
       action: 'channel-cost'
       channelId: string
@@ -155,6 +159,15 @@ export function ACUSupplierBalances() {
   })
   const mutation = useMutation({
     mutationFn: async (change: Change) => {
+      if (change.action === 'channel-name') {
+        const result = await updateACUChannelConnection(change.channelId, {
+          displayName: change.displayName.trim(),
+        })
+        if (result.data?.displayName !== change.displayName.trim()) {
+          throw new Error('Channel rename was not applied')
+        }
+        return
+      }
       const { data } = await api.put<{ success: boolean }>(endpoint, change, {
         timeout: 36_000,
       })
@@ -162,9 +175,18 @@ export function ACUSupplierBalances() {
     },
     onSuccess: async (_, change) => {
       await queryClient.invalidateQueries({ queryKey })
-      if (change.action === 'channel-cost') {
+      if (
+        change.action === 'channel-cost' ||
+        change.action === 'channel-name'
+      ) {
         void queryClient.invalidateQueries({
           queryKey: ['acu-supplier-profiles', change.channelId],
+        })
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-channel-monitor'],
+        })
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-execution-profiles'],
         })
       }
       if (change.action === 'calibrate' || change.action === 'bind') {
@@ -251,6 +273,7 @@ export function ACUSupplierBalances() {
         channel.name,
         channel.id,
         ...channel.endpoints,
+        channel.apiKeyMasked ?? '',
         walletNames.get(channel.walletId ?? '') ?? '',
       ].some((value) => value.toLowerCase().includes(search))
   )
@@ -274,6 +297,7 @@ export function ACUSupplierBalances() {
       : undefined
   let dialogTitle = t('Add supplier')
   if (edit?.action === 'calibrate') dialogTitle = t('Calibrate balance')
+  else if (edit?.action === 'channel-name') dialogTitle = t('Rename channel')
   else if (edit?.action === 'channel-cost') {
     dialogTitle = t('Edit channel costs')
   } else if (edit?.id) dialogTitle = t('Edit supplier')
@@ -369,7 +393,6 @@ export function ACUSupplierBalances() {
                 <tr>
                   {[
                     'Supplier',
-                    'Actions',
                     'Estimated balance',
                     'ACU user charges',
                     'Period supplier cost incl. estimates',
@@ -572,9 +595,11 @@ export function ACUSupplierBalances() {
                   {[
                     'Channel',
                     'API endpoints',
+                    'Masked API key',
                     'Upstream multiplier',
                     'Default USD credits per CNY',
                     'Supplier',
+                    'Actions',
                   ].map((label) => (
                     <th key={label} scope='col'>
                       {t(label)}
@@ -585,13 +610,29 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {channels.length === 0 && (
                   <tr>
-                    <td colSpan={6}>{t('No matching channels')}</td>
+                    <td colSpan={7}>{t('No matching channels')}</td>
                   </tr>
                 )}
                 {channels.map((channel) => (
                   <tr key={channel.id}>
                     <td className='max-w-64 break-all'>
                       {channel.name}
+                      <Button
+                        size='icon-sm'
+                        variant='ghost'
+                        title={t('Rename channel')}
+                        aria-label={`${t('Rename channel')}: ${channel.name}`}
+                        onClick={() => {
+                          mutation.reset()
+                          setEdit({
+                            action: 'channel-name',
+                            channelId: channel.id,
+                            displayName: channel.name,
+                          })
+                        }}
+                      >
+                        <Pencil />
+                      </Button>
                       <div className='text-muted-foreground text-xs'>
                         {channel.id}
                       </div>
@@ -600,6 +641,11 @@ export function ACUSupplierBalances() {
                       {channel.endpoints.map((url) => (
                         <div key={url}>{url}</div>
                       ))}
+                    </td>
+                    <td>
+                      <code className='whitespace-nowrap'>
+                        {channel.apiKeyMasked ?? '—'}
+                      </code>
                     </td>
                     <td className='tabular-nums'>
                       {channel.minMultiplier == null
@@ -610,7 +656,8 @@ export function ACUSupplierBalances() {
                         variant='ghost'
                         aria-label={`${t('Edit channel costs')}: ${channel.name}`}
                         title={t('Edit channel costs')}
-                        onClick={() =>
+                        onClick={() => {
+                          mutation.reset()
                           setEdit({
                             action: 'channel-cost',
                             channelId: channel.id,
@@ -622,7 +669,7 @@ export function ACUSupplierBalances() {
                                     .toFixed(10)
                                     .replace(/\.?0+$/, ''),
                           })
-                        }
+                        }}
                       >
                         <Pencil />
                       </Button>
@@ -748,6 +795,25 @@ export function ACUSupplierBalances() {
                   />
                 </>
               )}
+              {edit.action === 'channel-name' && (
+                <>
+                  <p className='text-muted-foreground text-xs wrap-anywhere'>
+                    {edit.channelId}
+                  </p>
+                  <Label htmlFor={`${fieldId}-channel-name`}>
+                    {t('Channel name')}
+                  </Label>
+                  <Input
+                    id={`${fieldId}-channel-name`}
+                    required
+                    maxLength={200}
+                    value={edit.displayName}
+                    onChange={(event) =>
+                      setEdit({ ...edit, displayName: event.target.value })
+                    }
+                  />
+                </>
+              )}
               {edit.action === 'channel-cost' && (
                 <>
                   <p className='text-muted-foreground text-xs break-all'>
@@ -818,6 +884,11 @@ export function ACUSupplierBalances() {
                         )}
                     </>
                   )}
+                  <ACUSupplierChannelCostPreview
+                    channel={edit.channelId}
+                    multiplier={edit.multiplier}
+                    creditsPerCny={edit.creditsPerCny}
+                  />
                 </>
               )}
               {edit.action === 'calibrate' && (
@@ -854,7 +925,13 @@ export function ACUSupplierBalances() {
                 </>
               )}
               <DialogFooter>
-                <Button type='submit' disabled={mutation.isPending}>
+                <Button
+                  type='submit'
+                  disabled={
+                    mutation.isPending ||
+                    (edit.action === 'channel-name' && !edit.displayName.trim())
+                  }
+                >
                   {mutation.isPending ? t('Saving...') : t('Save')}
                 </Button>
               </DialogFooter>
