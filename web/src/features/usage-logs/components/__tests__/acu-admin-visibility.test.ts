@@ -84,10 +84,7 @@ test('timeline does not call the admin-only supply monitor endpoint', () => {
 })
 
 test('root Router configuration is lazy and keeps saved state separate from drafts', () => {
-  assert.match(
-    monitorSource,
-    /const \[activeTab, setActiveTab\] = useState\('overview'\)/
-  )
+  assert.match(monitorSource, /useState<MonitorTab>\('overview'\)/)
   assert.match(monitorSource, /\{isRoot && \([\s\S]{0,160}value='routing'/)
   assert.match(monitorSource, /activeTab === 'routing'/)
   assert.match(monitorSource, /const savedPolicy = policyQuery\.data/)
@@ -122,11 +119,11 @@ test('global Profile routing controls are admin-visible while Probe actions rema
   assert.match(monitorSource, /overviewLayout === 'model'/)
   assert.match(
     monitorSource,
-    /queryKey: \[[\s\S]{0,180}'acu-channel-monitor'[\s\S]{0,180}probeRange/
+    /queryKey: \[[\s\S]{0,180}'acu-channel-monitor-detail'[\s\S]{0,180}probeRange/
   )
   assert.match(
     usageApiSource,
-    /getACUChannelMonitor[\s\S]{0,260}probeRange[\s\S]{0,180}URLSearchParams/
+    /new URLSearchParams\(\{\s*range,\s*supplyStrategy,\s*scenario,\s*probeRange,\s*protocol,\s*\}\)/
   )
   assert.match(monitorSource, /showDiagnostics=\{isAdmin\}/)
   assert.match(monitorSource, /globalProfileActions=\{globalProfileActions\}/)

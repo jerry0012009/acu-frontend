@@ -48,6 +48,9 @@ export async function pricingData<T>(
     signal,
     params: { days },
     timeout: 38_000,
+    disableDuplicate: true,
+    skipBusinessError: true,
+    skipErrorHandler: true,
   })
   if (!data.success) throw new Error(data.message || 'Pricing data unavailable')
   return data.data

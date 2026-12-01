@@ -145,6 +145,10 @@ export function ACURetailPricing() {
     ),
   ]
   const totals = paidCostTotals([...rowsByModel.values()].flat())
+  const totalsReady = history.isSuccess && media.isSuccess
+  let requestTotal = '—'
+  if (totalsReady) requestTotal = totals.calls.toLocaleString()
+  else if (history.isPending || media.isPending) requestTotal = '…'
   const allModels = new Map<string, ModelPrice | null>(
     modelPrices.map((model) => [model.modelId, model])
   )
@@ -183,21 +187,17 @@ export function ACURetailPricing() {
       <dl className='flex flex-wrap gap-x-8 gap-y-2 text-sm'>
         <div>
           <dt className='text-muted-foreground'>{t('Requests')}</dt>
-          <dd>
-            {history.isPending || media.isPending
-              ? '…'
-              : totals.calls.toLocaleString()}
-          </dd>
+          <dd>{requestTotal}</dd>
         </div>
         <div>
           <dt className='text-muted-foreground'>{t('Revenue')}</dt>
-          <dd>¥{totals.revenue.toFixed(2)}</dd>
+          <dd>{totalsReady ? `¥${totals.revenue.toFixed(2)}` : '—'}</dd>
         </div>
         <div>
           <dt className='text-muted-foreground'>
             {t('Paid-call recorded cost')}
           </dt>
-          <dd>¥{totals.cost.toFixed(2)}</dd>
+          <dd>{totalsReady ? `¥${totals.cost.toFixed(2)}` : '—'}</dd>
         </div>
         <div>
           <dt className='text-muted-foreground'>{t('Price version')}</dt>

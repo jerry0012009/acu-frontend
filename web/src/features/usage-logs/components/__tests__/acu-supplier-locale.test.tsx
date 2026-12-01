@@ -115,7 +115,7 @@ for (const language of ['zhCN', 'zhTW']) {
     assert.match(html, /sk-a\*{8}1234/)
     assert.match(
       html,
-      /<a href="\/system-settings\/billing\/acu-model-pricing"[^>]*>.*?Static model prices<\/a>/
+      /<a href="\/usage-logs\/channel-monitor\?monitorTab=retail-pricing"[^>]*>.*?Static model prices<\/a>/
     )
     assert.match(
       html,

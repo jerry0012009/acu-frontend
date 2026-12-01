@@ -16,6 +16,10 @@ page.on('console', (message) => {
   if (message.type() === 'error') console.error(message.text())
 })
 let publications = 0
+let historyReads = 0
+let monitorReads = 0
+let editorReads = 0
+let role = 100
 const model = {
   modelId: 'claude-opus-5-5',
   multiplier: '',
@@ -43,6 +47,7 @@ const economics = {
 }
 await page.route('**/api/**', async (route) => {
   const url = new URL(route.request().url())
+  if (url.pathname === '/api/log/acu-channel-monitor') monitorReads++
   let data = {}
   if (url.pathname === '/api/user/auth/refresh') {
     const now = Math.floor(Date.now() / 1000)
@@ -50,7 +55,7 @@ await page.route('**/api/**', async (route) => {
       access_token: 'fixture-not-a-production-token',
       token_type: 'Bearer',
       access_expires_at: now + 3600,
-      user: { id: 1, username: 'fixture', role: 100, status: 1 },
+      user: { id: 1, username: 'fixture', role, status: 1 },
       session: {
         sid: 'fixture-session',
         current: true,
@@ -69,12 +74,34 @@ await page.route('**/api/**', async (route) => {
       data = input.publish
         ? { status: 'scheduled' }
         : { status: 'preview', economics }
-    } else
+    } else if (url.searchParams.get('view') === 'paid') {
+      if (++historyReads === 1) {
+        return route.fulfill({
+          json: { success: false, message: 'statement timeout' },
+        })
+      }
+      data = { rows: [] }
+    } else {
+      editorReads++
       data = { active: null, initialModels: [model], economics, versions: [] }
+    }
+  } else if (url.pathname === '/api/option/acu-retail-media-economics') {
+    data = {
+      rows: [
+        {
+          modelId: 'fixture-media',
+          calls: 1,
+          revenueCny: '5.87',
+          costCny: '5.87',
+        },
+      ],
+    }
+  } else if (url.pathname === '/api/option/acu-retail-profile-ranks') {
+    data = { profiles: [] }
   } else if (['/api/option/', '/api/option'].includes(url.pathname)) data = []
   else if (url.pathname === '/api/notice') data = ''
   else if (url.pathname === '/api/setup') data = { status: true }
-  else if (url.pathname === '/api/status')
+  else if (url.pathname === '/api/status') {
     data = {
       setup: true,
       system_name: 'ACUindex',
@@ -82,6 +109,7 @@ await page.route('**/api/**', async (route) => {
       usd_exchange_rate: 6.74,
       quota_display_type: 'CNY',
     }
+  }
   await route.fulfill({ json: { success: true, message: '', data } })
 })
 await page.addInitScript(() => {
@@ -90,12 +118,38 @@ await page.addInitScript(() => {
 })
 try {
   await page.goto(`${base}/system-settings/billing/acu-model-pricing`)
+  await page.waitForURL(
+    '**/usage-logs/channel-monitor?monitorTab=retail-pricing'
+  )
+  assert.equal(
+    await page
+      .getByRole('tab', { name: 'ACU Model Multipliers' })
+      .getAttribute('aria-selected'),
+    'true'
+  )
+  await page.getByRole('tab', { name: 'Supplier balances' }).waitFor()
+  await page.getByRole('heading', { name: 'ACU Model Multipliers' }).waitFor()
+  const warning = page
+    .getByRole('alert')
+    .filter({ hasText: 'Some cost or ranking data is unavailable' })
+  await warning.waitFor()
+  await page.getByRole('rowheader', { name: 'fixture-media' }).waitFor()
+  assert.equal(await page.locator('dl dd').nth(1).innerText(), '—')
+  await warning.getByRole('button', { name: 'Retry' }).click()
+  await warning.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('dl dd').nth(1).innerText(), '¥5.87')
+  assert.equal(monitorReads, 0)
+  await page.reload()
+  await page.getByRole('heading', { name: 'ACU Model Multipliers' }).waitFor()
+  await page.getByRole('tab', { name: 'Supplier balances' }).click()
+  await page.waitForURL('**/usage-logs/channel-monitor?monitorTab=suppliers')
+  await page.goBack()
   await page.getByRole('heading', { name: 'ACU Model Multipliers' }).waitFor()
   await page.getByRole('button', { name: 'Create price draft' }).click()
   await page
     .getByRole('textbox', { name: `${model.modelId} Price multiplier` })
     .fill('0.15')
-  await page.getByLabel('Effective at (UTC)').fill('2099-01-01T00:00')
+  await page.getByLabel('Effective time').selectOption('60')
   await page.getByLabel('Change reason').fill('fixture review')
   const publish = page.getByRole('button', {
     name: 'Schedule price publication',
@@ -128,6 +182,11 @@ try {
     assert.equal(overflow, false, `${name} page must not overflow horizontally`)
   }
   assert.deepEqual(errors, [])
+  role = 10
+  const beforeForbidden = editorReads
+  await page.reload()
+  await page.waitForURL('**/403')
+  assert.equal(editorReads, beforeForbidden)
   console.log(
     'Retail pricing UI: draft, preview, confirmation invalidation, no publication, desktop/mobile passed'
   )

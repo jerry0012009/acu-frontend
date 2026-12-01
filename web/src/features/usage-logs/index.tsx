@@ -124,7 +124,22 @@ function UsageLogsContent() {
             protocol: search.monitorProtocol,
           }
         : undefined
-    sectionContent = <ACUChannelMonitor focus={monitorFocus} />
+    sectionContent = (
+      <ACUChannelMonitor
+        focus={monitorFocus}
+        tab={search.monitorTab ?? 'overview'}
+        onTabChange={(tab) => {
+          void navigate({
+            to: '/usage-logs/$section',
+            params: { section: 'channel-monitor' },
+            search: {
+              ...search,
+              monitorTab: tab === 'overview' ? undefined : tab,
+            },
+          })
+        }}
+      />
+    )
   } else {
     sectionContent = <UsageLogsTable logCategory={activeCategory} />
   }

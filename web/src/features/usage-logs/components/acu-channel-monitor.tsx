@@ -93,6 +93,22 @@ const ACUSupplierBalances = lazy(() =>
     default: ACUSupplierBalances,
   }))
 )
+const ACURetailPricing = lazy(() =>
+  import('@/features/system-settings/billing/acu-retail-pricing').then(
+    ({ ACURetailPricing }) => ({ default: ACURetailPricing })
+  )
+)
+
+type MonitorTab =
+  | 'overview'
+  | 'current'
+  | 'probes'
+  | 'history'
+  | 'inventory'
+  | 'models'
+  | 'suppliers'
+  | 'retail-pricing'
+  | 'routing'
 
 type ProbeInspectorState = {
   profile: ACUChannelMonitorProfile
@@ -260,7 +276,11 @@ function profileFilterValues(
 }
 
 export function ACUChannelMonitor(
-  props: { focus?: ACUChannelMonitorFocus } = {}
+  props: {
+    focus?: ACUChannelMonitorFocus
+    tab?: MonitorTab
+    onTabChange?: (tab: MonitorTab) => void
+  } = {}
 ) {
   const { t } = useTranslation()
   const isAdmin = useIsAdmin()
@@ -268,7 +288,13 @@ export function ACUChannelMonitor(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
   )
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState('overview')
+  const [localTab, setLocalTab] = useState<MonitorTab>('overview')
+  const requestedTab = props.tab ?? localTab
+  const rootTab = ['suppliers', 'retail-pricing', 'routing'].includes(
+    requestedTab
+  )
+  const activeTab = !isAdmin || (rootTab && !isRoot) ? 'overview' : requestedTab
+  const showMonitor = activeTab !== 'retail-pricing'
   const [quickOpen, setQuickOpen] = useState(false)
   const [showTrends, setShowTrends] = useState(false)
   const [probeCursor, setProbeCursor] = useState<string>()
@@ -300,7 +326,7 @@ export function ACUChannelMonitor(
     // oxlint-disable-next-line react(set-state-in-effect)
     setProtocol(props.focus.protocol)
     // oxlint-disable-next-line react(set-state-in-effect)
-    setActiveTab('overview')
+    setLocalTab('overview')
     // oxlint-disable-next-line react(set-state-in-effect)
     setSort((current) => (current === 'routing_rank' ? 'recommended' : current))
     // oxlint-disable-next-line react(set-state-in-effect)
@@ -322,7 +348,7 @@ export function ACUChannelMonitor(
       }),
     staleTime: MONITOR_REFRESH_MS,
     gcTime: MONITOR_REFRESH_MS,
-    enabled: activeTab !== 'suppliers',
+    enabled: activeTab !== 'suppliers' && showMonitor,
     refetchInterval: MONITOR_REFRESH_MS,
   })
   const probeSummary = useQuery({
@@ -388,6 +414,7 @@ export function ACUChannelMonitor(
   const apiKeysQuery = useQuery({
     queryKey: ['channel-monitor-api-keys'],
     queryFn: () => getApiKeys({ p: 1, size: 100 }),
+    enabled: showMonitor,
     staleTime: 60_000,
   })
   const apiKeys = useMemo(
@@ -414,7 +441,7 @@ export function ACUChannelMonitor(
   const tokenProfileRoutingQuery = useQuery({
     queryKey: ['acu-token-profile-routing', selectedTokenId],
     queryFn: () => getACUTokenProfileRouting(selectedTokenId as number),
-    enabled: selectedTokenId != null,
+    enabled: selectedTokenId != null && showMonitor,
     staleTime: 15_000,
   })
   const tokenProfileRoutingMutation = useMutation({
@@ -515,7 +542,7 @@ export function ACUChannelMonitor(
   const globalRoutingPolicyQuery = useQuery({
     queryKey: ['acu-global-routing-policy'],
     queryFn: getACUGlobalRoutingPolicy,
-    enabled: isAdmin,
+    enabled: isAdmin && showMonitor,
   })
   const globalRoutingMutation = useMutation({
     mutationKey: ['acu-global-profile-save'],
@@ -995,7 +1022,7 @@ export function ACUChannelMonitor(
             )}
           </p>
         </div>
-        {activeTab !== 'suppliers' && (
+        {activeTab !== 'suppliers' && showMonitor && (
           <Button
             variant='outline'
             size='icon'
@@ -1006,7 +1033,7 @@ export function ACUChannelMonitor(
           </Button>
         )}
       </div>
-      {isRoot && (
+      {isRoot && showMonitor && (
         <details
           className='border-y px-3 py-2 text-xs'
           onToggle={(event) => setQuickOpen(event.currentTarget.open)}
@@ -1017,7 +1044,10 @@ export function ACUChannelMonitor(
           {quickOpen && <ACUMonitorQuickCalibration />}
         </details>
       )}
-      <div className='bg-card/50 rounded-lg border p-3 sm:p-4'>
+      <div
+        hidden={!showMonitor}
+        className='bg-card/50 rounded-lg border p-3 sm:p-4'
+      >
         <div className='grid gap-3 lg:grid-cols-[minmax(18rem,1.35fr)_minmax(16rem,1fr)]'>
           <div className='space-y-2'>
             {isAdmin && (
@@ -1249,7 +1279,7 @@ export function ACUChannelMonitor(
           ) : null}
         </div>
       </div>
-      {query.isError && (
+      {showMonitor && query.isError && (
         <div className='text-destructive border-destructive/30 bg-destructive/5 flex items-start gap-2 rounded border p-3 text-xs'>
           <AlertCircle className='mt-0.5 size-4 shrink-0' />
           <div>
@@ -1264,28 +1294,32 @@ export function ACUChannelMonitor(
           </div>
         </div>
       )}
-      {query.isLoading && !query.data && (
+      {showMonitor && query.isLoading && !query.data && (
         <div className='text-muted-foreground rounded border p-6 text-center text-xs'>
           {t('Loading channel inventory...')}
         </div>
       )}
-      <div className='bg-border grid grid-cols-2 gap-px overflow-hidden rounded-md border md:grid-cols-3 xl:grid-cols-6'>
-        {statItems.map(([label, value, Icon]) => (
-          <div key={label} className='bg-background min-w-0 p-2.5 sm:p-3'>
-            <div className='text-muted-foreground flex items-start gap-1.5 text-[11px] leading-4'>
-              <Icon className='size-3.5' />
-              {label}
+      {showMonitor && (
+        <div className='bg-border grid grid-cols-2 gap-px overflow-hidden rounded-md border md:grid-cols-3 xl:grid-cols-6'>
+          {statItems.map(([label, value, Icon]) => (
+            <div key={label} className='bg-background min-w-0 p-2.5 sm:p-3'>
+              <div className='text-muted-foreground flex items-start gap-1.5 text-[11px] leading-4'>
+                <Icon className='size-3.5' />
+                {label}
+              </div>
+              <div className='mt-1 text-base font-semibold tabular-nums'>
+                {value}
+              </div>
             </div>
-            <div className='mt-1 text-base font-semibold tabular-nums'>
-              {value}
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
       <Tabs
         value={activeTab}
         onValueChange={(value) => {
-          setActiveTab(value)
+          if (!value) return
+          if (props.onTabChange) props.onTabChange(value as MonitorTab)
+          else setLocalTab(value as MonitorTab)
           if (value !== 'current') {
             setSort((current) =>
               current === 'routing_rank' ? 'recommended' : current
@@ -1309,6 +1343,11 @@ export function ACUChannelMonitor(
                 {isRoot && (
                   <TabsTrigger value='suppliers'>
                     {t('Supplier balances')}
+                  </TabsTrigger>
+                )}
+                {isRoot && (
+                  <TabsTrigger value='retail-pricing'>
+                    {t('ACU Model Multipliers')}
                   </TabsTrigger>
                 )}
                 {isRoot && (
@@ -1648,6 +1687,15 @@ export function ACUChannelMonitor(
               )}
           />
         </TabsContent>
+        {isRoot && (
+          <TabsContent value='retail-pricing' className='min-w-0'>
+            {activeTab === 'retail-pricing' && (
+              <Suspense fallback={<p role='status'>{t('Loading')}</p>}>
+                <ACURetailPricing />
+              </Suspense>
+            )}
+          </TabsContent>
+        )}
         {isRoot && (
           <TabsContent value='suppliers' className='min-w-0'>
             {activeTab === 'suppliers' && (

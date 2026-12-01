@@ -35,12 +35,32 @@ const usageLogsSearchSchema = z.object({
     .enum(['responses', 'messages', 'chat_completions', 'gemini'])
     .optional()
     .catch(undefined),
+  monitorTab: z
+    .enum([
+      'current',
+      'probes',
+      'history',
+      'inventory',
+      'models',
+      'suppliers',
+      'retail-pricing',
+      'routing',
+    ])
+    .optional()
+    .catch(undefined),
   startTime: z.number().optional(),
   endTime: z.number().optional(),
 })
 
 export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
   beforeLoad: ({ params, search }) => {
+    if (
+      params.section === 'channel-monitor' &&
+      search.monitorTab === 'retail-pricing' &&
+      useAuthStore.getState().auth.user?.role !== ROLE.SUPER_ADMIN
+    ) {
+      throw redirect({ to: '/403' })
+    }
     if (!isUsageLogsSectionId(params.section)) {
       throw redirect({
         to: '/usage-logs/$section',

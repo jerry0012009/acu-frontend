@@ -323,7 +323,7 @@ export function ACUSupplierBalances() {
         <h3 className='text-sm font-semibold'>{t('Supplier balances')}</h3>
         <div className='flex flex-wrap gap-2'>
           <a
-            href='/system-settings/billing/acu-model-pricing'
+            href='/usage-logs/channel-monitor?monitorTab=retail-pricing'
             className={buttonVariants({ size: 'sm', variant: 'outline' })}
           >
             <ExternalLink aria-hidden='true' />
