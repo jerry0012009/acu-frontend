@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
 type Profile = {
@@ -228,7 +229,7 @@ export function ACUSupplierProfileCosts(props: {
                       {profile.cooldownUntil && (
                         <div className='text-muted-foreground text-xs'>
                           {new Date(profile.cooldownUntil).toLocaleString(
-                            i18n.language
+                            toIntlLocale(i18n.language)
                           )}
                         </div>
                       )}
