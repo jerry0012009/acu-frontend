@@ -44,3 +44,10 @@ test('48 hours and seven days are aligned locally without labeling the missing f
   assert.equal(week?.length, 28)
   assert.deepEqual(week?.at(-1), { at: Date.UTC(2026, 11, 1, 6), result: 3 })
 })
+
+test('explicit protocol selection excludes evidence collected over other protocols', () => {
+  const bars = buildProbeBars(snapshot, '48h', 'responses')
+  assert.equal(bars.get('alpha')?.at(-1)?.result, 1)
+  assert.equal(bars.has('beta'), false)
+  assert.equal(mergeProbeBars(['beta'], bars)?.at(-2)?.result, 0)
+})

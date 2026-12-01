@@ -278,7 +278,7 @@ export function ACUChannelMonitor(
   const [probeRange, setProbeRange] = useState<ACUProbeTimelineRange>('48h')
   const [supplyStrategy, setSupplyStrategy] =
     useState<ACUSupplyStrategy>('balanced')
-  const [protocol, setProtocol] = useState<ACUMonitorProtocol>('responses')
+  const [protocol, setProtocol] = useState<ACUMonitorProtocol>('all')
   const [sort, setSort] = useState<ACUMonitorSort>('recommended')
   const [filters, setFilters] = useState<ProfileFilters>(EMPTY_PROFILE_FILTERS)
   const [appliedFilters, setAppliedFilters] = useState<ProfileFilters>(
@@ -335,9 +335,9 @@ export function ACUChannelMonitor(
   const probeBars = useMemo(
     () =>
       probeSummary.data
-        ? buildProbeBars(probeSummary.data, probeRange)
+        ? buildProbeBars(probeSummary.data, probeRange, protocol)
         : undefined,
-    [probeSummary.data, probeRange]
+    [probeSummary.data, probeRange, protocol]
   )
   let detailView: 'history' | 'timeline' | 'catalog' = 'catalog'
   if (activeTab === 'history') detailView = 'history'
@@ -1195,11 +1195,12 @@ export function ACUChannelMonitor(
           <div className='min-w-0 space-y-1 text-xs sm:col-span-2 xl:col-span-1'>
             <span className='text-muted-foreground'>{t('Protocol')}</span>
             <div
-              className='bg-muted flex h-8 max-w-full min-w-0 rounded-md p-0.5'
+              className='bg-muted flex min-h-8 max-w-full flex-wrap rounded-md p-0.5'
               aria-label={t('Protocol')}
             >
               {(
                 [
+                  ['all', t('All protocols')],
                   ['responses', t('Responses')],
                   ['messages', t('Messages')],
                   ['chat_completions', t('Chat')],
@@ -1379,7 +1380,9 @@ export function ACUChannelMonitor(
                   </>
                 )}
                 <span className='text-muted-foreground ml-1 text-xs font-medium'>
-                  {t('Probe history · all protocols')}
+                  {protocol === 'all'
+                    ? t('Probe history · all protocols')
+                    : `${t('Probe history')} · ${protocolLabel(protocol, t)}`}
                 </span>
                 <div className='bg-muted inline-flex rounded-md p-0.5'>
                   {(['24h', '48h', '7d'] as const).map((value) => (
