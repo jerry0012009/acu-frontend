@@ -1,5 +1,18 @@
 {
   "translation": {
+    "Channel Profiles": "渠道 Profile",
+    "Default USD credits per CNY": "默认每 1 元可充值的美元额度",
+    "Could not load channel profiles": "无法加载渠道 Profile",
+    "Edit Profile costs": "编辑 Profile 成本",
+    "Could not save Profile costs": "无法保存 Profile 成本",
+    "Official API cost multiplier": "相对官方 API 成本倍率",
+    "Inherited cost setting": "继承",
+    "Profile override": "独立设置",
+    "Profile upstream multiplier": "Profile 上游倍率",
+    "Profile USD credits per CNY": "Profile 每 1 元可充值的美元额度",
+    "Override inherited profile multipliers": "统一未独立设置的 Profile 倍率",
+    "Loading probe costs": "正在读取探针成本",
+    "Could not load probe costs": "无法加载探针成本",
     "Paid-call recorded cost": "已扣费调用成本",
     "Paid-call cost multiplier": "历史已扣费成本倍率",
     "Current profile cost multiplier": "当前 Profile 成本倍率",

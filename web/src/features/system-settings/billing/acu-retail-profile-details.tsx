@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { api } from '@/lib/api'
 
 import {
   costMultiplier,
@@ -91,11 +93,36 @@ export function RetailProfileDetails(props: {
   modelId: string | undefined
   profiles: RankedProfile[]
   rows: CostRow[]
+  days: number
   loading: boolean
   failed: boolean
   close: () => void
 }) {
   const { t } = useTranslation()
+  const probe = useQuery({
+    queryKey: ['acu-retail-probe-cost', props.modelId, props.days],
+    enabled: Boolean(props.modelId),
+    staleTime: 120_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{
+        success: boolean
+        data: { rows: CostRow[] }
+      }>('/api/option/acu-retail-probe-cost', {
+        params: { model: props.modelId, days: props.days },
+        signal,
+        timeout: 20_000,
+      })
+      if (!data.success || !Array.isArray(data.data?.rows)) {
+        throw new Error('Probe cost unavailable')
+      }
+      return data.data.rows
+    },
+  })
+  const rows = [
+    ...props.rows.filter((row) => row.kind !== 'probe'),
+    ...(probe.data ?? []),
+  ]
   return (
     <Dialog
       open={Boolean(props.modelId)}
@@ -107,7 +134,20 @@ export function RetailProfileDetails(props: {
         <DialogTitle className='pr-8 wrap-anywhere'>
           {props.modelId}
         </DialogTitle>
-        {props.rows.length > 0 && <RetailCostBreakdown rows={props.rows} />}
+        {rows.length > 0 && <RetailCostBreakdown rows={rows} />}
+        {probe.isLoading && <p role='status'>{t('Loading probe costs')}</p>}
+        {probe.isError && (
+          <p role='alert'>
+            {t('Could not load probe costs')}{' '}
+            <Button
+              variant='ghost'
+              size='sm'
+              onClick={() => void probe.refetch()}
+            >
+              {t('Retry')}
+            </Button>
+          </p>
+        )}
         {props.loading && <p role='status'>{t('Loading...')}</p>}
         {props.failed && (
           <p role='alert'>{t('Some cost or ranking data is unavailable')}</p>

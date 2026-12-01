@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -17,6 +18,11 @@ func GetACURetailPricing(ctx context.Context, days int, view string) (map[string
 		path += "&view=" + view
 	}
 	return acuExecutionProfileRequestWithTimeout(ctx, 35*time.Second, http.MethodGet, path, nil)
+}
+
+func GetACURetailProbeCost(ctx context.Context, days int, modelID string) (map[string]interface{}, error) {
+	params := url.Values{"view": {"probe"}, "days": {strconv.Itoa(days)}, "model": {modelID}}
+	return acuExecutionProfileRequest(ctx, http.MethodGet, "/internal/admin/execution-profiles/retail-pricing?"+params.Encode(), nil)
 }
 
 func PreviewACURetailPricing(ctx context.Context, input map[string]interface{}, actor, view string, days int) (map[string]interface{}, error) {

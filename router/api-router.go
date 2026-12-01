@@ -244,6 +244,7 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			adminOptionRoute.GET("/acu-routing-policy", controller.GetACUGlobalRoutingPolicy)
 			adminOptionRoute.GET("/acu-retail-pricing", middleware.DisableCache(), controller.GetACURetailPricing)
+			adminOptionRoute.GET("/acu-retail-probe-cost", middleware.DisableCache(), controller.GetACURetailProbeCost)
 			adminOptionRoute.GET("/acu-retail-profile-ranks", middleware.DisableCache(), controller.GetACURetailProfileRanks)
 			adminOptionRoute.GET("/acu-retail-media-economics", middleware.DisableCache(), controller.GetACURetailMediaEconomics)
 			adminOptionRoute.PUT("/acu-routing-policy/profile", controller.UpdateACUGlobalProfileRouting)
@@ -353,6 +354,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/acu-channel-monitor/supplier-balances/:wallet/models", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierDetails)
 		logRoute.GET("/acu-channel-monitor/supplier-balances/:wallet/calibrations", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierCalibrations)
 		logRoute.PUT("/acu-channel-monitor/supplier-balances", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierBalances)
+		logRoute.GET("/acu-channel-monitor/supplier-profiles", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierProfiles)
+		logRoute.PUT("/acu-channel-monitor/supplier-profiles", middleware.RootAuth(), middleware.DisableCache(), controller.ACUSupplierProfiles)
 		logRoute.POST("/acu-channel-monitor/veridrop", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RunACUProfileVeridrop)
 		logRoute.POST("/acu-channel-monitor/gpttesticu", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RunACUProfileGpttesticu)
 		logRoute.GET("/acu-channel-monitor/gpttesticu/:jobId", middleware.UserAuth(), middleware.DisableCache(), controller.GetACUProfileGpttesticu)

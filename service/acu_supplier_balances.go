@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"sync"
@@ -14,6 +16,42 @@ import (
 	"github.com/shopspring/decimal"
 	"golang.org/x/sync/singleflight"
 )
+
+func ACUSupplierProfiles(ctx context.Context, method, channel string, input map[string]any) ([]map[string]any, error) {
+	var body []byte
+	var err error
+	if input != nil {
+		body, err = common.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+	}
+	params := url.Values{"channel": {channel}}
+	response, err := acuRouterAdminRequestWithTimeout(ctx, 8*time.Second, method, "/internal/admin/execution-profiles/supplier-profiles?"+params.Encode(), body)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		var failure struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if common.DecodeJson(response.Body, &failure) == nil && failure.Error.Message != "" {
+			return nil, errors.New(failure.Error.Message)
+		}
+		return nil, fmt.Errorf("supplier Profile request failed (HTTP %d)", response.StatusCode)
+	}
+	var rows []map[string]any
+	if err := common.DecodeJson(response.Body, &rows); err != nil {
+		return nil, err
+	}
+	if input != nil {
+		clearACUChannelMonitorCache()
+	}
+	return rows, nil
+}
 
 type supplierEconomicsRow struct {
 	Kind           string  `json:"kind"`

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChartNoAxesColumn,
+  List,
   ExternalLink,
   History,
   Link2,
@@ -29,6 +30,7 @@ import { api } from '@/lib/api'
 
 import { ACUSupplierDetail } from './acu-supplier-detail'
 import { ACUSupplierEconomics } from './acu-supplier-economics'
+import { ACUSupplierProfileCosts } from './acu-supplier-profile-costs'
 
 type WalletRow = {
   id: string
@@ -94,6 +96,10 @@ export function ACUSupplierBalances() {
   const queryClient = useQueryClient()
   const fieldId = useId()
   const [edit, setEdit] = useState<Edit>()
+  const [profileChannel, setProfileChannel] = useState<{
+    id: string
+    name: string
+  }>()
   const [detail, setDetail] = useState<{
     wallet: WalletRow
     view: 'models' | 'calibrations'
@@ -156,6 +162,11 @@ export function ACUSupplierBalances() {
     },
     onSuccess: async (_, change) => {
       await queryClient.invalidateQueries({ queryKey })
+      if (change.action === 'channel-cost') {
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-supplier-profiles', change.channelId],
+        })
+      }
       if (change.action === 'calibrate' || change.action === 'bind') {
         await queryClient.invalidateQueries({
           queryKey: ['acu-supplier-detail'],
@@ -358,6 +369,7 @@ export function ACUSupplierBalances() {
                 <tr>
                   {[
                     'Supplier',
+                    'Actions',
                     'Estimated balance',
                     'ACU user charges',
                     'Period supplier cost incl. estimates',
@@ -561,7 +573,7 @@ export function ACUSupplierBalances() {
                     'Channel',
                     'API endpoints',
                     'Upstream multiplier',
-                    'USD credits per CNY',
+                    'Default USD credits per CNY',
                     'Supplier',
                   ].map((label) => (
                     <th key={label} scope='col'>
@@ -573,7 +585,7 @@ export function ACUSupplierBalances() {
               <tbody className='divide-y'>
                 {channels.length === 0 && (
                   <tr>
-                    <td colSpan={5}>{t('No matching channels')}</td>
+                    <td colSpan={6}>{t('No matching channels')}</td>
                   </tr>
                 )}
                 {channels.map((channel) => (
@@ -640,6 +652,17 @@ export function ACUSupplierBalances() {
                         ))}
                       </select>
                     </td>
+                    <td>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={() => setProfileChannel(channel)}
+                        aria-label={`${t('Channel Profiles')}: ${channel.name}`}
+                      >
+                        <List />
+                        {t('Channel Profiles')}
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -653,6 +676,12 @@ export function ACUSupplierBalances() {
           view={detail.view}
           days={chargeDays}
           onClose={() => setDetail(undefined)}
+        />
+      )}
+      {profileChannel && (
+        <ACUSupplierProfileCosts
+          channel={profileChannel}
+          onClose={() => setProfileChannel(undefined)}
         />
       )}
       <Dialog
@@ -758,7 +787,7 @@ export function ACUSupplierBalances() {
                         })
                       }
                     />
-                    {t('Override all profile multipliers')}
+                    {t('Override inherited profile multipliers')}
                   </Label>
                   {edit.multiplier !== null && (
                     <>

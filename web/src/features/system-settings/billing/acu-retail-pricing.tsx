@@ -413,6 +413,7 @@ export function ACURetailPricing() {
       </div>
       <RetailProfileDetails
         modelId={details}
+        days={days}
         profiles={profilesByModel.get(details ?? '') ?? []}
         rows={rowsByModel.get(details ?? '') ?? []}
         loading={ranks.isPending}

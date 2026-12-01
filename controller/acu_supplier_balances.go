@@ -98,3 +98,24 @@ func ACUSupplierBalances(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }
+
+func ACUSupplierProfiles(c *gin.Context) {
+	var input map[string]any
+	if c.Request.Method == http.MethodPut {
+		if err := common.DecodeJson(http.MaxBytesReader(c.Writer, c.Request.Body, 8192), &input); err != nil || input == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid Profile cost settings"})
+			return
+		}
+	}
+	channel := c.Query("channel")
+	rows, err := service.ACUSupplierProfiles(c.Request.Context(), c.Request.Method, channel, input)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if input != nil {
+		model.RecordOperationAuditLog(c.GetInt("id"), "Updated ACU supplier Profile cost", c.ClientIP(), "acu_supplier_profile.update",
+			map[string]any{"channel_id": channel, "profile_id": input["id"], "multiplier": input["multiplier"], "credits_per_cny": input["creditsPerCny"]}, auditOperatorInfo(c), nil)
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+}
