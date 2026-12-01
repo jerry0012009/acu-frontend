@@ -21,7 +21,7 @@ func GetACULogProfileCost(ctx context.Context, profile, days string) (map[string
 		return nil, fmt.Errorf("invalid Profile or period")
 	}
 	q := url.Values{"profile": {profile}, "days": {days}}
-	res, err := acuRouterAdminRequestWithTimeout(ctx, 5*time.Second, http.MethodGet, "/internal/admin/execution-profiles/profile-period-cost?"+q.Encode(), nil)
+	res, err := acuRouterAdminRequestWithTimeout(ctx, 12*time.Second, http.MethodGet, "/internal/admin/execution-profiles/profile-period-cost?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}

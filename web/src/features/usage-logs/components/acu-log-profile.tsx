@@ -89,7 +89,8 @@ function ProfileContent(props: { target: Target }) {
       }>('/api/log/acu-profile-period-cost', {
         params: { days, profile: props.target.id },
         signal,
-        timeout: 9_000,
+        timeout: 14_000,
+        skipErrorHandler: true,
       })
       if (!response.data.success) throw new Error('Profile cost unavailable')
       return response.data.data
