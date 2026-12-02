@@ -98,7 +98,16 @@ func UpdateACURoutingUtilityConfig(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	if err := service.ValidateACUCandidatePolicyAgainstPool(c.Request.Context(), nil, normalized.DefaultCandidatePreferenceScores); err != nil {
+	validationScores := make(map[string]float64)
+	for id, score := range normalized.DefaultCandidatePreferenceScores {
+		validationScores[id] = score
+	}
+	for _, band := range normalized.DifficultyWeightBands {
+		for id := range band.CandidateBonuses {
+			validationScores[id] = 100
+		}
+	}
+	if err := service.ValidateACUCandidatePolicyAgainstPool(c.Request.Context(), nil, validationScores); err != nil {
 		common.ApiError(c, err)
 		return
 	}

@@ -62,6 +62,7 @@ import { ACUChannelHealthCard } from './acu-channel-health-card'
 import { groupACUChannels, groupACUModels } from './acu-channel-health-model'
 import { ACUChannelHistory } from './acu-channel-history'
 import { ACUExecutionProfileManager } from './acu-execution-profile-manager'
+import { DifficultyWeightEditor } from './acu-difficulty-weight-editor'
 import {
   modelAccessFor,
   updateGlobalModelAccess,
@@ -2170,6 +2171,13 @@ export function RoutingUtilityEditor(props: {
             0.1
           )}
         </div>
+        <DifficultyWeightEditor
+          bands={props.value.difficultyWeightBands ?? []}
+          candidates={candidateGroups.flatMap((group) => group.candidates)}
+          onChange={(difficultyWeightBands) =>
+            props.onChange({ ...props.value, difficultyWeightBands })
+          }
+        />
         <div className='grid gap-3 lg:grid-cols-2'>
           {(
             Object.keys(props.value.supplyPresets) as Array<

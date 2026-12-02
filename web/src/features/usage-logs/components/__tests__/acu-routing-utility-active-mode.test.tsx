@@ -133,7 +133,9 @@ test('shows Router candidates using routingEnabled with a neutral default weight
     )
   })
 
-  const preferenceButton = container.querySelector('button')
+  const preferenceButton = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Model Preference'
+  )
   assert.ok(preferenceButton)
   await act(async () => preferenceButton.click())
 
@@ -143,6 +145,44 @@ test('shows Router candidates using routingEnabled with a neutral default weight
   assert.ok(input)
   assert.equal((input as HTMLInputElement).value, '100')
 
+  await act(async () => root.unmount())
+  container.remove()
+})
+
+test('adding a difficulty band updates the routing utility draft', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  let updated: unknown
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <RoutingUtilityEditor
+          value={
+            {
+              defaultCandidatePreferenceScores: {},
+              supplyPresets: {},
+              qualityPresets: {},
+              latency: {},
+              reliability: {},
+              workPhaseBiasOffsets: {},
+            } as never
+          }
+          modelPool={[]}
+          profiles={[]}
+          onChange={(value) => {
+            updated = value.difficultyWeightBands
+          }}
+        />
+      </I18nextProvider>
+    )
+  })
+  const add = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Add difficulty band'
+  )
+  assert.ok(add)
+  await act(async () => add.click())
+  assert.deepEqual(updated, [{ minDifficulty: 0, candidateBonuses: {} }])
   await act(async () => root.unmount())
   container.remove()
 })

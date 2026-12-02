@@ -529,6 +529,9 @@ func buildACUSelectionCorridorBody(inputTokens, expectedOutputTokens int, policy
 	if includeCandidatePreferenceScores {
 		payload["candidatePreferenceScores"] = policy.CandidatePreferenceScores
 	}
+	if len(policy.DifficultyWeightBands) > 0 {
+		payload["difficultyWeightBands"] = policy.DifficultyWeightBands
+	}
 	return common.Marshal(payload)
 }
 

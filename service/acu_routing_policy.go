@@ -24,7 +24,7 @@ const (
 	ACUModelAccessDisabled        = "disabled"
 	ACUModelAccessExplicit        = "explicit"
 	ACUModelAccessAuto            = "auto"
-	acuModelFormulaVersion        = "acu-model-utility-v2.2"
+	acuModelFormulaVersion        = "acu-model-utility-v2.5"
 	acuProfileFormulaVersion      = "acu-profile-utility-v2.4"
 	acuQualitySatisfactionVersion = "acu-quality-satisfaction-v1"
 )
@@ -58,6 +58,7 @@ type ACUEffectiveRoutingPolicy struct {
 	RoutingUtilityVersion     string
 	AllowedCandidateIDs       []string
 	CandidatePreferenceScores map[string]float64
+	DifficultyWeightBands     []ACUDifficultyWeightBand
 	ProfilePreferenceScores   map[string]float64
 }
 
@@ -93,6 +94,12 @@ type ACURoutingUtilityConfig struct {
 	Reliability                      ACUReliabilityPolicy        `json:"reliability"`
 	WorkPhaseBiasOffsets             map[string]int              `json:"workPhaseBiasOffsets"`
 	DefaultCandidatePreferenceScores map[string]float64          `json:"defaultCandidatePreferenceScores"`
+	DifficultyWeightBands            []ACUDifficultyWeightBand   `json:"difficultyWeightBands,omitempty"`
+}
+
+type ACUDifficultyWeightBand struct {
+	MinDifficulty    int            `json:"minDifficulty"`
+	CandidateBonuses map[string]int `json:"candidateBonuses"`
 }
 
 func defaultACUCandidatePreferenceScores() map[string]float64 {
@@ -183,6 +190,34 @@ func NormalizeACURoutingUtilityConfig(config ACURoutingUtilityConfig) (ACURoutin
 		return config, fmt.Errorf("invalid default candidate preference scores: %w", err)
 	}
 	config.DefaultCandidatePreferenceScores = normalizedDefaultScores
+	if len(config.DifficultyWeightBands) > 8 {
+		return config, fmt.Errorf("too many difficulty weight bands")
+	}
+	previous := -1
+	for _, band := range config.DifficultyWeightBands {
+		if band.MinDifficulty <= previous || band.MinDifficulty > 100 || band.CandidateBonuses == nil || len(band.CandidateBonuses) > 8 {
+			return config, fmt.Errorf("invalid difficulty weight band")
+		}
+		ids := make([]string, 0, len(band.CandidateBonuses))
+		for id, bonus := range band.CandidateBonuses {
+			if bonus < -200 || bonus > 200 {
+				return config, fmt.Errorf("invalid difficulty candidate bonus")
+			}
+			ids = append(ids, id)
+		}
+		if normalized, _, err := NormalizeACUCandidatePolicy(ids, nil, nil, false); err != nil || len(normalized) != len(ids) {
+			return config, fmt.Errorf("invalid difficulty candidate IDs")
+		}
+		for _, id := range ids {
+			if id != strings.TrimSpace(id) || id == "" {
+				return config, fmt.Errorf("invalid difficulty candidate ID")
+			}
+		}
+		previous = band.MinDifficulty
+	}
+	if raw, err := common.Marshal(config.DifficultyWeightBands); err != nil || len(raw) > 3500 {
+		return config, fmt.Errorf("difficulty weight bands exceed header budget")
+	}
 	return config, nil
 }
 
@@ -936,6 +971,7 @@ func ResolveACUEffectiveRoutingPolicy(token *model.Token) (ACUEffectiveRoutingPo
 		WorkPhaseBiasOffsets:      utilityConfig.WorkPhaseBiasOffsets,
 		AllowedCandidateIDs:       allowedCandidateIDs,
 		CandidatePreferenceScores: candidatePreferenceScores,
+		DifficultyWeightBands:     utilityConfig.DifficultyWeightBands,
 		ProfilePreferenceScores:   profilePreferenceScores,
 	}
 	if len(result.AllowedCandidateIDs) > 0 {
@@ -1019,6 +1055,7 @@ func ResolveACUEffectiveRoutingPolicy(token *model.Token) (ACUEffectiveRoutingPo
 		"latency": result.LatencyPolicy, "reliability": result.ReliabilityPolicy,
 		"workPhaseBiasOffsets":      result.WorkPhaseBiasOffsets,
 		"candidatePreferenceScores": result.CandidatePreferenceScores,
+		"difficultyWeightBands":     result.DifficultyWeightBands,
 		"profilePreferenceScores":   result.ProfilePreferenceScores,
 	})
 	if err != nil {

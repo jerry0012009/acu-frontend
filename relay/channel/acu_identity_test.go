@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -83,6 +85,34 @@ func TestApplyACUTrustedIdentityReplacesForgedHeadersAndBindsBody(t *testing.T) 
 	mac := hmac.New(sha256.New, []byte("test-only-shared-secret"))
 	_, _ = mac.Write([]byte(payload))
 	require.Equal(t, hex.EncodeToString(mac.Sum(nil)), req.Header.Get("X-ACU-Signature"))
+}
+
+func TestApplyACUTrustedIdentitySendsConfiguredDifficultyBands(t *testing.T) {
+	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", "test-only-shared-secret")
+	config, err := service.GetACURoutingUtilityConfig()
+	require.NoError(t, err)
+	config.DifficultyWeightBands = []service.ACUDifficultyWeightBand{{
+		MinDifficulty: 70, CandidateBonuses: map[string]int{"gpt-6.2-astra@high": 40},
+	}}
+	raw, err := common.Marshal(config)
+	require.NoError(t, err)
+	common.OptionMapRWMutex.Lock()
+	oldMap := common.OptionMap
+	common.OptionMap = map[string]string{"ACURoutingUtilityConfig": string(raw)}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		common.OptionMap = oldMap
+	})
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	req := httptest.NewRequest(http.MethodPost, "http://acu-router/v1/responses", nil)
+	req.Header.Set("X-ACU-Difficulty-Weight-Bands", "[]")
+	info := &relaycommon.RelayInfo{IsACUChannel: true, UserId: 17, TokenId: 29, RequestId: "req_difficulty"}
+	require.NoError(t, applyACUTrustedIdentity(req, ctx, info, []byte(`{"model":"acu-auto"}`)))
+	require.Equal(t, "v7", req.Header.Get("X-ACU-Identity-Version"))
+	require.Equal(t, `[{"minDifficulty":70,"candidateBonuses":{"gpt-6.2-astra@high":40}}]`, req.Header.Get("X-ACU-Difficulty-Weight-Bands"))
 }
 
 func TestApplyACUTrustedIdentitySignsCustomUserAllowlist(t *testing.T) {

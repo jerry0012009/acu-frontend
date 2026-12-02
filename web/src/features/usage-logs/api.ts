@@ -839,6 +839,10 @@ export async function updateACUGlobalProfileRouting(
 
 export type ACURoutingUtilityConfig = {
   schemaVersion: 'acu-routing-utility-config-v1'
+  difficultyWeightBands?: Array<{
+    minDifficulty: number
+    candidateBonuses: Record<string, number>
+  }>
   qualityPresets: Record<'economy' | 'balanced' | 'quality', number>
   acuHighBiasOffset: number
   modelCostLogScale: number

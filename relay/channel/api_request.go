@@ -287,7 +287,8 @@ func applyACUTrustedIdentity(req *http.Request, c *gin.Context, info *common.Rel
 	modelCostLogScale := strconv.FormatFloat(policy.ModelCostLogScale, 'g', -1, 64)
 	profileCostLogScale := strconv.FormatFloat(policy.ProfileCostLogScale, 'g', -1, 64)
 	profileSpeedLogScale := strconv.FormatFloat(policy.ProfileSpeedLogScale, 'g', -1, 64)
-	payload := strings.Join([]string{
+	version := "v6"
+	fields := []string{
 		userID, tokenID, logID, requestID, clientVersion, routingPolicy,
 		string(allowedModelIDsJSON), string(allowedProfileIDsJSON), string(modelAccessJSON),
 		strconv.FormatBool(tokenModelLimitEnabled), string(tokenAllowedModelIDsJSON),
@@ -297,8 +298,17 @@ func applyACUTrustedIdentity(req *http.Request, c *gin.Context, info *common.Rel
 		string(latencyPolicyJSON), string(reliabilityPolicyJSON), string(workPhaseBiasOffsetsJSON),
 		string(allowedCandidateIDsJSON), string(candidatePreferenceScoresJSON),
 		string(profilePreferenceScoresJSON),
-		policy.RoutingUtilityVersion, "v6", timestamp, bodySHA,
-	}, "\n")
+	}
+	if len(policy.DifficultyWeightBands) > 0 {
+		bandsJSON, err := common2.Marshal(policy.DifficultyWeightBands)
+		if err != nil {
+			return fmt.Errorf("marshal ACU difficulty weight bands: %w", err)
+		}
+		version = "v7"
+		fields = append(fields, string(bandsJSON))
+		req.Header.Set("X-ACU-Difficulty-Weight-Bands", string(bandsJSON))
+	}
+	payload := strings.Join(append(fields, policy.RoutingUtilityVersion, version, timestamp, bodySHA), "\n")
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(payload))
 	req.Header.Set("X-ACU-NewAPI-User-ID", userID)
@@ -328,7 +338,7 @@ func applyACUTrustedIdentity(req *http.Request, c *gin.Context, info *common.Rel
 	req.Header.Set("X-ACU-Candidate-Preference-Scores", string(candidatePreferenceScoresJSON))
 	req.Header.Set("X-ACU-Profile-Preference-Scores", string(profilePreferenceScoresJSON))
 	req.Header.Set("X-ACU-Routing-Utility-Version", policy.RoutingUtilityVersion)
-	req.Header.Set("X-ACU-Identity-Version", "v6")
+	req.Header.Set("X-ACU-Identity-Version", version)
 	req.Header.Set("X-ACU-Timestamp", timestamp)
 	req.Header.Set("X-ACU-Body-SHA256", bodySHA)
 	req.Header.Set("X-ACU-Signature", hex.EncodeToString(mac.Sum(nil)))
