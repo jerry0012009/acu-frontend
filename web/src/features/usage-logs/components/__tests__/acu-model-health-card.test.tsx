@@ -173,6 +173,7 @@ test('renders anonymous model lines and isolates user-facing supply evidence', a
                 publicNote: 'Preferred route for long coding tasks',
                 multiplier: 0.85,
                 effectivePriceMultiplier: 0.03,
+                supplierCostFactor: 0.014,
                 p50FirstModelEventLatencyMs: 1200,
                 profileLatencyMs: 7800,
                 metricSource: 'full_pool_probe_latency',
@@ -197,9 +198,10 @@ test('renders anonymous model lines and isolates user-facing supply evidence', a
   const text = container.textContent ?? ''
   assert.match(text, /gpt-5\.6-luna/)
   assert.match(text, /ACU 线路 \d{4}/)
+  assert.match(text, /Relative to public reference\s*0\.030×/)
   assert.doesNotMatch(
     text,
-    /0\.030×|Supplier cost factor|Not the user model multiplier|factor range|Routing score|¥/
+    /0\.0140?×|Supplier cost factor|Not the user model multiplier|factor range|Routing score|¥/
   )
   assert.equal(container.querySelector('[aria-label="Minimum factor"]'), null)
   assert.ok(container.querySelector('[aria-label="Enable for this API key"]'))
@@ -352,7 +354,7 @@ test('previews line details before applying a multiplier range to the current ke
                 channel: 'channel-101',
                 protocol: ['responses'],
                 publicNote: 'Lower cost',
-                effectivePriceMultiplier: 0.03,
+                supplierCostFactor: 0.03,
               },
               {
                 executionProfileId: 'line-high',
@@ -361,7 +363,7 @@ test('previews line details before applying a multiplier range to the current ke
                 channel: 'channel-202',
                 protocol: ['responses'],
                 publicNote: 'Fast response',
-                effectivePriceMultiplier: 0.2,
+                supplierCostFactor: 0.2,
               },
             ] as never,
           }}
@@ -398,7 +400,7 @@ test('previews line details before applying a multiplier range to the current ke
   assert.ok(openConfirmation)
   await act(async () => openConfirmation.click())
   assert.match(document.body.textContent ?? '', /channel-101/)
-  assert.match(document.body.textContent ?? '', /0\.0300×/)
+  assert.match(document.body.textContent ?? '', /0\.030×/)
   assert.match(document.body.textContent ?? '', /Lower cost/)
   assert.match(
     document.body.textContent ?? '',

@@ -469,7 +469,7 @@ test('renders administrator global routing details and keeps globally disabled P
                 channel: 'cx006',
                 protocol: ['responses', 'chat_completions'],
                 state: 'healthy',
-                effectivePriceMultiplier: 0.045,
+                supplierCostFactor: 0.045,
                 publicNote: 'Preferred line',
                 routingEligible: true,
                 enabled: true,

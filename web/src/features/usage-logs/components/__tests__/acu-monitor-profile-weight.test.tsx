@@ -313,7 +313,7 @@ test('switching from Current Profiles resets model-local routing rank and hides 
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   queryClient.setQueryData(
-    ['acu-channel-monitor', '24h', 'balanced', 'standard', '48h', 'responses'],
+    ['acu-channel-monitor', '24h', 'balanced', 'standard', '48h', 'all'],
     {
       success: true,
       data: {
@@ -388,7 +388,7 @@ test('admins can switch between global and API-key configuration targets', async
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   queryClient.setQueryData(
-    ['acu-channel-monitor', '24h', 'balanced', 'standard', '48h', 'responses'],
+    ['acu-channel-monitor', '24h', 'balanced', 'standard', '48h', 'all'],
     {
       success: true,
       data: {
@@ -462,7 +462,7 @@ test('saving a global Profile weight invalidates cached token routing for other 
     'balanced',
     'standard',
     '48h',
-    'responses',
+    'all',
   ]
   queryClient.setQueryData(monitorKey, {
     success: true,

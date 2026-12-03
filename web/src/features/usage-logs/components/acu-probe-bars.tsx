@@ -28,7 +28,7 @@ export function ACUProbeBar(props: {
     <StatusTimeline
       label={label}
       buckets={props.cells.map(({ at, result }) => {
-        const displayResult = props.anySuccess && (result & 1) ? 1 : result
+        const displayResult = props.anySuccess && result & 1 ? 1 : result
         return {
           key: String(at),
           tone: tones[displayResult],
