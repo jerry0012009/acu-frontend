@@ -265,6 +265,38 @@ func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 	assert.Equal(t, "zz-default-model", models[2])
 }
 
+func TestListModelsSortsModelIDsAcrossAutoGroups(t *testing.T) {
+	withSelfUseModeEnabled(t)
+	originalAutoGroups := setting.AutoGroups2JsonString()
+	originalUsableGroups := setting.UserUsableGroups2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateAutoGroupsByJsonString(originalAutoGroups))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsableGroups))
+	})
+	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["models-first","models-second"]`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"models-first":"First","models-second":"Second"}`))
+
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "models-first", Model: "z-model", ChannelId: 1, Enabled: true},
+		{Group: "models-second", Model: "a-model", ChannelId: 2, Enabled: true},
+	}).Error)
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	common.SetContextKey(ctx, constant.ContextKeyTokenGroup, "auto")
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "models-first")
+	ListModels(ctx, constant.ChannelTypeOpenAI)
+
+	payload := decodeListModelsPayload(t, recorder)
+	ids := make([]string, 0, len(payload.Data))
+	for _, entry := range payload.Data {
+		ids = append(ids, entry.Id)
+	}
+	assert.Equal(t, []string{"a-model", "z-model"}, ids)
+}
+
 func TestListModelsIncludesTieredBillingModel(t *testing.T) {
 	withSelfUseModeDisabled(t)
 	withTieredBillingConfig(t, map[string]string{
