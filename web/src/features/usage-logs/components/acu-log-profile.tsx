@@ -34,7 +34,10 @@ function ProfileContent(props: { target: Target }) {
       'all',
     ],
     queryFn: ({ signal }) =>
-      getACUChannelMonitor('24h', 'balanced', 'standard', '48h', 'all', { view: 'overview', signal }),
+      getACUChannelMonitor('24h', 'balanced', 'standard', '48h', 'all', {
+        view: 'overview',
+        signal,
+      }),
     staleTime: 60_000,
     retry: false,
   })

@@ -170,7 +170,7 @@ export function ACUMonitorProfile(
             )}
           </div>
           <div
-            className='text-muted-foreground flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs'
+            className='text-muted-foreground flex min-w-0 items-center gap-1 overflow-hidden text-xs whitespace-nowrap'
             title={`${t('Native probe protocol')}: ${profile.protocol.map((value) => protocolLabel(value, t)).join(' · ')} · ${t('Ingress protocols')}: ${(profile.executableProtocols ?? profile.protocol).map((value) => protocolLabel(value, t)).join(' · ')}`}
           >
             <span className='shrink-0'>{t('Protocols')}:</span>

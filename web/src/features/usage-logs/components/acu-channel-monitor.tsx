@@ -61,8 +61,8 @@ import { formatListDecimal } from '../lib/decimal-format'
 import { ACUChannelHealthCard } from './acu-channel-health-card'
 import { groupACUChannels, groupACUModels } from './acu-channel-health-model'
 import { ACUChannelHistory } from './acu-channel-history'
-import { ACUExecutionProfileManager } from './acu-execution-profile-manager'
 import { DifficultyWeightEditor } from './acu-difficulty-weight-editor'
+import { ACUExecutionProfileManager } from './acu-execution-profile-manager'
 import {
   modelAccessFor,
   updateGlobalModelAccess,
@@ -1249,14 +1249,16 @@ export function ACUChannelMonitor(
                   type='button'
                   size='sm'
                   variant={protocol === value ? 'default' : 'ghost'}
-                  className='h-7 shrink-0 whitespace-nowrap px-2 text-xs'
+                  className='h-7 shrink-0 px-2 text-xs whitespace-nowrap'
                   aria-pressed={protocol === value}
                   onClick={() => {
                     setProtocol(value)
                     setProbeCursor(undefined)
                   }}
                 >
-                  <span>{value === 'all' ? label : protocolCompactLabel(value)}</span>
+                  <span>
+                    {value === 'all' ? label : protocolCompactLabel(value)}
+                  </span>
                 </Button>
               ))}
             </div>
