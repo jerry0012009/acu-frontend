@@ -15,6 +15,7 @@ $CatalogPath = Join-Path $AcuHome 'model-catalog.json'
 $ConfigPath = Join-Path $AcuHome 'config.toml'
 $NativeCodexPathFile = Join-Path $AcuHome 'native-codex-path'
 $UpdateCodex = $env:CODEX_ACU_UPDATE_CODEX -ne '0'
+$PreferNpm = $env:CODEX_ACU_PREFER_NPM -eq '1'
 $CliVerify = $env:CODEX_ACU_CLI_VERIFY -eq '1'
 $RequestedBaseUrl = $env:CODEX_ACU_BASE_URL
 $RunningOnWindows = $env:OS -eq 'Windows_NT'
@@ -26,6 +27,7 @@ if ($RequestedBaseUrl -and $RequestedBaseUrl -notmatch '^https://.+/v1$') {
 function Get-CodexVersion([string]$Path) {
   if (-not $Path -or -not (Test-Path $Path)) { return $null }
   $output = & $Path --version 2>$null | Out-String
+  if ($LASTEXITCODE -ne 0) { return $null }
   $match = [regex]::Match($output, '(\d+\.\d+\.\d+(?:[-+][^\s]+)?)')
   if (-not $match.Success) { return $null }
   return [version]($match.Groups[1].Value -replace '[-+].*$', '')
@@ -187,6 +189,7 @@ function Install-CodexNpm {
       '--prefix', $prefix,
       "@openai/codex@$codexRelease",
       "--registry=$registry",
+      '--include=optional',
       '--fetch-retries=1',
       '--fetch-timeout=60000'
     )
@@ -348,7 +351,7 @@ $managedCodex = Find-ManagedCodex
 $nativeCodex = $managedCodex
 $runtimeRefreshed = $false
 $npmAttempted = $false
-if ($UpdateCodex -and -not ($env:CODEX_ACU_PREFER_NPM -eq '0')) {
+if ($UpdateCodex -and $PreferNpm) {
   $npmAttempted = $true
   if (Install-CodexNpm) {
     $nativeCodex = Find-ManagedCodex -NpmOnly
@@ -358,7 +361,7 @@ if ($UpdateCodex -and -not ($env:CODEX_ACU_PREFER_NPM -eq '0')) {
 if (-not $nativeCodex) {
   $nativeCodex = Find-SystemCodex
 }
-if (-not $nativeCodex -and -not $npmAttempted -and -not ($env:CODEX_ACU_PREFER_NPM -eq '0')) {
+if (-not $nativeCodex -and -not $npmAttempted -and $PreferNpm) {
   $npmAttempted = $true
   if (Install-CodexNpm) {
     $nativeCodex = Find-ManagedCodex -NpmOnly
@@ -373,6 +376,12 @@ if (-not $nativeCodex -or ($UpdateCodex -and -not $runtimeRefreshed)) {
     }
   } catch {
     Write-Warning "The standalone Codex installer was unavailable: $($_.Exception.Message)"
+  }
+}
+if (-not $PreferNpm -and -not $runtimeRefreshed -and (-not $nativeCodex -or $UpdateCodex)) {
+  if (Install-CodexNpm) {
+    $nativeCodex = Find-ManagedCodex -NpmOnly
+    $runtimeRefreshed = $true
   }
 }
 if ($managedCodex -and $UpdateCodex -and -not $runtimeRefreshed) {
@@ -514,6 +523,8 @@ $AcuNpmRoot = [System.IO.Path]::GetFullPath($AcuNpmPrefix) + [System.IO.Path]::D
 if ([System.IO.Path]::GetFullPath($NativeCodexPath).StartsWith($AcuNpmRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
   $env:NPM_CONFIG_PREFIX = $AcuNpmPrefix
   $env:npm_config_prefix = $AcuNpmPrefix
+  $env:NPM_CONFIG_INCLUDE = 'optional'
+  $env:npm_config_include = 'optional'
 }
 
 $config = [System.IO.File]::ReadAllText($ConfigPath)
