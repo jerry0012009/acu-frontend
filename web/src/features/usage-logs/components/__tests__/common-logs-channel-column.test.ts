@@ -25,6 +25,6 @@ test('keeps real channel details restricted to administrators', () => {
   )
   assert.match(
     source,
-    /\? \[acuProvider, channelName\]\.filter\(Boolean\)\.join\(' · '\)/
+    /sensitiveVisible\s*\? \[acuProvider, channelName\]\s*\.filter\(Boolean\)\s*\.join\(' · '\)/
   )
 })
