@@ -24,7 +24,8 @@ skip_network_check=${CODEX_ACU_SKIP_NETWORK_CHECK:-0}
 live_verify=${CODEX_ACU_LIVE_VERIFY:-1}
 cli_verify=${CODEX_ACU_CLI_VERIFY:-0}
 update_codex=${CODEX_ACU_UPDATE_CODEX:-1}
-prefer_npm=${CODEX_ACU_PREFER_NPM:-1}
+prefer_npm=${CODEX_ACU_PREFER_NPM:-auto}
+release_cdn=${CODEX_ACU_RELEASE_CDN:-1}
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --base-url) base_url=${2:-}; shift 2 ;;
@@ -46,11 +47,11 @@ download_file() {
   url=$1
   output=$2
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 10 --max-time 300 "$url" -o "$output"
+    curl -fsSL --connect-timeout 10 --max-time 30 "$url" -o "$output"
     return
   fi
   if command -v wget >/dev/null 2>&1; then
-    wget -q -T 300 -O "$output" "$url"
+    wget -q -t 1 -T 30 -O "$output" "$url"
     return
   fi
   echo "curl or wget is required" >&2
@@ -99,17 +100,64 @@ usable_codex() {
   [ -x "$candidate" ] || return 1
   version=$(codex_version "$candidate")
   [ -n "$version" ] || return 1
-  version_at_least "$version" "$MIN_CODEX_VERSION"
+  version_at_least "$version" "$MIN_CODEX_VERSION" || return 1
+  "$candidate" --help >/dev/null 2>&1
+}
+
+patch_codex_installer() {
+  # Keep OpenAI's platform selection, checksum verification and install logic.
+  # The CDN serves only the archive; metadata and checksums stay on trusted sources.
+  sed \
+    -e 's|^RELEASES_BASE_URL="https://releases.openai.com/codex"$|RELEASES_BASE_URL="$CODEX_RELEASES_BASE_URL"|' \
+    -e '/^  if \[ -z "\$fallback_url" \]; then$/i\
+  [ "$CODEX_ACU_MIRROR_ONLY" = 0 ] || return 1
+' \
+    -e '/^      warn "releases.openai.com is unavailable; falling back to GitHub Releases."$/i\
+      [ "$CODEX_ACU_MIRROR_ONLY" = 0 ] || return 1
+' \
+    -e '/^  if download_file "\$primary_url" "\$output" \&\&$/i\
+  case "$fallback_url" in\
+    https://github.com/openai/codex/releases/download/rust-v*/codex-package-*.tar.gz)\
+      if [ "$CODEX_ACU_RELEASE_CDN" != 0 ] && [ -n "$expected_digest" ] &&\
+        [ ! -e "$CODEX_ACU_CDN_ATTEMPT_FILE" ]; then\
+        : > "$CODEX_ACU_CDN_ATTEMPT_FILE"\
+        step "Trying GitHub release CDN (gh-proxy.com)"\
+        if download_file "https://gh-proxy.com/$fallback_url" "$output" &&\
+          verify_archive_digest "$output" "$expected_digest"; then\
+          return 0\
+        fi\
+        warn "GitHub release CDN failed or failed SHA-256 verification; trying $primary_url."\
+      fi\
+      ;;\
+  esac
+' \
+    -e 's/curl -fsSL .*"\$url" -o "\$output"$/curl -fSL --progress-bar --connect-timeout 10 --max-time 900 --speed-limit 16384 --speed-time 30 "$url" -o "$output"/' \
+    -e 's/curl -fsSL .*"\$url"$/curl -fsSL --connect-timeout 10 --max-time 30 "$url"/' \
+    -e 's/wget -q .* -O "\$output" "\$url"$/wget --progress=dot:giga -t 1 -T 30 -O "$output" "$url"/' \
+    -e 's/wget -q .* -O - "\$url"$/wget -q -t 1 -T 30 -O - "$url"/' \
+    -e 's/wget -q -O "\$output" "\$url"$/wget --progress=dot:giga -t 1 -T 30 -O "$output" "$url"/' \
+    -e 's/wget -q -O - "\$url"$/wget -q -t 1 -T 30 -O - "$url"/' \
+    "$1" > "$2" &&
+    grep -Fxq 'RELEASES_BASE_URL="$CODEX_RELEASES_BASE_URL"' "$2" &&
+    [ "$(grep -Fc '[ "$CODEX_ACU_MIRROR_ONLY" = 0 ] || return 1' "$2")" = 2 ] &&
+    [ "$(grep -Fc 'if download_file "https://gh-proxy.com/$fallback_url" "$output" &&' "$2")" = 1 ] &&
+    ! grep -Fq 'curl -fsSL "$url"' "$2" &&
+    grep -Fq 'curl -fSL --progress-bar' "$2" &&
+    sh -n "$2"
 }
 
 download_codex_installer() {
-  output=$1
+  installer_path=$1
+  patched_path=$2
   for url in \
-    "$PUBLIC_CODEX_MIRROR_BASE/install.sh" \
     "$DIRECT_CODEX_MIRROR_BASE/install.sh" \
+    "$PUBLIC_CODEX_MIRROR_BASE/install.sh" \
     "https://chatgpt.com/codex/install.sh"; do
-    if download_file "$url" "$output"; then
-      return
+    if download_file "$url" "$installer_path"; then
+      if patch_codex_installer "$installer_path" "$patched_path"; then
+        return 0
+      fi
+      echo "Unsupported Codex installer format from $url; trying the next source." >&2
     fi
   done
   return 1
@@ -119,25 +167,38 @@ install_codex_official() {
   installer=$1
   patched_installer=$2
   echo "Installing the latest Codex CLI into the private ACU runtime..."
-  if ! download_codex_installer "$installer"; then
+  if ! download_codex_installer "$installer" "$patched_installer"; then
+    echo "Could not download a supported Codex standalone installer." >&2
     return 1
   fi
-  sed \
-    's|^RELEASES_BASE_URL="https://releases.openai.com/codex"$|RELEASES_BASE_URL="${CODEX_RELEASES_BASE_URL:-https://releases.openai.com/codex}"|' \
-    "$installer" > "$patched_installer"
   for releases_base in \
     "$DIRECT_CODEX_MIRROR_BASE" \
     "$PUBLIC_CODEX_MIRROR_BASE" \
     "$OFFICIAL_CODEX_RELEASES_BASE"; do
     echo "Trying Codex releases from $releases_base..."
-    if CODEX_NON_INTERACTIVE=1 \
-      CODEX_INSTALL_DIR="$native_bin_dir" \
-      CODEX_HOME="$acu_home/native-codex" \
-      CODEX_RELEASE="${CODEX_ACU_CODEX_VERSION:-latest}" \
-      CODEX_RELEASES_BASE_URL="$releases_base" \
-      CODEX_INSTALLER_USE_RELEASES_OPENAI_COM=1 \
-      sh "$patched_installer"; then
-      return
+    mirror_only=1
+    if [ "$releases_base" = "$OFFICIAL_CODEX_RELEASES_BASE" ]; then mirror_only=0; fi
+    if (
+      unset ACU_API_KEY
+      export CODEX_NON_INTERACTIVE=1 \
+        CODEX_INSTALL_DIR="$native_bin_dir" \
+        CODEX_HOME="$acu_home/native-codex" \
+        CODEX_RELEASE="${CODEX_ACU_CODEX_VERSION:-latest}" \
+        CODEX_RELEASES_BASE_URL="$releases_base" \
+        CODEX_ACU_MIRROR_ONLY="$mirror_only" \
+        CODEX_ACU_RELEASE_CDN="$release_cdn" \
+        CODEX_ACU_CDN_ATTEMPT_FILE="$tmp_dir/cdn-attempted" \
+        CODEX_INSTALLER_USE_RELEASES_OPENAI_COM=1
+      exec sh "$patched_installer"
+    ); then
+      if usable_codex "$native_bin_dir/codex"; then return 0; fi
+      echo "Codex installer from $releases_base did not produce a usable binary." >&2
+    else
+      status=$?
+      case "$status" in
+        129|130|143) exit "$status" ;;
+      esac
+      echo "Codex installation from $releases_base failed (exit $status)." >&2
     fi
   done
   return 1
@@ -151,7 +212,7 @@ install_codex_npm() {
   for registry in "https://registry.npmjs.org" "https://registry.npmmirror.com"; do
     echo "Installing Codex CLI $codex_release from $registry..."
     if npm install --global --prefix "$npm_prefix" "@openai/codex@$codex_release" \
-      --registry="$registry" --fetch-retries=1 --fetch-timeout=60000 &&
+      --include=optional --registry="$registry" --fetch-retries=1 --fetch-timeout=60000 &&
       usable_codex "$npm_prefix/bin/codex"; then
       return 0
     fi
@@ -289,13 +350,22 @@ register_path() {
 mkdir -p "$bin_dir" "$native_bin_dir" "$acu_home"
 chmod 700 "$acu_home"
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/codex-acu-install.XXXXXX")
-trap 'rm -rf "$tmp_dir"' EXIT HUP INT TERM
+trap 'rm -rf "$tmp_dir"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 managed_codex=$(find_managed_codex || true)
 native_codex=$managed_codex
 runtime_refreshed=0
 npm_attempted=0
-if [ "$update_codex" != "0" ] && [ "$prefer_npm" != "0" ]; then
+if [ "$prefer_npm" = auto ]; then
+  case "$managed_codex" in
+    "$acu_home/npm/"*) prefer_npm=1 ;;
+    *) prefer_npm=standalone ;;
+  esac
+fi
+if [ "$update_codex" != "0" ] && [ "$prefer_npm" = 1 ]; then
   npm_attempted=1
   if install_codex_npm; then
     native_codex="$acu_home/npm/bin/codex"
@@ -303,17 +373,16 @@ if [ "$update_codex" != "0" ] && [ "$prefer_npm" != "0" ]; then
   fi
 fi
 if [ -z "$native_codex" ]; then native_codex=$(find_system_codex || true); fi
-if [ -z "$native_codex" ] && [ "$npm_attempted" = "0" ] && [ "$prefer_npm" != "0" ]; then
-  npm_attempted=1
-  if install_codex_npm; then
-    native_codex="$acu_home/npm/bin/codex"
+if [ -z "$native_codex" ] || { [ "$update_codex" != "0" ] && [ "$runtime_refreshed" = "0" ]; }; then
+  if install_codex_official "$tmp_dir/codex-install.sh" "$tmp_dir/codex-install-patched.sh"; then
+    native_codex="$native_bin_dir/codex"
     runtime_refreshed=1
   fi
 fi
-if [ -z "$native_codex" ] || { [ "$update_codex" != "0" ] && [ "$runtime_refreshed" = "0" ]; }; then
-  if install_codex_official "$tmp_dir/codex-install.sh" "$tmp_dir/codex-install-patched.sh" &&
-    usable_codex "$native_bin_dir/codex"; then
-    native_codex="$native_bin_dir/codex"
+if [ "$npm_attempted" = "0" ] && [ "$prefer_npm" != "0" ] &&
+  { [ -z "$native_codex" ] || { [ "$update_codex" != "0" ] && [ "$runtime_refreshed" = "0" ]; }; }; then
+  if install_codex_npm; then
+    native_codex="$acu_home/npm/bin/codex"
     runtime_refreshed=1
   fi
 fi
@@ -321,7 +390,7 @@ fi
   echo "Codex update failed; existing ACU runtime and configuration were retained. Close Codex and retry." >&2
   exit 1
 }
-[ -n "$native_codex" ] || { echo "Codex installation completed but no usable codex binary was found" >&2; exit 1; }
+[ -n "$native_codex" ] || { echo "Codex installation failed: no usable codex binary was found. See source errors above." >&2; exit 1; }
 
 script_dir=
 case "$0" in

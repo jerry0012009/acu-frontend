@@ -149,6 +149,42 @@ if [ -z "$native_codex" ] || [ ! -x "$native_codex" ]; then
 fi
 [ -n "$native_codex" ] || { echo "native Codex binary is missing; rerun the installer" >&2; exit 1; }
 
+# npm can exit successfully even when the platform binary download failed.
+# Repair only this known failure, before loading credentials or contacting ACU.
+case "$native_codex" in
+  "$acu_home/npm"/*)
+    export NPM_CONFIG_PREFIX="$acu_home/npm"
+    export npm_config_prefix="$acu_home/npm"
+    export NPM_CONFIG_INCLUDE=optional
+    export npm_config_include=optional
+    if ! runtime_check=$("$native_codex" --version 2>&1); then
+      case "$runtime_check" in
+        *'Missing optional dependency @openai/codex-'*)
+          package_json="$acu_home/npm/lib/node_modules/@openai/codex/package.json"
+          runtime_version=$(sed -n 's/^[[:space:]]*"version": "\([0-9][0-9A-Za-z.+-]*\)".*/\1/p' "$package_json" 2>/dev/null || true)
+          [ -n "$runtime_version" ] && command -v npm >/dev/null 2>&1 || {
+            echo "Codex platform binary is missing; rerun the codex-acu installer." >&2
+            exit 1
+          }
+          echo "Repairing the missing Codex $runtime_version platform binary..." >&2
+          for registry in https://registry.npmjs.org https://registry.npmmirror.com; do
+            if npm install --global --prefix "$acu_home/npm" "@openai/codex@$runtime_version" \
+              --include=optional --registry="$registry" --fetch-retries=1 --fetch-timeout=60000 >&2 &&
+              "$native_codex" --version >/dev/null 2>&1; then
+              break
+            fi
+          done
+          "$native_codex" --version >/dev/null 2>&1 || {
+            echo "Codex repair failed; rerun the codex-acu installer to use the standalone fallback." >&2
+            exit 1
+          }
+          ;;
+        *) printf '%s\n' "$runtime_check" >&2; exit 1 ;;
+      esac
+    fi
+    ;;
+esac
+
 case "${1:-}" in
   --version|-V) exec "$native_codex" --version ;;
   home) printf '%s\n' "$acu_home"; exit 0 ;;
@@ -191,15 +227,6 @@ ACU_API_KEY=$(sed -n '1p' "$credential_file")
 case "$ACU_API_KEY" in sk-?*) ;; *) echo "invalid ACU credential" >&2; exit 1 ;; esac
 export CODEX_HOME="$acu_home"
 export ACU_API_KEY
-
-# Keep Codex's built-in npm self-update inside the ACU-managed runtime.
-codex_npm_prefix="$acu_home/npm"
-case "$native_codex" in
-  "$codex_npm_prefix"/*)
-    export NPM_CONFIG_PREFIX="$codex_npm_prefix"
-    export npm_config_prefix="$codex_npm_prefix"
-    ;;
-esac
 
 configured_base_url=$(sed -n 's/^base_url = "\(https:\/\/.*\/v1\)"$/\1/p' "$acu_home/config.toml")
 test -n "$configured_base_url" || { echo "invalid Base URL" >&2; exit 1; }
