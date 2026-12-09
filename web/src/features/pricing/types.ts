@@ -101,6 +101,7 @@ export type PricingDisplayMode =
 
 export type PricingPayable = {
   model_multiplier?: string
+  retail_model_multiplier?: string
   price_version?: string
   context_tiers?: ContextTierPrices
   input_cny_per_million: number
@@ -119,6 +120,7 @@ export type PricingProtocol =
 
 export type ACURoutePayable = {
   modelMultiplier?: string
+  retailModelMultiplier?: string
   priceVersion?: string
   inputCnyPerMillion: number
   outputCnyPerMillion: number
@@ -156,7 +158,7 @@ export type PricingReference = {
   output_cny_per_million: number
   cached_input_cny_per_million?: number
   cache_write_cny_per_million?: number
-  source_type: 'official' | 'openrouter' | 'platform'
+  source_type: 'official' | 'openrouter' | 'platform' | 'settlement'
   source_name: string
   observed_at: string
   original_currency: 'USD' | 'CNY'

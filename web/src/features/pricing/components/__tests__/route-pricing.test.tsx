@@ -159,6 +159,35 @@ test('fixed model multiplier stays visible when route preview is unavailable', (
   }
 })
 
+test('published fixed pricing uses the settlement multiplier with the payable amounts', () => {
+  const window = render(
+    <ACUPriceSummary
+      model={{
+        ...model,
+        payable: {
+          ...price,
+          model_multiplier: '0.020',
+          retail_model_multiplier: '0.45',
+          price_version: 'retail-fixture',
+          input_cny_per_million: 0.1782,
+          output_cny_per_million: 0.5346,
+        },
+      }}
+      tokenUnit='M'
+    />
+  )
+  try {
+    const text = window.document.body.textContent ?? ''
+    assert.match(
+      text,
+      /Fixed settlement multiplier.*0\.450x.*¥0\.1782.*¥0\.5346.*retail-fixture/
+    )
+    assert.doesNotMatch(text, /official|0\.020x/)
+  } finally {
+    window.close()
+  }
+})
+
 test('platform references are never labelled official in fixed or estimated summaries', () => {
   assert.ok(model.reference)
   for (const model_multiplier of [undefined, '0.13']) {

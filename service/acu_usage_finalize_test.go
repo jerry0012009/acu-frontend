@@ -109,19 +109,18 @@ func TestFinalizeACUUsageDebitsPublishedDeepSeekCNYRate(t *testing.T) {
 		ProviderCostUSD: "0.0000300000", NominalProviderCostUSD: "0.0000300000",
 		ProviderBalanceCharge: "0.0000300000", ProviderBalanceCurrency: "USD-denominated credits",
 		ProviderCreditCashCostCNY: "6.7400000000", EffectiveProviderCashCostCNY: "0.0002022000", ActualTotalCashCostCNY: "0.0002022000",
-		UserChargeCNY: "0.0058995000",
+		UserChargeCNY: "0.0002595780",
 		CostBreakdown: map[string]interface{}{
-			"retail_price_version":               "deepseek-cny-fixture",
-			"retail_model_multiplier":            "0.45",
-			"retail_reference_currency":          "CNY",
-			"retail_reference_amount_cny":        "0.0131100000",
-			"retail_fx_cny_per_usd":              "6.74",
-			"retail_cache_creation_input_tokens": "300",
+			"retail_price_version":        "retail-settlement-fixture",
+			"retail_model_multiplier":     "0.45",
+			"retail_reference_currency":   "CNY",
+			"retail_reference_amount_cny": "0.0005768400",
+			"retail_fx_cny_per_usd":       "6.74",
 		},
 	}
 	payloadHash := strings.Repeat("d", 64)
 	wrongCharge := request
-	wrongCharge.UserChargeCNY = "0.0002595780"
+	wrongCharge.UserChargeCNY = "0.0058995000"
 	_, err := FinalizeACUUsage(wrongCharge, payloadHash)
 	require.ErrorContains(t, err, "invalid fixed model retail charge")
 
@@ -134,14 +133,14 @@ func TestFinalizeACUUsageDebitsPublishedDeepSeekCNYRate(t *testing.T) {
 
 	var finalized model.ACUUsageFinalize
 	require.NoError(t, model.DB.First(&finalized).Error)
-	assert.Equal(t, 438, finalized.FinalQuota)
+	assert.Equal(t, 19, finalized.FinalQuota)
 	assert.True(t, decimal.RequireFromString(request.UserChargeCNY).Equal(decimal.RequireFromString(finalized.UserChargeCny)))
 	var updatedUser model.User
 	require.NoError(t, model.DB.First(&updatedUser, user.Id).Error)
-	assert.Equal(t, 9_562, updatedUser.Quota)
+	assert.Equal(t, 9_981, updatedUser.Quota)
 	var updatedToken model.Token
 	require.NoError(t, model.DB.First(&updatedToken, token.Id).Error)
-	assert.Equal(t, 9_562, updatedToken.RemainQuota)
+	assert.Equal(t, 9_981, updatedToken.RemainQuota)
 }
 
 func TestFinalizeACUUsageAcceptsRoundedProviderCreditsConversion(t *testing.T) {

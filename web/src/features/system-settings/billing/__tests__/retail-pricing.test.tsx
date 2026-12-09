@@ -25,7 +25,7 @@ test('retail pricing keeps the new settlement version visible alongside unchange
   try {
     client.setQueryData(['acu-retail-pricing', 'editor'], {
       active: {
-        version: 'deepseek-cny-fixture',
+        version: 'retail-settlement-fixture',
         models: [
           { modelId: 'deepseek-v4-pro', multiplier: '0.45' },
           { modelId: 'deepseek-v4.1-flash-1017', multiplier: '1.0' },
@@ -73,7 +73,7 @@ test('retail pricing keeps the new settlement version visible alongside unchange
     assert.equal(control.children[suggestedColumn].textContent, '—')
     assert.match(
       dom.document.querySelector('dl')?.textContent ?? '',
-      /deepseek-cny-fixture/
+      /retail-settlement-fixture/
     )
   } finally {
     client.clear()

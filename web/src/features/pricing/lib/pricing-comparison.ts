@@ -68,6 +68,7 @@ export function applyPricingPreview(
         status: route.payable.status,
         pricing_policy_version: route.payable.pricingPolicyVersion,
         model_multiplier: route.payable.modelMultiplier,
+        retail_model_multiplier: route.payable.retailModelMultiplier,
         price_version: route.payable.priceVersion,
       },
     }))

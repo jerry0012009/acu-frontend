@@ -429,17 +429,17 @@ func TestPublishedPricingViewsExposeFixedRetailMultiplierAlongsidePublicReferenc
 	}
 }
 
-func TestRuntimePricingPublishesNativeDeepSeekCNYTariff(t *testing.T) {
+func TestRuntimePricingPublishesTheDeepSeekSettlementBasis(t *testing.T) {
 	setupModelListControllerTestDB(t)
 	model.InvalidatePricingCache()
 	t.Cleanup(model.InvalidatePricingCache)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/internal/admin/execution-profiles/public-pricing", r.URL.Path)
 		_, _ = io.WriteString(w, `{
-		  "schemaVersion":"acu-pricing-static-v1","pricingVersion":"deepseek-cny-fixture","auto":{"modelId":"acu-auto"},"responses":[{
+		  "schemaVersion":"acu-pricing-static-v1","pricingVersion":"retail-settlement-fixture","displayMode":"payable_only","auto":{"modelId":"acu-auto"},"responses":[{
 		    "modelId":"deepseek-v4-pro",
-		    "payable":{"modelMultiplier":"0.45","retailModelMultiplier":"0.45","priceVersion":"deepseek-cny-fixture","inputCnyPerMillion":4.05,"outputCnyPerMillion":12.15,"cachedInputCnyPerMillion":0.135,"cacheWriteCnyPerMillion":4.05},
-		    "reference":{"sourceType":"official","originalCurrency":"CNY","inputCnyPerMillion":9,"outputCnyPerMillion":27,"cachedInputCnyPerMillion":0.30}
+		    "payable":{"modelMultiplier":"0.45","retailModelMultiplier":"0.45","priceVersion":"retail-settlement-fixture","inputCnyPerMillion":0.1782,"outputCnyPerMillion":0.5346,"cachedInputCnyPerMillion":0.00594,"cacheWriteCnyPerMillion":1.2665808},
+		    "reference":{"sourceType":"settlement","originalCurrency":"CNY","inputCnyPerMillion":0.396,"outputCnyPerMillion":1.188,"cachedInputCnyPerMillion":0.0132,"cacheWriteCnyPerMillion":2.814624}
 		  }]}`)
 	}))
 	t.Cleanup(upstream.Close)
@@ -458,18 +458,18 @@ func TestRuntimePricingPublishesNativeDeepSeekCNYTariff(t *testing.T) {
 	pro := pricingByModelName(result.Data)["deepseek-v4-pro"]
 	require.NotNil(t, pro.Payable)
 	require.NotNil(t, pro.Reference)
-	assert.Equal(t, "deepseek-cny-fixture", pro.Payable.PriceVersion)
+	assert.Equal(t, "retail-settlement-fixture", pro.Payable.PriceVersion)
 	assert.Equal(t, "0.45", pro.Payable.RetailModelMultiplier)
 	assert.Equal(t, "0.45", pro.Payable.ModelMultiplier)
 	assert.Equal(t, "CNY", pro.Reference.OriginalCurrency)
-	assert.Equal(t, "official", pro.Reference.SourceType)
-	assert.Equal(t, 9.0, pro.Reference.InputCNYPerMillion)
-	assert.Equal(t, 27.0, pro.Reference.OutputCNYPerMillion)
-	assert.Equal(t, 4.05, pro.Payable.InputCNYPerMillion)
-	assert.Equal(t, common.GetPointer(12.15), pro.Payable.OutputCNYPerMillion)
-	assert.Equal(t, common.GetPointer(0.135), pro.Payable.CachedInputCNYPerMillion)
-	assert.Equal(t, common.GetPointer(4.05), pro.Payable.CacheWriteCNYPerMillion)
-	assert.Nil(t, pro.Reference.CacheWriteCNYPerMillion)
+	assert.Equal(t, "settlement", pro.Reference.SourceType)
+	assert.Equal(t, 0.396, pro.Reference.InputCNYPerMillion)
+	assert.Equal(t, 1.188, pro.Reference.OutputCNYPerMillion)
+	assert.Equal(t, 0.1782, pro.Payable.InputCNYPerMillion)
+	assert.Equal(t, common.GetPointer(0.5346), pro.Payable.OutputCNYPerMillion)
+	assert.Equal(t, common.GetPointer(0.00594), pro.Payable.CachedInputCNYPerMillion)
+	assert.Equal(t, common.GetPointer(1.2665808), pro.Payable.CacheWriteCNYPerMillion)
+	assert.Equal(t, common.GetPointer(2.814624), pro.Reference.CacheWriteCNYPerMillion)
 }
 
 func TestGetACUSelectionCorridorUsesGlobalPolicy(t *testing.T) {
