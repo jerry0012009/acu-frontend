@@ -429,6 +429,49 @@ func TestPublishedPricingViewsExposeFixedRetailMultiplierAlongsidePublicReferenc
 	}
 }
 
+func TestRuntimePricingPublishesNativeDeepSeekCNYTariff(t *testing.T) {
+	setupModelListControllerTestDB(t)
+	model.InvalidatePricingCache()
+	t.Cleanup(model.InvalidatePricingCache)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/internal/admin/execution-profiles/public-pricing", r.URL.Path)
+		_, _ = io.WriteString(w, `{
+		  "schemaVersion":"acu-pricing-static-v1","pricingVersion":"deepseek-cny-fixture","auto":{"modelId":"acu-auto"},"responses":[{
+		    "modelId":"deepseek-v4-pro",
+		    "payable":{"modelMultiplier":"0.45","retailModelMultiplier":"0.45","priceVersion":"deepseek-cny-fixture","inputCnyPerMillion":4.05,"outputCnyPerMillion":12.15,"cachedInputCnyPerMillion":0.135,"cacheWriteCnyPerMillion":4.05},
+		    "reference":{"sourceType":"official","originalCurrency":"CNY","inputCnyPerMillion":9,"outputCnyPerMillion":27,"cachedInputCnyPerMillion":0.30}
+		  }]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "test-token")
+
+	engine := gin.New()
+	engine.GET("/api/pricing", GetPricing)
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/pricing?view=runtime", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Data []model.Pricing `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	pro := pricingByModelName(result.Data)["deepseek-v4-pro"]
+	require.NotNil(t, pro.Payable)
+	require.NotNil(t, pro.Reference)
+	assert.Equal(t, "deepseek-cny-fixture", pro.Payable.PriceVersion)
+	assert.Equal(t, "0.45", pro.Payable.RetailModelMultiplier)
+	assert.Equal(t, "0.45", pro.Payable.ModelMultiplier)
+	assert.Equal(t, "CNY", pro.Reference.OriginalCurrency)
+	assert.Equal(t, "official", pro.Reference.SourceType)
+	assert.Equal(t, 9.0, pro.Reference.InputCNYPerMillion)
+	assert.Equal(t, 27.0, pro.Reference.OutputCNYPerMillion)
+	assert.Equal(t, 4.05, pro.Payable.InputCNYPerMillion)
+	assert.Equal(t, common.GetPointer(12.15), pro.Payable.OutputCNYPerMillion)
+	assert.Equal(t, common.GetPointer(0.135), pro.Payable.CachedInputCNYPerMillion)
+	assert.Equal(t, common.GetPointer(4.05), pro.Payable.CacheWriteCNYPerMillion)
+	assert.Nil(t, pro.Reference.CacheWriteCNYPerMillion)
+}
+
 func TestGetACUSelectionCorridorUsesGlobalPolicy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previousOptions := common.OptionMap
