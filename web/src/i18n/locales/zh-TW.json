@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Suggested multiplier from historical costs": "依歷史成本建議的倍率",
     "Fixed retail price": "Fixed retail price",
     "Relative to platform reference": "Relative to platform reference",
     "Legacy cost-plus markup": "Legacy cost-plus markup",
@@ -35,6 +36,7 @@
     "Input includes cached tokens": "Input includes cached tokens",
     "Input excludes cached tokens": "Input excludes cached tokens",
     "Billed Uncached Input Tokens": "Billed Uncached Input Tokens",
+    "Fixed settlement multiplier": "固定結算倍率",
     "Model multiplier": "Model multiplier",
     "Price version": "Price version",
     "USD/CNY": "USD/CNY",

@@ -27,6 +27,7 @@ type acuPricingAuto struct {
 
 type acuCatalogPayable struct {
 	ModelMultiplier          string                    `json:"modelMultiplier,omitempty"`
+	RetailModelMultiplier    string                    `json:"retailModelMultiplier,omitempty"`
 	PriceVersion             string                    `json:"priceVersion,omitempty"`
 	ContextTiers             *dto.ACUContextTierPrices `json:"contextTiers,omitempty"`
 	InputCNYPerMillion       float64                   `json:"inputCnyPerMillion"`
@@ -42,10 +43,11 @@ func (price *acuCatalogPayable) public() *model.PricingPayable {
 		return nil
 	}
 	return &model.PricingPayable{
-		ModelMultiplier:    price.ModelMultiplier,
-		PriceVersion:       price.PriceVersion,
-		ContextTiers:       price.ContextTiers,
-		InputCNYPerMillion: price.InputCNYPerMillion, OutputCNYPerMillion: &price.OutputCNYPerMillion,
+		ModelMultiplier:       price.ModelMultiplier,
+		RetailModelMultiplier: price.RetailModelMultiplier,
+		PriceVersion:          price.PriceVersion,
+		ContextTiers:          price.ContextTiers,
+		InputCNYPerMillion:    price.InputCNYPerMillion, OutputCNYPerMillion: &price.OutputCNYPerMillion,
 		CachedInputCNYPerMillion: price.CachedInputCNYPerMillion, Status: price.Status,
 		CacheWriteCNYPerMillion: price.CacheWriteCNYPerMillion,
 		PricingPolicyVersion:    price.PricingPolicyVersion,
@@ -152,6 +154,9 @@ func loadACUPricingCatalog(ctx context.Context) (*acuPricingCatalog, error) {
 }
 
 func applyACUPricingDisplayMode(catalog *acuPricingCatalog) error {
+	if catalog.DisplayMode == "payable_only" {
+		return nil
+	}
 	if mode := strings.TrimSpace(os.Getenv("ACU_PRICING_DISPLAY_MODE")); mode != "" {
 		if mode != "payable_only" && mode != "reference_only" && mode != "comparison" {
 			return fmt.Errorf("invalid ACU_PRICING_DISPLAY_MODE %q", mode)

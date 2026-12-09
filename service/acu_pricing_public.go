@@ -62,7 +62,7 @@ func PublicACUPricingCorridor(result map[string]interface{}) error {
 				for _, field := range []string{
 					"inputCnyPerMillion", "outputCnyPerMillion", "cachedInputCnyPerMillion",
 					"cacheWriteCnyPerMillion", "contextTiers", "status", "pricingPolicyVersion",
-					"modelMultiplier", "priceVersion",
+					"modelMultiplier", "retailModelMultiplier", "priceVersion",
 				} {
 					if value, exists := payable[field]; exists {
 						publicPayable[field] = value

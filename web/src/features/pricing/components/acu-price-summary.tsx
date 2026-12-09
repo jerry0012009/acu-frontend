@@ -34,7 +34,9 @@ export function ACUPriceSummary(props: {
   }
   if (price?.model_multiplier) {
     const reference = props.model.reference
+    const fixed = formatMultiplier(price.retail_model_multiplier)
     const comparable =
+      !fixed &&
       reference &&
       (reference.source_type === 'official' ||
         reference.source_type === 'openrouter' ||
@@ -50,13 +52,15 @@ export function ACUPriceSummary(props: {
     return (
       <div className='space-y-1'>
         <div className='text-muted-foreground text-xs'>
-          {t('Fixed retail price')} · {relativeLabel}
+          {fixed
+            ? t('Fixed settlement multiplier')
+            : `${t('Fixed retail price')} · ${relativeLabel}`}
         </div>
         <strong
           className='font-mono text-2xl font-semibold tabular-nums'
           aria-label={t('Price multiplier')}
         >
-          {uniform ? formatMultiplier(input) : '-'}
+          {fixed ?? (uniform ? formatMultiplier(input) : '-')}
         </strong>
         {!uniform && comparable && (
           <div className='text-sm tabular-nums'>

@@ -95,6 +95,54 @@ func TestFinalizeACUUsageChargesRouterFinalUserChargeExactlyOnce(t *testing.T) {
 	require.Equal(t, "mimo-v2.5-pro", finalized.JudgeModel)
 }
 
+func TestFinalizeACUUsageDebitsPublishedDeepSeekCNYRate(t *testing.T) {
+	setupACUFinalizeTestDB(t)
+	user := model.User{Username: "deepseek-retail-fixture", Status: common.UserStatusEnabled, Quota: 10_000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	token := model.Token{UserId: user.Id, Key: "test-only-deepseek-retail-token", Status: common.TokenStatusEnabled, RemainQuota: 10_000}
+	require.NoError(t, model.DB.Create(&token).Error)
+
+	request := dto.ACUUsageFinalizeRequest{
+		ReportIdempotencyKey: "report_deepseek_retail", LogicalRequestID: "logical_deepseek_retail", NewAPILogID: "req_deepseek_retail",
+		NewAPIUserID: fmt.Sprint(user.Id), NewAPITokenID: fmt.Sprint(token.Id), ActualModel: "deepseek-v4-pro",
+		Provider: "fixture", Channel: "fixture", Usage: dto.ACUUsage{InputTokens: 1500, CachedInputTokens: 200, OutputTokens: 50},
+		ProviderCostUSD: "0.0000300000", NominalProviderCostUSD: "0.0000300000",
+		ProviderBalanceCharge: "0.0000300000", ProviderBalanceCurrency: "USD-denominated credits",
+		ProviderCreditCashCostCNY: "6.7400000000", EffectiveProviderCashCostCNY: "0.0002022000", ActualTotalCashCostCNY: "0.0002022000",
+		UserChargeCNY: "0.0002595780",
+		CostBreakdown: map[string]interface{}{
+			"retail_price_version":        "retail-settlement-fixture",
+			"retail_model_multiplier":     "0.45",
+			"retail_reference_currency":   "CNY",
+			"retail_reference_amount_cny": "0.0005768400",
+			"retail_fx_cny_per_usd":       "6.74",
+		},
+	}
+	payloadHash := strings.Repeat("d", 64)
+	wrongCharge := request
+	wrongCharge.UserChargeCNY = "0.0058995000"
+	_, err := FinalizeACUUsage(wrongCharge, payloadHash)
+	require.ErrorContains(t, err, "invalid fixed model retail charge")
+
+	first, err := FinalizeACUUsage(request, payloadHash)
+	require.NoError(t, err)
+	assert.False(t, first.AlreadyProcessed)
+	retry, err := FinalizeACUUsage(request, payloadHash)
+	require.NoError(t, err)
+	assert.True(t, retry.AlreadyProcessed)
+
+	var finalized model.ACUUsageFinalize
+	require.NoError(t, model.DB.First(&finalized).Error)
+	assert.Equal(t, 19, finalized.FinalQuota)
+	assert.True(t, decimal.RequireFromString(request.UserChargeCNY).Equal(decimal.RequireFromString(finalized.UserChargeCny)))
+	var updatedUser model.User
+	require.NoError(t, model.DB.First(&updatedUser, user.Id).Error)
+	assert.Equal(t, 9_981, updatedUser.Quota)
+	var updatedToken model.Token
+	require.NoError(t, model.DB.First(&updatedToken, token.Id).Error)
+	assert.Equal(t, 9_981, updatedToken.RemainQuota)
+}
+
 func TestFinalizeACUUsageAcceptsRoundedProviderCreditsConversion(t *testing.T) {
 	setupACUFinalizeTestDB(t)
 	user := model.User{Username: "acu-rounded-cash-user", Password: "test-only-password", Status: common.UserStatusEnabled, Quota: 10_000}
