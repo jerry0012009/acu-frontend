@@ -411,6 +411,9 @@ export interface LogOtherData {
   login_method?: string
   user_agent?: string
   request_path?: string
+  source?: string
+  billing_status?: string
+  actual_model?: string
   request_conversion?: string[]
   ws?: boolean
   audio?: boolean

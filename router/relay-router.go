@@ -11,10 +11,16 @@ import (
 )
 
 func SetRelayRouter(router *gin.Engine) {
+	router.Use(middleware.ACUMemRejectUnsupportedRoute())
 	router.Use(middleware.CORS())
 	router.Use(middleware.DecompressRequestMiddleware())
 	router.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	router.Use(middleware.StatsMiddleware())
+	acuMem := router.Group(middleware.ACUMemIngressPrefix, middleware.RouteTag("relay"), middleware.ACUMemServiceAuth(), middleware.TokenAuth())
+	acuMem.GET("/model-calls/:key", middleware.ACUMemStatus)
+	acuMemModels := acuMem.Group("", middleware.SystemPerformanceCheck(), middleware.ACUMemValidateCall(), middleware.ModelRequestRateLimit(), middleware.Distribute(), middleware.ACUMemClaim())
+	acuMemModels.POST("/chat/completions", func(c *gin.Context) { controller.Relay(c, types.RelayFormatOpenAI) })
+	acuMemModels.POST("/embeddings", func(c *gin.Context) { controller.Relay(c, types.RelayFormatEmbedding) })
 	// https://platform.openai.com/docs/api-reference/introduction
 	modelsRouter := router.Group("/v1/models")
 	modelsRouter.Use(middleware.RouteTag("relay"))

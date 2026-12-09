@@ -42,7 +42,7 @@ ARG SCHEMA_VERSION=acu_usage_finalize_rc22
 LABEL org.opencontainers.image.revision=$BUILD_COMMIT_SHA \
       org.opencontainers.image.created=$BUILD_TIME \
       io.acu.schema.version=$SCHEMA_VERSION \
-      io.acu.release.features="skip-auto-migrate,static-export"
+      io.acu.release.features="skip-auto-migrate,static-export,acu-mem-ingress-v1"
 
 COPY --from=builder2 /build/new-api /
 # Retained by the blue/green publisher for already-open browser sessions.

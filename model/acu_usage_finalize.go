@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -116,10 +117,35 @@ func sameACUFinalizePayload(record *ACUUsageFinalize, input ACUUsageChargeInput)
 // ApplyACUUsageCharge atomically claims the idempotency key and charges the
 // invited Alpha user's wallet/token exactly once. Log finalization is separate
 // because LOG_DB may be configured independently.
+func acuSettlementTransaction(settle func(*gorm.DB) error) error {
+	db := DB
+	if prepared, ok := db.Statement.ConnPool.(*gorm.PreparedStmtDB); ok {
+		db = db.WithContext(db.Statement.Context)
+		db.Statement.ConnPool = prepared.ConnPool
+		db.Config.ConnPool = prepared.ConnPool
+		db.Config.PrepareStmt = false
+	}
+	return db.Transaction(settle)
+}
+
 func ApplyACUUsageCharge(input ACUUsageChargeInput) (*ACUUsageFinalize, bool, error) {
+	source, err := ACUMemFinalizeSource(input.UserId, input.TokenId, input.LogId)
+	if err != nil {
+		return nil, false, err
+	}
+	if source == ACUMemSource && input.LogicalRequestId != input.LogId {
+		return nil, false, errors.New("acu-mem finalize logical request ID must match the verified call ID")
+	}
+	if source == ACUMemSource {
+		judgeCost, judgeCostErr := decimal.NewFromString(input.JudgeCostUsd)
+		judgeCash, judgeCashErr := decimal.NewFromString(input.JudgeCashCostCny)
+		if judgeCostErr != nil || judgeCashErr != nil || !judgeCost.IsZero() || !judgeCash.IsZero() || input.JudgeInputTokens != 0 || input.JudgeOutputTokens != 0 {
+			return nil, false, errors.New("acu-mem finalize cannot include Judge usage or cost")
+		}
+	}
 	var result ACUUsageFinalize
 	alreadyProcessed := false
-	err := DB.Transaction(func(tx *gorm.DB) error {
+	err = acuSettlementTransaction(func(tx *gorm.DB) error {
 		var existing ACUUsageFinalize
 		err := tx.Where("report_idempotency_key = ?", input.ReportIdempotencyKey).First(&existing).Error
 		if err == nil {
@@ -197,52 +223,8 @@ func ApplyACUUsageCharge(input ACUUsageChargeInput) (*ACUUsageFinalize, bool, er
 			return errors.New("ACU finalize idempotency claim failed")
 		}
 
-		var user User
-		if err := lockForUpdate(tx).Where("id = ?", input.UserId).First(&user).Error; err != nil {
+		if err := debitACUWalletAndToken(tx, input.UserId, input.TokenId, input.FinalQuota, now); err != nil {
 			return err
-		}
-		if user.Status != common.UserStatusEnabled {
-			return errors.New("ACU user is disabled")
-		}
-		if user.Quota < input.FinalQuota {
-			return ErrACUInsufficientWallet
-		}
-		userUpdate := tx.Model(&User{}).
-			Where("id = ? AND status = ? AND quota >= ?", input.UserId, common.UserStatusEnabled, input.FinalQuota).
-			Updates(map[string]interface{}{
-				"quota":         gorm.Expr("quota - ?", input.FinalQuota),
-				"used_quota":    gorm.Expr("used_quota + ?", input.FinalQuota),
-				"request_count": gorm.Expr("request_count + 1"),
-			})
-		if userUpdate.Error != nil {
-			return userUpdate.Error
-		}
-		if userUpdate.RowsAffected != 1 {
-			return errors.New("ACU wallet charge lost its locked user row")
-		}
-
-		var token Token
-		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", input.TokenId, input.UserId).First(&token).Error; err != nil {
-			return err
-		}
-		if token.Status != common.TokenStatusEnabled {
-			return errors.New("ACU token is disabled")
-		}
-		tokenUpdates := map[string]interface{}{
-			"used_quota":    gorm.Expr("used_quota + ?", input.FinalQuota),
-			"accessed_time": now,
-		}
-		tokenQuery := tx.Model(&Token{}).Where("id = ? AND user_id = ? AND status = ?", input.TokenId, input.UserId, common.TokenStatusEnabled)
-		if !token.UnlimitedQuota {
-			tokenQuery = tokenQuery.Where("remain_quota >= ?", input.FinalQuota)
-			tokenUpdates["remain_quota"] = gorm.Expr("remain_quota - ?", input.FinalQuota)
-		}
-		tokenUpdate := tokenQuery.Updates(tokenUpdates)
-		if tokenUpdate.Error != nil {
-			return tokenUpdate.Error
-		}
-		if tokenUpdate.RowsAffected != 1 {
-			return ErrACUInsufficientToken
 		}
 		result = record
 		return nil
@@ -250,40 +232,130 @@ func ApplyACUUsageCharge(input ACUUsageChargeInput) (*ACUUsageFinalize, bool, er
 	if err != nil {
 		return nil, false, err
 	}
-	if common.RedisEnabled && !alreadyProcessed {
-		if err := invalidateUserCache(input.UserId); err != nil {
-			common.SysLog(fmt.Sprintf("failed to invalidate ACU user cache: %s", err.Error()))
-		}
-		if token, err := GetTokenByIds(input.TokenId, input.UserId); err == nil {
-			if err := cacheSetToken(*token); err != nil {
-				common.SysLog(fmt.Sprintf("failed to refresh ACU token cache: %s", err.Error()))
-			}
-		}
+	if !alreadyProcessed {
+		refreshACUChargeCaches(input.UserId, input.TokenId)
 	}
 	return &result, alreadyProcessed, nil
 }
 
-func MarkACUUsageFinalized(id int) error {
-	return DB.Model(&ACUUsageFinalize{}).Where("id = ?", id).Updates(map[string]interface{}{
+func debitACUWalletAndToken(tx *gorm.DB, userID, tokenID, quota int, now int64) error {
+	if quota < 0 || quota > common.MaxQuota {
+		return errors.New("ACU charge quota is out of range")
+	}
+	var user User
+	if err := lockForUpdate(tx).Where("id = ?", userID).First(&user).Error; err != nil {
+		return err
+	}
+	if user.Status != common.UserStatusEnabled {
+		return errors.New("ACU user is disabled")
+	}
+	if user.Quota < quota {
+		return ErrACUInsufficientWallet
+	}
+	userUpdate := tx.Model(&User{}).
+		Where("id = ? AND status = ? AND quota >= ?", userID, common.UserStatusEnabled, quota).
+		Updates(map[string]interface{}{
+			"quota":         gorm.Expr("quota - ?", quota),
+			"used_quota":    gorm.Expr("used_quota + ?", quota),
+			"request_count": gorm.Expr("request_count + 1"),
+		})
+	if userUpdate.Error != nil {
+		return userUpdate.Error
+	}
+	if userUpdate.RowsAffected != 1 {
+		return errors.New("ACU wallet charge lost its locked user row")
+	}
+
+	var token Token
+	if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", tokenID, userID).First(&token).Error; err != nil {
+		return err
+	}
+	if token.Status != common.TokenStatusEnabled {
+		return errors.New("ACU token is disabled")
+	}
+	tokenUpdates := map[string]interface{}{
+		"used_quota":    gorm.Expr("used_quota + ?", quota),
+		"accessed_time": now,
+	}
+	tokenQuery := tx.Model(&Token{}).Where("id = ? AND user_id = ? AND status = ?", tokenID, userID, common.TokenStatusEnabled)
+	if !token.UnlimitedQuota {
+		tokenQuery = tokenQuery.Where("remain_quota >= ?", quota)
+		tokenUpdates["remain_quota"] = gorm.Expr("remain_quota - ?", quota)
+	}
+	tokenUpdate := tokenQuery.Updates(tokenUpdates)
+	if tokenUpdate.Error != nil {
+		return tokenUpdate.Error
+	}
+	if tokenUpdate.RowsAffected != 1 {
+		return ErrACUInsufficientToken
+	}
+	return nil
+}
+
+func refreshACUChargeCaches(userID, tokenID int) {
+	if !common.RedisEnabled {
+		return
+	}
+	if err := invalidateUserCache(userID); err != nil {
+		common.SysLog(fmt.Sprintf("failed to invalidate ACU user cache: %s", err.Error()))
+	}
+	if token, err := GetTokenByIds(tokenID, userID); err == nil {
+		if err := cacheSetToken(*token); err != nil {
+			common.SysLog(fmt.Sprintf("failed to refresh ACU token cache: %s", err.Error()))
+		}
+	}
+}
+
+func markACUUsageFinalized(tx *gorm.DB, id int) error {
+	return tx.Model(&ACUUsageFinalize{}).Where("id = ?", id).Updates(map[string]interface{}{
 		"status":     ACUFinalizeStatusFinalized,
 		"updated_at": time.Now().Unix(),
 	}).Error
 }
 
-func FinalizeACUConsumeLog(record *ACUUsageFinalize) error {
+func CompleteACUUsage(record *ACUUsageFinalize) error {
 	if record == nil {
 		return errors.New("ACU usage finalize record is nil")
 	}
-	user, err := GetUserById(record.UserId, false)
+	if record.Status == ACUFinalizeStatusFinalized {
+		return nil
+	}
+	source, err := ACUMemFinalizeSource(record.UserId, record.TokenId, record.LogId)
 	if err != nil {
 		return err
 	}
-	token, err := GetTokenByIds(record.TokenId, record.UserId)
-	if err != nil {
+	if DB == LOG_DB {
+		return acuSettlementTransaction(func(tx *gorm.DB) error {
+			var locked ACUUsageFinalize
+			if err := lockForUpdate(tx).First(&locked, record.Id).Error; err != nil {
+				return err
+			}
+			if locked.Status == ACUFinalizeStatusFinalized {
+				return nil
+			}
+			if err := finalizeACUConsumeLog(tx, tx, &locked, source); err != nil {
+				return err
+			}
+			return markACUUsageFinalized(tx, locked.Id)
+		})
+	}
+	if err := finalizeACUConsumeLog(DB, LOG_DB, record, source); err != nil {
+		return err
+	}
+	return markACUUsageFinalized(DB, record.Id)
+}
+
+func finalizeACUConsumeLog(db, logDB *gorm.DB, record *ACUUsageFinalize, source string) error {
+	var user User
+	if err := db.Unscoped().Select("username").First(&user, record.UserId).Error; err != nil {
+		return err
+	}
+	var token Token
+	if err := db.Unscoped().Select("name").Where("id = ? AND user_id = ?", record.TokenId, record.UserId).Take(&token).Error; err != nil {
 		return err
 	}
 	var existing Log
-	err = LOG_DB.Where(
+	err := logDB.Where(
 		"user_id = ? AND token_id = ? AND request_id = ? AND type = ?",
 		record.UserId, record.TokenId, record.LogId, LogTypeConsume,
 	).First(&existing).Error
@@ -350,6 +422,11 @@ func FinalizeACUConsumeLog(record *ACUUsageFinalize) error {
 			logContent = "Private ACU " + stage + " usage finalized"
 		}
 	}
+	if source == ACUMemSource {
+		other["source"] = source
+		other["billing_source"] = "wallet"
+		logContent = source + " · ACU usage finalized"
+	}
 	updates := Log{
 		UserId:           record.UserId,
 		Username:         user.Username,
@@ -366,16 +443,24 @@ func FinalizeACUConsumeLog(record *ACUUsageFinalize) error {
 		Other:            common.MapToJsonStr(other),
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return createLog(&updates)
+		ensureLogRequestId(&updates)
+		return logDB.Create(&updates).Error
 	}
-	return LOG_DB.Model(&Log{}).Where("id = ?", existing.Id).Updates(map[string]interface{}{
+	updated := logDB.Model(&Log{}).Where("id = ?", existing.Id).Updates(map[string]interface{}{
 		"content":           updates.Content,
 		"model_name":        updates.ModelName,
 		"quota":             updates.Quota,
 		"prompt_tokens":     updates.PromptTokens,
 		"completion_tokens": updates.CompletionTokens,
 		"other":             updates.Other,
-	}).Error
+	})
+	if updated.Error != nil {
+		return updated.Error
+	}
+	if db == logDB && common.UsingMainDatabase(common.DatabaseTypePostgreSQL) && updated.RowsAffected != 1 {
+		return errors.New("ACU consumption log disappeared during finalization")
+	}
+	return nil
 }
 
 func parseACUCostBreakdown(raw string) (map[string]interface{}, bool) {
@@ -387,6 +472,10 @@ func parseACUCostBreakdown(raw string) (map[string]interface{}, bool) {
 }
 
 func RecordACUUnsettledUsage(input ACUUsageChargeInput) error {
+	source, err := ACUMemFinalizeSource(input.UserId, input.TokenId, input.LogId)
+	if err != nil {
+		return err
+	}
 	var existing Log
 	if err := LOG_DB.Where(
 		"user_id = ? AND token_id = ? AND request_id = ? AND type = ?",
@@ -401,7 +490,13 @@ func RecordACUUnsettledUsage(input ACUUsageChargeInput) error {
 	for key, value := range acuUsageLogOther(input, true, "unsettled", "insufficient_quota") {
 		other[key] = value
 	}
-	return updateACUUsageLog(existing.Id, input, "ACU usage pending settlement", 0, other)
+	content := "ACU usage pending settlement"
+	if source == ACUMemSource {
+		other["source"] = source
+		other["billing_source"] = "wallet"
+		content = source + " · " + content
+	}
+	return updateACUUsageLog(existing.Id, input, content, 0, other)
 }
 
 var acuPublicRoutingTelemetryKeys = []string{

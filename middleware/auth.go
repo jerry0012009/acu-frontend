@@ -464,7 +464,13 @@ func TokenAuth() func(c *gin.Context) {
 			parts = strings.Split(key, "-")
 			key = parts[0]
 		}
-		token, err := model.ValidateUserToken(key)
+		var token *model.Token
+		var err error
+		if c.GetBool(acuMemServiceAuthenticatedKey) {
+			token, err = model.ValidateACUMemCallerToken(key, c.Request.Method == http.MethodGet)
+		} else {
+			token, err = model.ValidateUserToken(key)
+		}
 		if token != nil {
 			id := c.GetInt("id")
 			if id == 0 {

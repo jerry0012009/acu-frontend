@@ -769,6 +769,20 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
 
         const modelInfo = formatModelName(log)
         const other = parseLogOther(log.other)
+        if (other?.source === 'acu-mem') {
+          return (
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <span className='truncate text-xs font-medium'>
+                acu-mem · {other.actual_model || log.model_name}
+              </span>
+              {other.actual_model && other.actual_model !== log.model_name && (
+                <span className='text-muted-foreground truncate text-[11px]'>
+                  {log.model_name}
+                </span>
+              )}
+            </div>
+          )
+        }
         const acuBreakdown = acuBreakdownForView(other, isAdmin)
         const presentation = acuLogPresentation(other, acuBreakdown)
         const finalizedAcu = isFinalizedAcuUsageLog(log, other)
@@ -930,6 +944,20 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
 
         const quota = row.getValue('quota') as number
         const other = parseLogOther(log.other)
+        if (other?.source === 'acu-mem' && other.acu_pending_finalize) {
+          return (
+            <span className='text-muted-foreground text-xs'>
+              {t('Waiting for ACU finalize')}
+            </span>
+          )
+        }
+        if (other?.source === 'acu-mem' && other.billing_status === 'unknown') {
+          return (
+            <span className='text-muted-foreground text-xs'>
+              {t('Unknown')}
+            </span>
+          )
+        }
         return (
           <LogCostDisplay
             quota={quota}

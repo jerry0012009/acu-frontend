@@ -2,6 +2,7 @@ package helper
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -73,6 +74,13 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
 
 	groupRatioInfo := HandleGroupRatio(c, info)
+	call, privateCall := model.VerifiedACUMemCall(c)
+	privateEmbedding := privateCall && call.Endpoint == model.ACUMemEmbeddingEndpoint
+	if privateEmbedding && (usePrice || billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr ||
+		(!groupRatioInfo.HasSpecialRatio && !ratio_setting.ContainsGroupRatio(info.UsingGroup)) ||
+		!positiveFinite(groupRatioInfo.GroupRatio) || !positiveFinite(common.QuotaPerUnit)) {
+		return types.PriceData{}, fmt.Errorf("service embeddings require positive token-based pricing")
+	}
 
 	// Check if this model uses tiered_expr billing
 	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
@@ -98,6 +106,12 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		var success bool
 		var matchName string
 		modelRatio, success, matchName = ratio_setting.GetModelRatio(info.OriginModelName)
+		if privateEmbedding {
+			modelRatio, success = ratio_setting.GetConfiguredModelRatio(ratio_setting.FormatMatchingModelName(info.OriginModelName))
+			if !success || !positiveFinite(modelRatio*groupRatioInfo.GroupRatio) {
+				return types.PriceData{}, fmt.Errorf("service embedding model has no valid token price")
+			}
+		}
 		if !success {
 			acceptUnsetRatio := false
 			if info.UserSetting.AcceptUnsetRatioModel {
@@ -180,6 +194,10 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	}
 	info.PriceData = priceData
 	return priceData, nil
+}
+
+func positiveFinite(value float64) bool {
+	return value > 0 && !math.IsInf(value, 0)
 }
 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)

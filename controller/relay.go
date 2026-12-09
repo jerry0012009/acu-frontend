@@ -172,6 +172,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
 
+	acuMemCall, acuMem := model.VerifiedACUMemCall(c)
 	if relayInfo.IsACUChannel {
 		if policyErr, exists := c.Get("acu_routing_policy_error"); exists {
 			newAPIError = types.NewError(policyErr.(error), types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest), types.ErrOptionWithSkipRetry())
@@ -181,7 +182,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			return
 		}
-		service.RecordACUPendingUsage(c, relayInfo)
+		if err := service.RecordACUPendingUsage(c, relayInfo); err != nil {
+			if _, verified := model.VerifiedACUMemCall(c); verified {
+				newAPIError = types.NewErrorWithStatusCode(errors.New("service usage log is unavailable"), types.ErrorCodeInvalidRequest, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+				return
+			}
+		}
+	} else if acuMem {
+		newAPIError = service.CheckACUMemEmbeddingAdmission(relayInfo)
+		if newAPIError != nil {
+			return
+		}
 	} else if priceData.FreeModel {
 		logger.LogInfo(c, fmt.Sprintf("模型 %s 免费，跳过预扣费", relayInfo.OriginModelName))
 	} else {
@@ -198,7 +209,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if relayInfo.Billing != nil {
 				relayInfo.Billing.Refund(c)
 			}
-			service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
+			if !acuMem {
+				service.ChargeViolationFeeIfNeeded(c, relayInfo, newAPIError)
+			}
 		}
 	}()
 
@@ -214,6 +227,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 
 	maxRetries := relayMaxRetries(relayInfo)
+	if acuMem {
+		maxRetries = 0
+	}
 	for ; retryParam.GetRetry() <= maxRetries; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
@@ -221,6 +237,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			logger.LogError(c, channelErr.Error())
 			newAPIError = channelErr
 			break
+		}
+		if acuMem && (channel.Id != acuMemCall.ChannelID || !model.ACUMemChannelMatches(c, acuMemCall.Endpoint)) {
+			newAPIError = types.NewErrorWithStatusCode(errors.New("service channel is unavailable"), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			return
 		}
 
 		addUsedChannel(c, channel.Id)
@@ -261,7 +281,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
-		if !shouldRetry(c, newAPIError, maxRetries-retryParam.GetRetry()) {
+		if acuMem || !shouldRetry(c, newAPIError, maxRetries-retryParam.GetRetry()) {
 			break
 		}
 	}

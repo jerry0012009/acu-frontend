@@ -10,11 +10,52 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestApplyACUTrustedIdentityV8ServiceContract(t *testing.T) {
+	const secret = "test-only-shared-secret"
+	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", secret)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, model.ACUMemChatEndpoint, nil)
+	req := httptest.NewRequest(http.MethodPost, "http://acu-router"+model.ACUMemChatEndpoint, nil)
+	req.Header.Set("X-ACU-Source", "acu-private")
+	req.Header.Set("X-ACU-Judge-Enabled", "true")
+	body := []byte(`{"model":"fixture-chat","messages":[{"role":"user","content":"hello"}]}`)
+	requestID := model.ACUMemRequestPrefix + "fixture"
+	digest := sha256.Sum256(body)
+	payloadHash := hex.EncodeToString(digest[:])
+	ctx.Set(model.ACUMemContextKey, model.ACUMemCall{UserID: 17, TokenID: 29, RequestID: requestID, Endpoint: model.ACUMemChatEndpoint, PolicyVersion: model.ACUMemPolicyVersion, PayloadHash: payloadHash})
+	info := &relaycommon.RelayInfo{IsACUChannel: true, UserId: 17, TokenId: 29, RequestId: requestID}
+	require.NoError(t, applyACUTrustedIdentity(req, ctx, info, body))
+	require.Equal(t, "v8", req.Header.Get("X-ACU-Identity-Version"))
+	require.Equal(t, "acu-mem", req.Header.Get("X-ACU-Source"))
+	require.Equal(t, "acu-mem-v1", req.Header.Get("X-ACU-Service-Policy-Version"))
+	require.Equal(t, "[]", req.Header.Get("X-ACU-Difficulty-Weight-Bands"))
+	fields := make([]string, 0, 39)
+	for _, name := range []string{
+		"NewAPI-User-ID", "NewAPI-Token-ID", "NewAPI-Log-ID", "Request-ID", "Client-Version", "Routing-Policy",
+		"Allowed-Model-Ids", "Allowed-Profile-Ids", "Model-Access", "Token-Model-Limit-Enabled", "Token-Allowed-Model-Ids",
+		"Routing-Policy-Version", "Routing-Preference", "Quality-Bias", "Supply-Strategy", "Supply-Weights", "High-Bias-Offset",
+		"Model-Cost-Log-Scale", "Profile-Cost-Log-Scale", "Profile-Speed-Log-Scale", "Latency-Policy", "Reliability-Policy",
+		"Work-Phase-Bias-Offsets", "Allowed-Candidate-Ids", "Candidate-Preference-Scores", "Profile-Preference-Scores",
+		"Difficulty-Weight-Bands", "Source", "Service-Policy-Version", "Judge-Enabled", "Private-Observer-Enabled", "Advisor-Enabled", "Learning-Enabled",
+	} {
+		fields = append(fields, req.Header.Get("X-ACU-"+name))
+	}
+	require.Equal(t, []string{"false", "false", "false", "false"}, fields[len(fields)-4:])
+	fields = append(fields, http.MethodPost, "/v1/chat/completions", req.Header.Get("X-ACU-Routing-Utility-Version"), "v8", req.Header.Get("X-ACU-Timestamp"), payloadHash)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(strings.Join(fields, "\n")))
+	require.Equal(t, hex.EncodeToString(mac.Sum(nil)), req.Header.Get("X-ACU-Signature"))
+	require.Error(t, applyACUTrustedIdentity(req, ctx, info, append(body, '\n')))
+	req.URL.Path = "/v1/responses"
+	require.Error(t, applyACUTrustedIdentity(req, ctx, info, body))
+}
 
 func TestApplyACUTrustedIdentityReplacesForgedHeadersAndBindsBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -1,8 +1,12 @@
 package openai
 
 import (
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -11,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/openrouter"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -21,6 +26,67 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func validateACUMemEmbedding(body []byte, request *dto.EmbeddingRequest, dimensions int) (string, *dto.Usage, error) {
+	var result struct {
+		Model string    `json:"model"`
+		Usage dto.Usage `json:"usage"`
+		Data  []struct {
+			Index     *int `json:"index"`
+			Embedding any  `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := common.Unmarshal(body, &result); err != nil || strings.TrimSpace(result.Model) == "" ||
+		result.Usage.PromptTokens <= 0 || result.Usage.PromptTokens > common.MaxQuota ||
+		result.Usage.TotalTokens != result.Usage.PromptTokens || result.Usage.CompletionTokens != 0 {
+		return "", nil, errors.New("embedding provider returned incomplete model or usage")
+	}
+	if dimensions < 1 || len(result.Data) == 0 || len(result.Data) != len(request.ParseInput()) {
+		return "", nil, errors.New("embedding provider returned an unexpected vector count")
+	}
+	seen := make([]bool, len(result.Data))
+	for _, row := range result.Data {
+		if row.Index == nil || *row.Index < 0 || *row.Index >= len(seen) || seen[*row.Index] {
+			return "", nil, errors.New("embedding provider returned invalid vector indices")
+		}
+		seen[*row.Index] = true
+		if !validACUMemVector(row.Embedding, request.EncodingFormat, dimensions) {
+			return "", nil, errors.New("embedding provider returned an invalid vector shape or encoding")
+		}
+	}
+	return result.Model, &dto.Usage{PromptTokens: result.Usage.PromptTokens, TotalTokens: result.Usage.TotalTokens}, nil
+}
+
+func validACUMemVector(value any, encoding string, dimensions int) bool {
+	if encoding == "base64" {
+		encoded, ok := value.(string)
+		if !ok || len(encoded) != base64.StdEncoding.EncodedLen(dimensions*4) {
+			return false
+		}
+		decoded, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		if err != nil || len(decoded) != dimensions*4 {
+			return false
+		}
+		for offset := 0; offset < len(decoded); offset += 4 {
+			value := math.Float32frombits(binary.LittleEndian.Uint32(decoded[offset:]))
+			if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
+				return false
+			}
+		}
+		return true
+	}
+	vector, ok := value.([]any)
+	if !ok || len(vector) != dimensions {
+		return false
+	}
+	for _, item := range vector {
+		number, ok := item.(float64)
+		if !ok || math.IsNaN(number) || math.Abs(number) > math.MaxFloat32 {
+			return false
+		}
+	}
+	return true
+}
 
 func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, forceFormat bool, thinkToContent bool) error {
 	if data == "" {
@@ -344,6 +410,22 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 
 	if oaiError := simpleResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	}
+	if call, acuMem := model.VerifiedACUMemCall(c); acuMem && call.Endpoint == model.ACUMemEmbeddingEndpoint {
+		embeddingRequest, ok := info.Request.(*dto.EmbeddingRequest)
+		if !ok {
+			return nil, types.NewOpenAIError(errors.New("service embedding request was unavailable"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		}
+		actualModel, usage, err := validateACUMemEmbedding(responseBody, embeddingRequest, c.GetInt(model.ACUMemEmbeddingDimensionsKey))
+		if err != nil {
+			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		}
+		c.Set("acu_mem_embedding_actual_model", actualModel)
+		if err := service.PostTextConsumeQuota(c, info, usage, nil); err != nil {
+			return nil, types.NewOpenAIError(errors.New("embedding settlement could not be confirmed"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+		}
+		c.Data(http.StatusOK, "application/json", responseBody)
+		return usage, nil
 	}
 
 	for _, choice := range simpleResponse.Choices {

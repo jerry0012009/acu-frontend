@@ -10,12 +10,14 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // ACURawHelper keeps the authenticated ACU wire untouched. Router owns protocol
@@ -64,6 +66,9 @@ func ACURawHelper(c *gin.Context, info *relaycommon.RelayInfo) (result *types.Ne
 		return types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 	defer resp.Body.Close()
+	if call, acuMem := model.VerifiedACUMemCall(c); acuMem {
+		return writeACUMemChatResponse(c, resp, call.RequestID)
+	}
 	if resp.StatusCode >= 400 && c.Writer.Written() {
 		return types.NewError(service.RelayErrorHandler(c, resp, false), types.ErrorCodeBadResponseStatusCode, types.ErrOptionWithSkipRetry())
 	}
@@ -90,6 +95,22 @@ func ACURawHelper(c *gin.Context, info *relaycommon.RelayInfo) (result *types.Ne
 		// error to a partial stream or replay an inference request.
 		return types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	}
+	return nil
+}
+
+func writeACUMemChatResponse(c *gin.Context, resp *http.Response, requestID string) *types.NewAPIError {
+	if resp.StatusCode >= 400 {
+		return service.RelayErrorHandler(c.Request.Context(), resp, false)
+	}
+	const maxResponseBytes = 16 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil || resp.StatusCode != http.StatusOK || len(body) > maxResponseBytes || !gjson.ValidBytes(body) || !gjson.GetBytes(body, "choices").IsArray() {
+		return types.NewErrorWithStatusCode(errors.New("service chat response was incomplete or unsupported"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+	if err := model.RecordACUMemChatResult(c.Request.Context(), requestID); err != nil {
+		return types.NewErrorWithStatusCode(errors.New("service chat result could not be recorded"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+	c.Data(http.StatusOK, "application/json", body)
 	return nil
 }
 

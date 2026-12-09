@@ -205,6 +205,9 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode || os.Getenv("SKIP_AUTO_MIGRATE") == "true" {
+			if os.Getenv("SKIP_AUTO_MIGRATE") == "true" && os.Getenv("ACU_MEM_SERVICE_KEY") != "" {
+				return verifyACUMemLedger(db)
+			}
 			return nil
 		}
 		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
@@ -300,6 +303,7 @@ func migrateDB() error {
 		&SystemTask{},
 		&SystemTaskLock{},
 		&ACUUsageFinalize{},
+		&ACUMemCall{},
 		&ACUGpttesticuHistory{},
 		&ACUAdvisorNotification{},
 		&ACUAdvisorNotificationDelivery{},
@@ -371,6 +375,7 @@ func migrateDBFast() error {
 		{&SystemTask{}, "SystemTask"},
 		{&SystemTaskLock{}, "SystemTaskLock"},
 		{&ACUUsageFinalize{}, "ACUUsageFinalize"},
+		{&ACUMemCall{}, "ACUMemCall"},
 		{&ACUGpttesticuHistory{}, "ACUGpttesticuHistory"},
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
