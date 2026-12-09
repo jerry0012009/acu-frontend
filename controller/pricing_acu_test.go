@@ -448,6 +448,11 @@ func TestRuntimePricingPublishesTheDeepSeekSettlementBasis(t *testing.T) {
 
 	engine := gin.New()
 	engine.GET("/api/pricing", GetPricing)
+	t.Setenv("ACU_PRICING_DISPLAY_MODE", "comparison")
+	public := httptest.NewRecorder()
+	engine.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/api/pricing", nil))
+	require.Equal(t, http.StatusOK, public.Code)
+	assert.Contains(t, public.Body.String(), `"acu_pricing_display_mode":"payable_only"`)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/pricing?view=runtime", nil))
 	require.Equal(t, http.StatusOK, response.Code)

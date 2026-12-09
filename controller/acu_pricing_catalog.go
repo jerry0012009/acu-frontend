@@ -154,6 +154,9 @@ func loadACUPricingCatalog(ctx context.Context) (*acuPricingCatalog, error) {
 }
 
 func applyACUPricingDisplayMode(catalog *acuPricingCatalog) error {
+	if catalog.DisplayMode == "payable_only" {
+		return nil
+	}
 	if mode := strings.TrimSpace(os.Getenv("ACU_PRICING_DISPLAY_MODE")); mode != "" {
 		if mode != "payable_only" && mode != "reference_only" && mode != "comparison" {
 			return fmt.Errorf("invalid ACU_PRICING_DISPLAY_MODE %q", mode)
