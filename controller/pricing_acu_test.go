@@ -342,6 +342,93 @@ func TestRuntimePricingKeepsPublishedPricesWithoutCurves(t *testing.T) {
 	require.Empty(t, row.ACUCurve)
 }
 
+func TestPublishedPricingViewsExposeFixedRetailMultiplierAlongsidePublicReference(t *testing.T) {
+	setupModelListControllerTestDB(t)
+	model.InvalidatePricingCache()
+	t.Cleanup(model.InvalidatePricingCache)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/internal/admin/execution-profiles/public-pricing":
+			_, _ = io.WriteString(w, `{
+			  "schemaVersion":"acu-pricing-static-v1","pricingVersion":"retail-fixture","auto":{"modelId":"acu-auto"},"responses":[
+			    {"modelId":"deepseek-v4-pro","payable":{"modelMultiplier":"0.020029673590504452","retailModelMultiplier":"0.45","priceVersion":"retail-fixture","inputCnyPerMillion":0.1782,"outputCnyPerMillion":0.5346},"reference":{"inputCnyPerMillion":8.8968,"outputCnyPerMillion":26.6904,"sourceType":"official"}},
+			    {"modelId":"deepseek-v4.1-flash","payable":{"modelMultiplier":"0.1483679525222552","retailModelMultiplier":"0.50","priceVersion":"retail-fixture","inputCnyPerMillion":0.3,"outputCnyPerMillion":1.2},"reference":{"inputCnyPerMillion":2.022,"outputCnyPerMillion":8.088,"sourceType":"official"}},
+			    {"modelId":"deepseek-v4.1-flash-1017","payable":{"modelMultiplier":"1","retailModelMultiplier":"1.0","priceVersion":"retail-fixture","inputCnyPerMillion":2.022,"outputCnyPerMillion":8.088},"reference":{"inputCnyPerMillion":2.022,"outputCnyPerMillion":8.088,"sourceType":"official"}},
+			    {"modelId":"legacy-fixture","payable":{"modelMultiplier":"0.25","priceVersion":"retail-fixture","inputCnyPerMillion":1,"outputCnyPerMillion":2}}
+			  ]}`)
+		case "/internal/admin/execution-profiles/retail-pricing":
+			assert.Equal(t, "editor", r.URL.Query().Get("view"))
+			_, _ = io.WriteString(w, `{"active":{"version":"retail-fixture","models":[
+			  {"modelId":"deepseek-v4-pro","multiplier":"0.45"},
+			  {"modelId":"deepseek-v4.1-flash","multiplier":"0.50"},
+			  {"modelId":"deepseek-v4.1-flash-1017","multiplier":"1.0"}
+			]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "test-token")
+
+	engine := gin.New()
+	engine.GET("/api/pricing", GetPricing)
+	engine.GET("/api/option/acu-retail-pricing", GetACURetailPricing)
+	adminResponse := httptest.NewRecorder()
+	engine.ServeHTTP(adminResponse, httptest.NewRequest(http.MethodGet, "/api/option/acu-retail-pricing?view=editor", nil))
+	require.Equal(t, http.StatusOK, adminResponse.Code)
+	var editor struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Active struct {
+				Version string `json:"version"`
+				Models  []struct {
+					ModelID    string `json:"modelId"`
+					Multiplier string `json:"multiplier"`
+				} `json:"models"`
+			} `json:"active"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(adminResponse.Body.Bytes(), &editor))
+	require.True(t, editor.Success)
+	require.Equal(t, "retail-fixture", editor.Data.Active.Version)
+	require.Len(t, editor.Data.Active.Models, 3)
+
+	for _, path := range []string{"/api/pricing", "/api/pricing?view=runtime"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+			require.Equal(t, http.StatusOK, response.Code)
+			assert.Contains(t, response.Body.String(), `"retail_model_multiplier":"0.45"`)
+			var result struct {
+				Data []model.Pricing `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			rows := pricingByModelName(result.Data)
+			for _, active := range editor.Data.Active.Models {
+				row := rows[active.ModelID]
+				require.NotNil(t, row.Payable, active.ModelID)
+				assert.Equal(t, active.Multiplier, row.Payable.RetailModelMultiplier, active.ModelID)
+				assert.Equal(t, editor.Data.Active.Version, row.Payable.PriceVersion, active.ModelID)
+				assert.Equal(t, editor.Data.Active.Version, row.PricingVersion, active.ModelID)
+			}
+			pro := rows["deepseek-v4-pro"]
+			assert.Equal(t, "0.020029673590504452", pro.Payable.ModelMultiplier)
+			assert.Equal(t, 0.1782, pro.Payable.InputCNYPerMillion)
+			require.NotNil(t, pro.Payable.OutputCNYPerMillion)
+			assert.Equal(t, 0.5346, *pro.Payable.OutputCNYPerMillion)
+			require.NotNil(t, pro.Reference)
+			assert.Equal(t, 8.8968, pro.Reference.InputCNYPerMillion)
+			assert.Equal(t, 26.6904, pro.Reference.OutputCNYPerMillion)
+			assert.Equal(t, "official", pro.Reference.SourceType)
+			legacy := rows["legacy-fixture"].Payable
+			require.NotNil(t, legacy)
+			assert.Empty(t, legacy.RetailModelMultiplier)
+			assert.Equal(t, "0.25", legacy.ModelMultiplier)
+		})
+	}
+}
+
 func TestGetACUSelectionCorridorUsesGlobalPolicy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previousOptions := common.OptionMap

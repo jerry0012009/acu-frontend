@@ -313,18 +313,18 @@ export function ACURetailPricing() {
           <thead className='border-b text-xs'>
             <tr>
               {[
-                'Model',
-                'Requests',
-                'Revenue',
-                'Paid-call recorded cost',
-                'Paid-call cost multiplier',
-                'Suggested multiplier',
-                'Top profiles by protocol',
-                'Price multiplier',
-                'Details',
+                t('Model'),
+                t('Requests'),
+                t('Revenue'),
+                t('Paid-call recorded cost'),
+                t('Paid-call cost multiplier'),
+                t('Suggested multiplier from historical costs'),
+                t('Top profiles by protocol'),
+                t('Fixed settlement multiplier'),
+                t('Details'),
               ].map((label) => (
                 <th className='px-2 py-3 font-medium' key={label}>
-                  {t(label)}
+                  {label}
                 </th>
               ))}
             </tr>
@@ -376,7 +376,7 @@ export function ACURetailPricing() {
                   <td className='px-2 py-2'>
                     {draft && model ? (
                       <Input
-                        aria-label={`${model.modelId} ${t('Price multiplier')}`}
+                        aria-label={`${model.modelId} ${t('Fixed settlement multiplier')}`}
                         className='w-24'
                         inputMode='decimal'
                         value={model.multiplier}

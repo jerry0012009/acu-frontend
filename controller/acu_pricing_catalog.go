@@ -27,6 +27,7 @@ type acuPricingAuto struct {
 
 type acuCatalogPayable struct {
 	ModelMultiplier          string                    `json:"modelMultiplier,omitempty"`
+	RetailModelMultiplier    string                    `json:"retailModelMultiplier,omitempty"`
 	PriceVersion             string                    `json:"priceVersion,omitempty"`
 	ContextTiers             *dto.ACUContextTierPrices `json:"contextTiers,omitempty"`
 	InputCNYPerMillion       float64                   `json:"inputCnyPerMillion"`
@@ -42,10 +43,11 @@ func (price *acuCatalogPayable) public() *model.PricingPayable {
 		return nil
 	}
 	return &model.PricingPayable{
-		ModelMultiplier:    price.ModelMultiplier,
-		PriceVersion:       price.PriceVersion,
-		ContextTiers:       price.ContextTiers,
-		InputCNYPerMillion: price.InputCNYPerMillion, OutputCNYPerMillion: &price.OutputCNYPerMillion,
+		ModelMultiplier:       price.ModelMultiplier,
+		RetailModelMultiplier: price.RetailModelMultiplier,
+		PriceVersion:          price.PriceVersion,
+		ContextTiers:          price.ContextTiers,
+		InputCNYPerMillion:    price.InputCNYPerMillion, OutputCNYPerMillion: &price.OutputCNYPerMillion,
 		CachedInputCNYPerMillion: price.CachedInputCNYPerMillion, Status: price.Status,
 		CacheWriteCNYPerMillion: price.CacheWriteCNYPerMillion,
 		PricingPolicyVersion:    price.PricingPolicyVersion,

@@ -64,6 +64,7 @@ type Pricing struct {
 
 type PricingPayable struct {
 	ModelMultiplier          string                    `json:"model_multiplier,omitempty"`
+	RetailModelMultiplier    string                    `json:"retail_model_multiplier,omitempty"`
 	PriceVersion             string                    `json:"price_version,omitempty"`
 	ContextTiers             *dto.ACUContextTierPrices `json:"context_tiers,omitempty"`
 	InputCNYPerMillion       float64                   `json:"input_cny_per_million"`

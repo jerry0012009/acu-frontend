@@ -33,6 +33,8 @@ const reportingKeys = [
   'Legacy quota conversion',
   'Usage unavailable',
   'Fixed retail price',
+  'Fixed settlement multiplier',
+  'Suggested multiplier from historical costs',
   'Relative to platform reference',
   'Legacy cost-plus markup',
   'USD credits (not cash)',
