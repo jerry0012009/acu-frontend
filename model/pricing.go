@@ -358,30 +358,32 @@ func updatePricing() {
 				info.Path, _ = value["path"].(string)
 				if configuredMethod, exists := value["method"]; exists {
 					method, ok := configuredMethod.(string)
-					if !ok {
+					if !ok && endpoint == embeddingEndpoint {
 						continue
 					}
-					info.Method = strings.ToUpper(strings.TrimSpace(method))
+					if ok {
+						info.Method = strings.ToUpper(strings.TrimSpace(method))
+					}
 				}
 			}
 			info.Path = strings.TrimSpace(info.Path)
-			if endpoint == embeddingEndpoint && info != embeddingInfo {
-				continue
-			}
 			if endpoint != "" && strings.HasPrefix(info.Path, "/") && !strings.HasPrefix(info.Path, "//") && info.Method != "" {
 				valid[endpoint] = info
 			}
 		}
-		_, hasEmbedding := valid[embeddingEndpoint]
-		embeddingOnlyModels[modelName] = len(valid) == 1 && hasEmbedding
+		embeddingOnlyModels[modelName] = len(valid) == 1 && valid[embeddingEndpoint] == embeddingInfo
 		customEndpoints[modelName] = valid
 	}
 	for _, ability := range enableAbilities {
 		endpoints := modelSupportEndpointsStr[ability.Model]
 		channelTypes := getPricingEndpointTypesForAbility(ability, advancedCustomConfigs)
 		if embeddingOnlyModels[ability.Model] && len(channelTypes) == 1 && channelTypes[0] == constant.EndpointTypeOpenAI {
-			if ability.ChannelType == constant.ChannelTypeOpenAI || ability.ChannelType == constant.ChannelTypeOpenRouter || ability.ChannelType == constant.ChannelTypeAzure {
-				channelTypes = []constant.EndpointType{constant.EndpointTypeEmbeddings}
+			switch ability.ChannelType {
+			case constant.ChannelTypeOpenAI, constant.ChannelTypeOpenRouter, constant.ChannelTypeAzure:
+				channel := Channel{Type: ability.ChannelType, Tag: ability.ChannelTag}
+				if channel.SupportsRequestPath(embeddingInfo.Path, ability.Model) {
+					channelTypes = []constant.EndpointType{constant.EndpointTypeEmbeddings}
+				}
 			}
 		}
 		for _, channelType := range channelTypes {
@@ -423,10 +425,17 @@ func updatePricing() {
 		}
 	}
 	// 2. 自定义端点（models 表）覆盖默认
+	canonicalEmbedding := false
 	for _, endpoints := range customEndpoints {
 		for endpoint, info := range endpoints {
+			if endpoint == embeddingEndpoint && info == embeddingInfo {
+				canonicalEmbedding = true
+			}
 			supportedEndpointMap[endpoint] = info
 		}
+	}
+	if canonicalEmbedding {
+		supportedEndpointMap[embeddingEndpoint] = embeddingInfo
 	}
 
 	pricingMap = make([]Pricing, 0)
@@ -505,5 +514,7 @@ func updatePricing() {
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
+	modelSupportEndpointsLock.RLock()
+	defer modelSupportEndpointsLock.RUnlock()
 	return supportedEndpointMap
 }
