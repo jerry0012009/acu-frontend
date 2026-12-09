@@ -81,7 +81,7 @@ func HasEnabledChannelForGroupModel(group string, modelName string, requestPath 
 		return false
 	}
 	if !common.MemoryCacheEnabled {
-		return hasEnabledChannelForGroupModelDB(group, modelName, requestPath)
+		return HasEnabledChannelAbilityForGroupModel(group, modelName, requestPath)
 	}
 
 	channelSyncLock.RLock()
@@ -154,7 +154,7 @@ func hasEnabledChannelTagForGroupModelDB(group string, modelName string, request
 	return false
 }
 
-func hasEnabledChannelForGroupModelDB(group string, modelName string, requestPath string) bool {
+func HasEnabledChannelAbilityForGroupModel(group string, modelName string, requestPath string) bool {
 	models := []string{modelName}
 	normalized := ratio_setting.FormatMatchingModelName(modelName)
 	if normalized != "" && normalized != modelName {

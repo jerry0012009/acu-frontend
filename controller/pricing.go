@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -83,12 +84,23 @@ func GetPricing(c *gin.Context) {
 			published[row.ModelID] = true
 		}
 	}
-	pricing = slices.DeleteFunc(slices.Clone(pricing), func(item model.Pricing) bool {
+	visiblePricing := make([]model.Pricing, 0, len(pricing))
+	for _, item := range pricing {
 		id := item.ModelName
-		return id == hiddenPublicPricingModel || (scopeErr == nil && globalScope.ModelAccess[id] == service.ACUModelAccessDisabled) ||
-			// Channel-priced media rows can outlive their ability in the pricing cache.
-			(!published[id] && !slices.Contains(enabledModels, id))
-	})
+		if id == hiddenPublicPricingModel || (scopeErr == nil && globalScope.ModelAccess[id] == service.ACUModelAccessDisabled) {
+			continue
+		}
+		if !published[id] {
+			if !slices.Contains(enabledModels, id) {
+				continue
+			}
+			if isEmbeddingPricing(item) && !setFixedEmbeddingPrice(&item, group, usableGroup, groupRatio) {
+				continue
+			}
+		}
+		visiblePricing = append(visiblePricing, item)
+	}
+	pricing = visiblePricing
 	if acuCatalog != nil {
 		listed := make(map[string]bool, len(pricing))
 		for _, item := range pricing {
@@ -107,17 +119,22 @@ func GetPricing(c *gin.Context) {
 			Reference      *model.PricingReference `json:"reference,omitempty"`
 			PricingVersion string                  `json:"pricing_version,omitempty"`
 			Media          *runtimeMediaPricing    `json:"media_pricing,omitempty"`
+			Endpoints      []constant.EndpointType `json:"supported_endpoint_types,omitempty"`
 		}
 		rows := make([]runtimePrice, 0, len(pricing))
 		for _, item := range pricing {
-			rows = append(rows, runtimePrice{
+			row := runtimePrice{
 				ModelName:      item.ModelName,
 				DisplayName:    item.DisplayName,
 				Payable:        item.Payable,
 				Reference:      item.Reference,
 				PricingVersion: item.PricingVersion,
 				Media:          runtimeMediaPrice(item, usableGroup, groupRatio),
-			})
+			}
+			if isEmbeddingPricing(item) {
+				row.Endpoints = item.SupportedEndpointTypes
+			}
+			rows = append(rows, row)
 		}
 		c.JSON(200, gin.H{"success": true, "data": rows})
 		return

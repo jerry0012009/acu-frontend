@@ -45,7 +45,7 @@ func (price *acuCatalogPayable) public() *model.PricingPayable {
 		ModelMultiplier:    price.ModelMultiplier,
 		PriceVersion:       price.PriceVersion,
 		ContextTiers:       price.ContextTiers,
-		InputCNYPerMillion: price.InputCNYPerMillion, OutputCNYPerMillion: price.OutputCNYPerMillion,
+		InputCNYPerMillion: price.InputCNYPerMillion, OutputCNYPerMillion: &price.OutputCNYPerMillion,
 		CachedInputCNYPerMillion: price.CachedInputCNYPerMillion, Status: price.Status,
 		CacheWriteCNYPerMillion: price.CacheWriteCNYPerMillion,
 		PricingPolicyVersion:    price.PricingPolicyVersion,
@@ -318,7 +318,7 @@ func overlayACUPricing(catalog *acuPricingCatalog, current []model.Pricing) []mo
 		result = append(result, item)
 	}
 	for _, item := range current {
-		if !common.IsImageGenerationModel(item.ModelName) && !strings.HasPrefix(item.ModelName, "grok-imagine-video") {
+		if !isEmbeddingPricing(item) && !common.IsImageGenerationModel(item.ModelName) && !strings.HasPrefix(item.ModelName, "grok-imagine-video") {
 			continue
 		}
 		if slices.ContainsFunc(result, func(existing model.Pricing) bool { return existing.ModelName == item.ModelName }) {

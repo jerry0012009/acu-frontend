@@ -104,7 +104,7 @@ export type PricingPayable = {
   price_version?: string
   context_tiers?: ContextTierPrices
   input_cny_per_million: number
-  output_cny_per_million: number
+  output_cny_per_million?: number
   cached_input_cny_per_million?: number
   cache_write_cny_per_million?: number
   status: 'verified' | 'estimated'

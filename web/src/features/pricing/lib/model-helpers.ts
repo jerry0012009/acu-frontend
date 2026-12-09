@@ -90,6 +90,15 @@ export function isTokenBasedModel(model: PricingModel): boolean {
   return model.quota_type === QUOTA_TYPE_VALUES.TOKEN
 }
 
+export function isFixedEmbeddingPrice(model: PricingModel): boolean {
+  return (
+    isTokenBasedModel(model) &&
+    model.input_price_per_million != null &&
+    model.supported_endpoint_types?.length === 1 &&
+    model.supported_endpoint_types[0] === 'embeddings'
+  )
+}
+
 export function isMediaModel(model: PricingModel): boolean {
   return (
     model.supported_endpoint_types?.some(

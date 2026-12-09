@@ -48,6 +48,39 @@ test('unavailable ACU quotes sort after priced models in both price directions',
   }
 })
 
+test('embedding input prices sort together using their eligible group rates', () => {
+  const cohere: PricingModel = {
+    ...model('cohere/embed-v4', 0.075),
+    supported_endpoint_types: ['embeddings'],
+    input_price_per_million: 0.15,
+    enable_groups: ['default', 'premium'],
+    group_ratio: { default: 1, premium: 20 },
+  }
+  const qwen: PricingModel = {
+    ...cohere,
+    model_name: 'qwen/qwen3-embedding-8b',
+    model_ratio: 0.01,
+    input_price_per_million: 0.02,
+    enable_groups: ['premium'],
+  }
+  const chat = model('chat', 0.25)
+  const prices = [qwen, chat, cohere]
+  assert.deepEqual(
+    sortModels(prices, SORT_OPTIONS.PRICE_LOW).map((item) => item.model_name),
+    ['chat', 'cohere/embed-v4', 'qwen/qwen3-embedding-8b']
+  )
+  assert.deepEqual(
+    sortModels(prices, SORT_OPTIONS.PRICE_HIGH).map((item) => item.model_name),
+    ['chat', 'qwen/qwen3-embedding-8b', 'cohere/embed-v4']
+  )
+  assert.deepEqual(
+    sortModels([qwen, cohere], SORT_OPTIONS.PRICE_LOW, 'premium').map(
+      (item) => item.model_name
+    ),
+    ['qwen/qwen3-embedding-8b', 'cohere/embed-v4']
+  )
+})
+
 test('price sorting compares only matching billing units and keeps text first', () => {
   const image = {
     ...model('image', 0),

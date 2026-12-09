@@ -7,6 +7,8 @@ import { createInstance } from 'i18next'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
 
+import { useSystemConfigStore } from '@/stores/system-config-store'
+
 import type { PricingModel } from '../../types'
 import { ModelCard } from '../model-card'
 import { ModelDetailsContent } from '../model-details'
@@ -157,6 +159,86 @@ test('fixed retail cards, table and details show the model multiplier without ro
     } finally {
       window.close()
     }
+  }
+})
+
+test('embedding cards, table and details show only an input token price', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
+  const embedding: PricingModel = {
+    id: 2,
+    model_name: 'cohere/embed-v4',
+    supported_endpoint_types: ['embeddings'],
+    enable_groups: ['default'],
+    quota_type: 0,
+    model_ratio: 0.075,
+    completion_ratio: 0,
+    input_price_per_million: 0.1875,
+    price_currency: 'USD',
+    group_ratio: { default: 2 },
+    payable: {
+      input_cny_per_million: 2.5275,
+      status: 'verified',
+      pricing_policy_version: '',
+    },
+  }
+  function TablePrice() {
+    const column = usePricingColumns({ tokenUnit: 'M' }).find(
+      (item) => 'accessorKey' in item && item.accessorKey === 'price'
+    )
+    assert.ok(column && typeof column.cell === 'function')
+    return column.cell({ row: { original: embedding } } as never)
+  }
+  const client = new QueryClient()
+  const window = new Window()
+  const config = useSystemConfigStore.getState()
+  config.setConfig({
+    currency: {
+      ...config.config.currency,
+      quotaDisplayType: 'CNY',
+      quotaPerUnit: 400_000,
+      usdExchangeRate: 6.74,
+    },
+  })
+  try {
+    for (const element of [
+      <ModelCard
+        key='card'
+        model={embedding}
+        onClick={() => {}}
+        pricingDisplayMode='comparison'
+        tokenUnit='M'
+      />,
+      <TablePrice key='table' />,
+      <ModelDetailsContent
+        key='details'
+        model={embedding}
+        groupRatio={{ default: 2 }}
+        usableGroup={{ default: { desc: '', ratio: 2 } }}
+        endpointMap={{ embeddings: { path: '/v1/embeddings', method: 'POST' } }}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={6.74}
+        tokenUnit='M'
+      />,
+    ]) {
+      window.document.body.innerHTML = renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <I18nextProvider i18n={i18n}>{element}</I18nextProvider>
+        </QueryClientProvider>
+      )
+      const text = window.document.body.textContent ?? ''
+      assert.match(text, /¥\s*2\.5275/, String(element.key))
+      assert.doesNotMatch(
+        text,
+        /Output|Current routed estimate/,
+        String(element.key)
+      )
+    }
+  } finally {
+    config.setConfig(config.config)
+    client.clear()
+    window.close()
   }
 })
 

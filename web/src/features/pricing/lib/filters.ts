@@ -6,7 +6,12 @@ import {
   ENDPOINT_TYPES,
 } from '../constants'
 import type { PricingModel } from '../types'
-import { isMediaModel, mediaPriceUnit } from './model-helpers'
+import {
+  getDisplayGroupRatio,
+  isFixedEmbeddingPrice,
+  isMediaModel,
+  mediaPriceUnit,
+} from './model-helpers'
 
 // ----------------------------------------------------------------------------
 // Filter Utilities
@@ -84,12 +89,19 @@ export function filterByEndpointType(
 /**
  * Get model price for sorting
  */
-function getModelPrice(model: PricingModel): number {
+function getModelPrice(model: PricingModel, selectedGroup?: string): number {
+  if (isFixedEmbeddingPrice(model)) {
+    return (
+      (model.input_price_per_million ?? Number.POSITIVE_INFINITY) *
+      getDisplayGroupRatio(model, selectedGroup)
+    )
+  }
   if (model.acu_quote && !model.payable) return Number.POSITIVE_INFINITY
   return model.quota_type === 0 ? model.model_ratio : model.model_price || 0
 }
 
 function priceSortUnit(model: PricingModel): string {
+  if (isFixedEmbeddingPrice(model)) return '0-vector'
   if (!isMediaModel(model)) {
     return model.quota_type === 0 ? '0-token' : '4-request'
   }
@@ -102,7 +114,8 @@ function priceSortUnit(model: PricingModel): string {
  */
 export function sortModels(
   models: PricingModel[],
-  sortBy: string
+  sortBy: string,
+  selectedGroup?: string
 ): PricingModel[] {
   const sorted = [...models]
   const byName = (a: PricingModel, b: PricingModel) =>
@@ -120,8 +133,8 @@ export function sortModels(
         // Token-priced media can have separate image-output rates and tiers.
         // Their text-input ratio is not a comparable image generation price.
         if (isMediaModel(a) && a.quota_type === 0) return byName(a, b)
-        const left = getModelPrice(a)
-        const right = getModelPrice(b)
+        const left = getModelPrice(a, selectedGroup)
+        const right = getModelPrice(b, selectedGroup)
         if (!Number.isFinite(left)) {
           return Number.isFinite(right) ? 1 : byName(a, b)
         }
@@ -157,7 +170,7 @@ export function filterAndSortModels(
   result = filterByQuotaType(result, filters.quotaType)
   result = filterByEndpointType(result, filters.endpointType)
   result = filterByTag(result, filters.tag)
-  result = sortModels(result, filters.sortBy)
+  result = sortModels(result, filters.sortBy, filters.group)
 
   return result
 }

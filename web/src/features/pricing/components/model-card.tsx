@@ -19,7 +19,11 @@ import {
   isDynamicPricingModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isTokenBasedModel, mediaPriceUnit } from '../lib/model-helpers'
+import {
+  isFixedEmbeddingPrice,
+  isTokenBasedModel,
+  mediaPriceUnit,
+} from '../lib/model-helpers'
 import {
   formatACUCNY,
   formatPrice,
@@ -268,6 +272,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const usdExchangeRate = props.usdExchangeRate ?? 1
   const showRechargePrice = props.showRechargePrice ?? false
   const isTokenBased = isTokenBasedModel(props.model)
+  const inputOnly = isFixedEmbeddingPrice(props.model)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tags = parseTags(props.model.tags)
   const groups = props.model.enable_groups || []
@@ -340,7 +345,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     )
   } else if (props.model.acu_quote) {
     priceSummary = <ACUPriceSummary model={props.model} tokenUnit={tokenUnit} />
-  } else if (displayedACUPayable) {
+  } else if (displayedACUPayable && !inputOnly) {
     const displayed = displayedACUPayable
     priceSummary = (
       <div className='flex min-w-0 flex-col gap-1'>
@@ -429,20 +434,22 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             )}
           </span>
         </span>
-        <span className='text-muted-foreground whitespace-nowrap'>
-          {t('Output')}{' '}
-          <span className='text-foreground font-mono font-semibold'>
-            {formatPrice(
-              props.model,
-              'output',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+        {!inputOnly && (
+          <span className='text-muted-foreground whitespace-nowrap'>
+            {t('Output')}{' '}
+            <span className='text-foreground font-mono font-semibold'>
+              {formatPrice(
+                props.model,
+                'output',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+            </span>
           </span>
-        </span>
+        )}
         {hasCachedPrice && (
           <span className='text-muted-foreground whitespace-nowrap'>
             {t('Cached')}{' '}
