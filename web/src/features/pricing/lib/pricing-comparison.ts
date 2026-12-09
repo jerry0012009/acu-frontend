@@ -203,6 +203,7 @@ export function relativePricingMultiplier(
 export type PricingCostDatum = {
   modelId: string
   modelName: string
+  retailModelMultiplier?: string
   payableCost?: number
   referenceCost?: number
   payableInput?: number
