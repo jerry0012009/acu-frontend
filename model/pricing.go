@@ -367,6 +367,9 @@ func updatePricing() {
 				}
 			}
 			info.Path = strings.TrimSpace(info.Path)
+			if endpoint == embeddingEndpoint && info.Method != embeddingInfo.Method {
+				continue
+			}
 			if endpoint != "" && strings.HasPrefix(info.Path, "/") && !strings.HasPrefix(info.Path, "//") && info.Method != "" {
 				valid[endpoint] = info
 			}

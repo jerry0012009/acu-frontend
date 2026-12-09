@@ -207,6 +207,7 @@ func TestPricingEmbeddingMetadataRequiresValidEndpointsAndPreservesExplicitRoute
 		{"invalid-embedding-metadata", `{"embeddings":{}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
 		{"noncanonical-embedding-path", `{"embeddings":"/v1/rerank"}`, []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeEmbeddings}},
 		{"wrong-embedding-method", `{"embeddings":{"path":"/v1/embeddings","method":null}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
+		{"get-embedding-method", `{"embeddings":{"path":"/v1/embeddings","method":"GET"}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
 		{"embedding-with-null-chat", `{"embeddings":"/v1/embeddings","openai":null}`, []constant.EndpointType{constant.EndpointTypeEmbeddings}},
 		{"explicit-chat-model", `{"embeddings":"/v1/embeddings"}`, []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeEmbeddings}},
 		{"router-chat-model", `{"embeddings":"/v1/embeddings"}`, []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeEmbeddings}},
