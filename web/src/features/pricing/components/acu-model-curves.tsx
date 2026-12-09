@@ -319,6 +319,7 @@ export function ACUModelCurves(props: {
           return {
             modelId: model.model_name,
             modelName: model.display_name || model.model_name,
+            retailModelMultiplier: model.payable?.retail_model_multiplier,
             payableCost: estimatedPricingCost(
               payable?.input_cny_per_million,
               payable?.output_cny_per_million,
@@ -371,6 +372,8 @@ export function ACUModelCurves(props: {
                 {
                   modelId: preset.candidateId,
                   modelName: preset.displayName,
+                  retailModelMultiplier:
+                    baseModel?.payable?.retail_model_multiplier,
                   payableCost: costs.payableCost,
                   referenceCost: costs.referenceCost,
                   referenceInput: contextPricingRates(
@@ -660,13 +663,20 @@ export function ACUModelCurves(props: {
             title: { value: (datum: { modelName: string }) => datum.modelName },
             content: [
               {
-                key: t('Price multiplier'),
-                value: (datum: PricingCostDatum) =>
-                  datum.payableCost != null &&
-                  datum.referenceCost != null &&
-                  datum.referenceCost > 0
+                key:
+                  props.displayMode === 'payable_only'
+                    ? t('Fixed settlement multiplier')
+                    : t('Price multiplier'),
+                value: (datum: PricingCostDatum) => {
+                  if (props.displayMode === 'payable_only') {
+                    return formatMultiplier(datum.retailModelMultiplier) ?? '-'
+                  }
+                  return datum.payableCost != null &&
+                    datum.referenceCost != null &&
+                    datum.referenceCost > 0
                     ? formatMultiplier(datum.payableCost / datum.referenceCost)
-                    : t('No comparable public reference price'),
+                    : t('No comparable public reference price')
+                },
               },
               {
                 key: t('Fixed retail estimate'),
@@ -675,23 +685,27 @@ export function ACUModelCurves(props: {
                     ? '-'
                     : formatACUCNY(datum.payableCost),
               },
-              {
-                key: t('Official or public reference'),
-                value: (datum: PricingCostDatum) =>
-                  datum.referenceCost === undefined
-                    ? t('No comparable public reference price')
-                    : formatACUCNY(datum.referenceCost),
-              },
-              {
-                key: t('Reference source'),
-                value: (datum: PricingCostDatum) =>
-                  datum.referenceSource || '-',
-              },
-              {
-                key: t('Updated'),
-                value: (datum: PricingCostDatum) =>
-                  datum.referenceObservedAt || '-',
-              },
+              ...(props.displayMode === 'payable_only'
+                ? []
+                : [
+                    {
+                      key: t('Official or public reference'),
+                      value: (datum: PricingCostDatum) =>
+                        datum.referenceCost === undefined
+                          ? t('No comparable public reference price')
+                          : formatACUCNY(datum.referenceCost),
+                    },
+                    {
+                      key: t('Reference source'),
+                      value: (datum: PricingCostDatum) =>
+                        datum.referenceSource || '-',
+                    },
+                    {
+                      key: t('Updated'),
+                      value: (datum: PricingCostDatum) =>
+                        datum.referenceObservedAt || '-',
+                    },
+                  ]),
               {
                 key: t('Price status'),
                 value: (datum: PricingCostDatum) =>
