@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 
@@ -150,13 +151,24 @@ func GetPricing(c *gin.Context) {
 	if acuCatalog != nil {
 		acuCatalogVersion = acuCatalog.SourceCatalogVersion
 	}
+	supportedEndpoints := make(map[string]common.EndpointInfo)
+	maps.Copy(supportedEndpoints, model.GetSupportedEndpointMap())
+	for _, item := range pricing {
+		for _, endpoint := range item.SupportedEndpointTypes {
+			if _, exists := supportedEndpoints[string(endpoint)]; !exists {
+				if info, ok := common.GetDefaultEndpointInfo(endpoint); ok {
+					supportedEndpoints[string(endpoint)] = info
+				}
+			}
+		}
+	}
 	c.JSON(200, gin.H{
 		"success":             true,
 		"data":                pricing,
 		"vendors":             model.GetVendors(),
 		"group_ratio":         groupRatio,
 		"usable_group":        usableGroup,
-		"supported_endpoint":  model.GetSupportedEndpointMap(),
+		"supported_endpoint":  supportedEndpoints,
 		"auto_groups":         service.GetUserAutoGroup(group),
 		"pricing_version":     "a42d372ccf0b5dd13ecf71203521f9d2",
 		"acu_catalog_version": acuCatalogVersion,

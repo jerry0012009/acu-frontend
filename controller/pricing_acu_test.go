@@ -46,6 +46,8 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 		{Id: 31, Type: constant.ChannelTypeOpenRouter, Name: "embeddings", Status: common.ChannelStatusEnabled},
 		{Id: 32, Type: constant.ChannelTypeOpenRouter, Name: "disabled", Status: common.ChannelStatusManuallyDisabled},
 		{Id: 33, Type: constant.ChannelTypeOpenAI, Name: "OpenCode Go Embeddings", Status: common.ChannelStatusEnabled},
+		{Id: 34, Type: constant.ChannelTypeAzure, Name: "Azure embeddings", Status: common.ChannelStatusEnabled},
+		{Id: 35, Type: constant.ChannelTypeJina, Name: "rerank", Status: common.ChannelStatusEnabled},
 	}).Error)
 	require.NoError(t, db.Create(&[]model.Ability{
 		{Group: "default", Model: "qwen/qwen3-embedding-8b", ChannelId: 31, Enabled: true},
@@ -53,8 +55,9 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 		{Group: "default", Model: "qwen/qwen3-embedding-4b", ChannelId: 32, Enabled: true},
 		{Group: "private", Model: "baai/bge-m3", ChannelId: 31, Enabled: true},
 		{Group: "default", Model: "cohere/embed-v4", ChannelId: 31, Enabled: true},
-		{Group: "default", Model: "unlisted/embedding", ChannelId: 31, Enabled: true},
+		{Group: "default", Model: "unlisted/embedding", ChannelId: 35, Enabled: true},
 		{Group: "default", Model: "text-embedding-3-small", ChannelId: 33, Enabled: true},
+		{Group: "default", Model: "text-embedding-3-small", ChannelId: 34, Enabled: true},
 		{Group: "default", Model: "perplexity/pplx-embed-v1-0.6b", ChannelId: 31, Enabled: true},
 		{Group: "default", Model: "baai/bge-base-en-v1.5", ChannelId: 31, Enabled: true},
 		{Group: "default", Model: "nvidia/nemotron-3.5-embed-1b:free", ChannelId: 31, Enabled: true},
@@ -70,7 +73,7 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 	model.InvalidatePricingCache()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"schemaVersion":"acu-pricing-static-v1","pricingVersion":"fixture-v1",
-			"auto":{"modelId":"acu-auto"},"responses":[{"modelId":"router-fixture","payable":{"inputCnyPerMillion":1,"outputCnyPerMillion":0}}]}`)
+			"auto":{"modelId":"acu-auto"},"responses":[{"modelId":"router-fixture","protocol":"Chat Completions","payable":{"inputCnyPerMillion":1,"outputCnyPerMillion":0}}]}`)
 	}))
 	t.Cleanup(upstream.Close)
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
@@ -94,6 +97,9 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 			require.NotNil(t, rows["router-fixture"].Payable)
 			require.NotNil(t, rows["router-fixture"].Payable.OutputCNYPerMillion)
 			assert.Zero(t, *rows["router-fixture"].Payable.OutputCNYPerMillion)
+			if path == "/api/pricing" {
+				assert.Equal(t, common.EndpointInfo{Path: "/v1/chat/completions", Method: "POST"}, result.Endpoints["openai"])
+			}
 			for name, expected := range map[string]struct{ ratio, credit, cny float64 }{
 				"qwen/qwen3-embedding-8b":           {0.010, 0.025, 0.337},
 				"cohere/embed-v4":                   {0.075, 0.1875, 2.5275},

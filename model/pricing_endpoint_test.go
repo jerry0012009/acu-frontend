@@ -190,6 +190,34 @@ func TestPricingNativeChannelEndpointTypesUnchanged(t *testing.T) {
 	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeAnthropic, constant.EndpointTypeOpenAI}, byModel["claude-3-5-sonnet"])
 }
 
+func TestPricingEmbeddingMetadataRequiresValidEndpointsAndPreservesExplicitRoutes(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	insertPricingEndpointChannel(t, 211, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+	insertPricingEndpointChannel(t, 212, constant.ChannelTypeAdvancedCustom, pricingEndpointAdvancedCustomConfig(
+		dto.AdvancedCustomRoute{IncomingPath: "/v1/chat/completions", UpstreamPath: "/v1/chat/completions"},
+	))
+
+	fixtures := []struct {
+		name      string
+		endpoints string
+		want      []constant.EndpointType
+	}{
+		{"invalid-embedding-metadata", `{"embeddings":{}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
+		{"embedding-with-null-chat", `{"embeddings":"/v1/embeddings","openai":null}`, []constant.EndpointType{constant.EndpointTypeEmbeddings}},
+		{"explicit-chat-model", `{"embeddings":"/v1/embeddings"}`, []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeEmbeddings}},
+	}
+	for _, fixture := range fixtures {
+		insertPricingEndpointAbility(t, 211, fixture.name)
+		require.NoError(t, DB.Create(&Model{ModelName: fixture.name, Endpoints: fixture.endpoints, Status: 1, NameRule: NameRuleExact}).Error)
+	}
+	insertPricingEndpointAbility(t, 212, "explicit-chat-model")
+
+	byModel := pricingEndpointTypesByModel(t)
+	for _, fixture := range fixtures {
+		assert.ElementsMatch(t, fixture.want, byModel[fixture.name], fixture.name)
+	}
+}
+
 func TestModelEndpointsRefreshWithoutPricingPageVisit(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 	insertPricingEndpointChannel(t, 204, constant.ChannelTypeSora, dto.ChannelOtherSettings{})
