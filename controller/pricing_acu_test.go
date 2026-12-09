@@ -36,11 +36,16 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 	common.MemoryCacheEnabled, operation_setting.SelfUseModeEnabled = false, true
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","inactive":"Inactive"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":2,"inactive":0.5,"private":0.25}`))
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"qwen/qwen3-embedding-8b":0.010,"qwen/qwen3-embedding-4b":0.015,"baai/bge-m3":0.010,"cohere/embed-v4":0.075,"unlisted/embedding":0.1}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{
+		"qwen/qwen3-embedding-8b":0.010,"qwen/qwen3-embedding-4b":0.015,"baai/bge-m3":0.010,
+		"cohere/embed-v4":0.075,"unlisted/embedding":0.1,"text-embedding-3-small":0.005,
+		"perplexity/pplx-embed-v1-0.6b":0.003,"baai/bge-base-en-v1.5":0.004,"nvidia/nemotron-3.5-embed-1b:free":0
+	}`))
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
 	require.NoError(t, db.Create(&[]model.Channel{
 		{Id: 31, Type: constant.ChannelTypeOpenRouter, Name: "embeddings", Status: common.ChannelStatusEnabled},
 		{Id: 32, Type: constant.ChannelTypeOpenRouter, Name: "disabled", Status: common.ChannelStatusManuallyDisabled},
+		{Id: 33, Type: constant.ChannelTypeOpenAI, Name: "OpenCode Go Embeddings", Status: common.ChannelStatusEnabled},
 	}).Error)
 	require.NoError(t, db.Create(&[]model.Ability{
 		{Group: "default", Model: "qwen/qwen3-embedding-8b", ChannelId: 31, Enabled: true},
@@ -49,7 +54,19 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 		{Group: "private", Model: "baai/bge-m3", ChannelId: 31, Enabled: true},
 		{Group: "default", Model: "cohere/embed-v4", ChannelId: 31, Enabled: true},
 		{Group: "default", Model: "unlisted/embedding", ChannelId: 31, Enabled: true},
+		{Group: "default", Model: "text-embedding-3-small", ChannelId: 33, Enabled: true},
+		{Group: "default", Model: "perplexity/pplx-embed-v1-0.6b", ChannelId: 31, Enabled: true},
+		{Group: "default", Model: "baai/bge-base-en-v1.5", ChannelId: 31, Enabled: true},
+		{Group: "default", Model: "nvidia/nemotron-3.5-embed-1b:free", ChannelId: 31, Enabled: true},
 	}).Error)
+	for _, name := range []string{"text-embedding-3-small", "perplexity/pplx-embed-v1-0.6b", "baai/bge-base-en-v1.5", "nvidia/nemotron-3.5-embed-1b:free"} {
+		require.NoError(t, db.Create(&model.Model{
+			ModelName: name,
+			Endpoints: `{"embeddings":{"path":"/v1/embeddings","method":"POST"}}`,
+			Status:    1,
+			NameRule:  model.NameRuleExact,
+		}).Error)
+	}
 	model.InvalidatePricingCache()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"schemaVersion":"acu-pricing-static-v1","pricingVersion":"fixture-v1",
@@ -78,8 +95,12 @@ func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
 			require.NotNil(t, rows["router-fixture"].Payable.OutputCNYPerMillion)
 			assert.Zero(t, *rows["router-fixture"].Payable.OutputCNYPerMillion)
 			for name, expected := range map[string]struct{ ratio, credit, cny float64 }{
-				"qwen/qwen3-embedding-8b": {0.010, 0.025, 0.337},
-				"cohere/embed-v4":         {0.075, 0.1875, 2.5275},
+				"qwen/qwen3-embedding-8b":           {0.010, 0.025, 0.337},
+				"cohere/embed-v4":                   {0.075, 0.1875, 2.5275},
+				"text-embedding-3-small":            {0.005, 0.0125, 0.1685},
+				"perplexity/pplx-embed-v1-0.6b":     {0.003, 0.0075, 0.1011},
+				"baai/bge-base-en-v1.5":             {0.004, 0.010, 0.1348},
+				"nvidia/nemotron-3.5-embed-1b:free": {0, 0, 0},
 			} {
 				row, listed := rows[name]
 				require.True(t, listed, "%s was missing", name)
