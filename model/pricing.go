@@ -336,35 +336,72 @@ func updatePricing() {
 	modelSupportEndpointsStr := make(map[string][]string)
 	advancedCustomConfigs := loadPricingAdvancedCustomConfigs(enableAbilities)
 
-	// 先根据已有能力填充原生端点
-	for _, ability := range enableAbilities {
-		endpoints := modelSupportEndpointsStr[ability.Model]
-		channelTypes := getPricingEndpointTypesForAbility(ability, advancedCustomConfigs)
-		for _, channelType := range channelTypes {
-			if !common.StringsContains(endpoints, string(channelType)) {
-				endpoints = append(endpoints, string(channelType))
-			}
-		}
-		modelSupportEndpointsStr[ability.Model] = endpoints
-	}
-
-	// 再补充模型自定义端点：若配置有效则追加到已有推断，不再裁剪渠道真实能力
+	embeddingOnlyModels := make(map[string]bool)
+	customEndpoints := make(map[string]map[string]common.EndpointInfo)
+	embeddingEndpoint := string(constant.EndpointTypeEmbeddings)
+	embeddingInfo, _ := common.GetDefaultEndpointInfo(constant.EndpointTypeEmbeddings)
 	for modelName, meta := range metaMap {
 		if strings.TrimSpace(meta.Endpoints) == "" {
 			continue
 		}
 		var raw map[string]interface{}
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			endpoints := modelSupportEndpointsStr[modelName]
-			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]interface{}:
-					endpoints = appendPricingEndpoint(endpoints, k)
+		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err != nil {
+			continue
+		}
+		valid := make(map[string]common.EndpointInfo, len(raw))
+		for endpoint, definition := range raw {
+			info := common.EndpointInfo{Method: "POST"}
+			switch value := definition.(type) {
+			case string:
+				info.Path = value
+			case map[string]interface{}:
+				info.Path, _ = value["path"].(string)
+				if configuredMethod, exists := value["method"]; exists {
+					method, ok := configuredMethod.(string)
+					if !ok && endpoint == embeddingEndpoint {
+						continue
+					}
+					if ok {
+						info.Method = strings.ToUpper(strings.TrimSpace(method))
+					}
 				}
 			}
-			if len(endpoints) > 0 {
-				modelSupportEndpointsStr[modelName] = endpoints
+			info.Path = strings.TrimSpace(info.Path)
+			if endpoint == embeddingEndpoint && info.Method != embeddingInfo.Method {
+				continue
 			}
+			if endpoint != "" && strings.HasPrefix(info.Path, "/") && !strings.HasPrefix(info.Path, "//") && info.Method != "" {
+				valid[endpoint] = info
+			}
+		}
+		embeddingOnlyModels[modelName] = len(valid) == 1 && valid[embeddingEndpoint] == embeddingInfo
+		customEndpoints[modelName] = valid
+	}
+	for _, ability := range enableAbilities {
+		endpoints := modelSupportEndpointsStr[ability.Model]
+		channelTypes := getPricingEndpointTypesForAbility(ability, advancedCustomConfigs)
+		if embeddingOnlyModels[ability.Model] && len(channelTypes) == 1 && channelTypes[0] == constant.EndpointTypeOpenAI {
+			switch ability.ChannelType {
+			case constant.ChannelTypeOpenAI, constant.ChannelTypeOpenRouter, constant.ChannelTypeAzure:
+				channel := Channel{Type: ability.ChannelType, Tag: ability.ChannelTag}
+				if channel.SupportsRequestPath(embeddingInfo.Path, ability.Model) {
+					channelTypes = []constant.EndpointType{constant.EndpointTypeEmbeddings}
+				}
+			}
+		}
+		for _, channelType := range channelTypes {
+			endpoints = appendPricingEndpoint(endpoints, string(channelType))
+		}
+		modelSupportEndpointsStr[ability.Model] = endpoints
+	}
+
+	for modelName, raw := range customEndpoints {
+		endpoints := modelSupportEndpointsStr[modelName]
+		for endpoint := range raw {
+			endpoints = appendPricingEndpoint(endpoints, endpoint)
+		}
+		if len(endpoints) > 0 {
+			modelSupportEndpointsStr[modelName] = endpoints
 		}
 	}
 
@@ -391,30 +428,17 @@ func updatePricing() {
 		}
 	}
 	// 2. 自定义端点（models 表）覆盖默认
-	for _, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
-			continue
-		}
-		var raw map[string]interface{}
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			for k, v := range raw {
-				switch val := v.(type) {
-				case string:
-					supportedEndpointMap[k] = common.EndpointInfo{Path: val, Method: "POST"}
-				case map[string]interface{}:
-					ep := common.EndpointInfo{Method: "POST"}
-					if p, ok := val["path"].(string); ok {
-						ep.Path = p
-					}
-					if m, ok := val["method"].(string); ok {
-						ep.Method = strings.ToUpper(m)
-					}
-					supportedEndpointMap[k] = ep
-				default:
-					// ignore unsupported types
-				}
+	canonicalEmbedding := false
+	for _, endpoints := range customEndpoints {
+		for endpoint, info := range endpoints {
+			if endpoint == embeddingEndpoint && info == embeddingInfo {
+				canonicalEmbedding = true
 			}
+			supportedEndpointMap[endpoint] = info
 		}
+	}
+	if canonicalEmbedding {
+		supportedEndpointMap[embeddingEndpoint] = embeddingInfo
 	}
 
 	pricingMap = make([]Pricing, 0)
@@ -493,5 +517,7 @@ func updatePricing() {
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
+	modelSupportEndpointsLock.RLock()
+	defer modelSupportEndpointsLock.RUnlock()
 	return supportedEndpointMap
 }
