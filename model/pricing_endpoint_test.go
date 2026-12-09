@@ -203,6 +203,8 @@ func TestPricingEmbeddingMetadataRequiresValidEndpointsAndPreservesExplicitRoute
 		want      []constant.EndpointType
 	}{
 		{"invalid-embedding-metadata", `{"embeddings":{}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
+		{"wrong-embedding-path", `{"embeddings":"/v1/rerank"}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
+		{"wrong-embedding-method", `{"embeddings":{"path":"/v1/embeddings","method":null}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
 		{"embedding-with-null-chat", `{"embeddings":"/v1/embeddings","openai":null}`, []constant.EndpointType{constant.EndpointTypeEmbeddings}},
 		{"explicit-chat-model", `{"embeddings":"/v1/embeddings"}`, []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeEmbeddings}},
 	}
@@ -216,6 +218,7 @@ func TestPricingEmbeddingMetadataRequiresValidEndpointsAndPreservesExplicitRoute
 	for _, fixture := range fixtures {
 		assert.ElementsMatch(t, fixture.want, byModel[fixture.name], fixture.name)
 	}
+	assert.Equal(t, common.EndpointInfo{Path: "/v1/embeddings", Method: "POST"}, GetSupportedEndpointMap()["embeddings"])
 }
 
 func TestModelEndpointsRefreshWithoutPricingPageVisit(t *testing.T) {

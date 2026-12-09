@@ -338,6 +338,8 @@ func updatePricing() {
 
 	embeddingOnlyModels := make(map[string]bool)
 	customEndpoints := make(map[string]map[string]common.EndpointInfo)
+	embeddingEndpoint := string(constant.EndpointTypeEmbeddings)
+	embeddingInfo, _ := common.GetDefaultEndpointInfo(constant.EndpointTypeEmbeddings)
 	for modelName, meta := range metaMap {
 		if strings.TrimSpace(meta.Endpoints) == "" {
 			continue
@@ -354,17 +356,24 @@ func updatePricing() {
 				info.Path = value
 			case map[string]interface{}:
 				info.Path, _ = value["path"].(string)
-				if method, ok := value["method"].(string); ok {
+				if configuredMethod, exists := value["method"]; exists {
+					method, ok := configuredMethod.(string)
+					if !ok {
+						continue
+					}
 					info.Method = strings.ToUpper(strings.TrimSpace(method))
 				}
 			}
 			info.Path = strings.TrimSpace(info.Path)
+			if endpoint == embeddingEndpoint && info != embeddingInfo {
+				continue
+			}
 			if endpoint != "" && strings.HasPrefix(info.Path, "/") && !strings.HasPrefix(info.Path, "//") && info.Method != "" {
 				valid[endpoint] = info
 			}
 		}
-		embedding, hasEmbedding := valid[string(constant.EndpointTypeEmbeddings)]
-		embeddingOnlyModels[modelName] = len(valid) == 1 && hasEmbedding && embedding.Method == "POST"
+		_, hasEmbedding := valid[embeddingEndpoint]
+		embeddingOnlyModels[modelName] = len(valid) == 1 && hasEmbedding
 		customEndpoints[modelName] = valid
 	}
 	for _, ability := range enableAbilities {
