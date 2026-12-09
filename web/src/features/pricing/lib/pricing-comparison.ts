@@ -143,7 +143,7 @@ export function applyPricingPreview(
 export function contextPricingRates<
   T extends {
     input_cny_per_million: number
-    output_cny_per_million: number
+    output_cny_per_million?: number
     cached_input_cny_per_million?: number
     cache_write_cny_per_million?: number
     context_tiers?: ContextTierPrices
@@ -170,7 +170,12 @@ export function relativePricingMultiplier(
 ): number | undefined {
   const current = contextPricingRates(payable, inputTokens)
   const official = contextPricingRates(reference, inputTokens)
-  if (!current || !official) return undefined
+  if (
+    current?.output_cny_per_million == null ||
+    official?.output_cny_per_million == null
+  ) {
+    return undefined
+  }
   if (
     ![
       inputTokens,

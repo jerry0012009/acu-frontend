@@ -33,6 +33,10 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 	case constant.ChannelTypeGemini:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeGemini, constant.EndpointTypeOpenAI}
 	case constant.ChannelTypeOpenRouter: // OpenRouter 只支持 OpenAI 端点
+		switch modelName {
+		case "qwen/qwen3-embedding-8b", "qwen/qwen3-embedding-4b", "baai/bge-m3", "cohere/embed-v4":
+			return []constant.EndpointType{constant.EndpointTypeEmbeddings}
+		}
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAI}
 	case constant.ChannelTypeXai:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse}

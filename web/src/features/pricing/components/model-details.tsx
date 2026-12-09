@@ -52,6 +52,7 @@ import {
 import { parseTags } from '../lib/filters'
 import {
   getAvailableGroups,
+  isFixedEmbeddingPrice,
   isTokenBasedModel,
   mediaPriceUnit,
 } from '../lib/model-helpers'
@@ -634,8 +635,10 @@ function PriceSection(props: {
 
   const primaryPriceTypes: { label: string; type: PriceType }[] = [
     { label: t('Input'), type: 'input' },
-    { label: t('Output'), type: 'output' },
   ]
+  if (!isFixedEmbeddingPrice(props.model)) {
+    primaryPriceTypes.push({ label: t('Output'), type: 'output' })
+  }
   const secondaryPriceTypes: {
     label: string
     type: PriceType
@@ -1138,13 +1141,18 @@ function GroupPricingSection(props: {
                   cellClassName: 'py-2.5 text-right font-mono',
                   cell: (group: string) => renderGroupPrice(group, 'input'),
                 },
-                {
-                  id: 'output',
-                  header: t('Output'),
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderGroupPrice(group, 'output'),
-                },
+                ...(isFixedEmbeddingPrice(props.model)
+                  ? []
+                  : [
+                      {
+                        id: 'output',
+                        header: t('Output'),
+                        className: `${thClass} text-right`,
+                        cellClassName: 'py-2.5 text-right font-mono',
+                        cell: (group: string) =>
+                          renderGroupPrice(group, 'output'),
+                      },
+                    ]),
                 ...extraPriceTypes.map((ep) => ({
                   id: ep.type,
                   header: ep.label,

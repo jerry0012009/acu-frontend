@@ -7,7 +7,11 @@ import type {
   TokenUnit,
   PriceType,
 } from '../types'
-import { getConfiguredGroupRatio, getDisplayGroupRatio } from './model-helpers'
+import {
+  getConfiguredGroupRatio,
+  getDisplayGroupRatio,
+  isFixedEmbeddingPrice,
+} from './model-helpers'
 
 // ----------------------------------------------------------------------------
 // Price Calculation Utilities
@@ -52,6 +56,11 @@ function calculateTokenPrice(
   type: PriceType,
   ratio: number
 ): number {
+  if (isFixedEmbeddingPrice(model)) {
+    return type === 'input'
+      ? (model.input_price_per_million ?? Number.NaN) * ratio
+      : Number.NaN
+  }
   const base = model.model_ratio * 2 * ratio
 
   switch (type) {
@@ -89,8 +98,11 @@ function hasRatio(value: number | null | undefined): boolean {
   return value !== undefined && value !== null && Number.isFinite(Number(value))
 }
 
-export function formatACUCNY(value: number, maximumFractionDigits = 6): string {
-  if (!Number.isFinite(value)) return '-'
+export function formatACUCNY(
+  value: number | undefined,
+  maximumFractionDigits = 6
+): string {
+  if (value == null || !Number.isFinite(value)) return '-'
   if (value !== 0 && Math.abs(value) < 10 ** -maximumFractionDigits) {
     return `¥${new Intl.NumberFormat('zh-CN', {
       maximumSignificantDigits: 3,

@@ -16,7 +16,11 @@ import {
   getDynamicPricingSummary,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isTokenBasedModel, mediaPriceUnit } from '../lib/model-helpers'
+import {
+  isFixedEmbeddingPrice,
+  isTokenBasedModel,
+  mediaPriceUnit,
+} from '../lib/model-helpers'
 import {
   formatPrice,
   formatRequestPrice,
@@ -182,24 +186,30 @@ export function usePricingColumns(
               selectedGroup
             )
           )
-          const outputPrice = stripTrailingZeros(
-            formatPrice(
-              model,
-              'output',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
-            )
-          )
+          const outputPrice = isFixedEmbeddingPrice(model)
+            ? undefined
+            : stripTrailingZeros(
+                formatPrice(
+                  model,
+                  'output',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  selectedGroup
+                )
+              )
 
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
                 {inputPrice}
-                <span className='text-muted-foreground/40 mx-1'>/</span>
-                {outputPrice}
+                {outputPrice != null && (
+                  <>
+                    <span className='text-muted-foreground/40 mx-1'>/</span>
+                    {outputPrice}
+                  </>
+                )}
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {tokenUnitLabel} tokens

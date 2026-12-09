@@ -71,7 +71,8 @@ export function ACUPriceSummary(props: {
           )}{' '}
           · {t('Output')}{' '}
           {formatACUCNY(
-            price.output_cny_per_million / TOKEN_UNIT_DIVISORS[props.tokenUnit]
+            (price.output_cny_per_million ?? Number.NaN) /
+              TOKEN_UNIT_DIVISORS[props.tokenUnit]
           )}
         </div>
         <div className='text-muted-foreground text-xs'>
@@ -192,7 +193,9 @@ export function ACUPriceSummary(props: {
               {formatACUCNY(price.input_cny_per_million / divisor)}
             </td>
             <td className='text-foreground text-right font-mono break-all tabular-nums'>
-              {formatACUCNY(price.output_cny_per_million / divisor)}
+              {formatACUCNY(
+                (price.output_cny_per_million ?? Number.NaN) / divisor
+              )}
             </td>
           </tr>
           {reference && (
@@ -300,7 +303,8 @@ export function ACURouteDetails(props: {
                   </td>
                   <td className='py-2 pr-3 font-mono tabular-nums'>
                     {formatACUCNY(
-                      route.payable.output_cny_per_million / divisor
+                      (route.payable.output_cny_per_million ?? Number.NaN) /
+                        divisor
                     )}
                   </td>
                   <td className='py-2'>

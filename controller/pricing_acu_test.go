@@ -9,11 +9,140 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPricingViewsPublishOnlyAvailableFixedEmbeddingRates(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	previousRatios, previousPrices := ratio_setting.ModelRatio2JSONString(), ratio_setting.ModelPrice2JSONString()
+	previousGroupRatios, previousGroups := ratio_setting.GroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
+	previousQuota, previousFX := common.QuotaPerUnit, operation_setting.USDExchangeRate
+	previousMemoryCache, previousSelfUse := common.MemoryCacheEnabled, operation_setting.SelfUseModeEnabled
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousGroups))
+		common.QuotaPerUnit, operation_setting.USDExchangeRate = previousQuota, previousFX
+		common.MemoryCacheEnabled, operation_setting.SelfUseModeEnabled = previousMemoryCache, previousSelfUse
+		model.InvalidatePricingCache()
+	})
+	common.QuotaPerUnit, operation_setting.USDExchangeRate = 400_000, 6.74
+	common.MemoryCacheEnabled, operation_setting.SelfUseModeEnabled = false, true
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","inactive":"Inactive"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":2,"inactive":0.5,"private":0.25}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"qwen/qwen3-embedding-8b":0.010,"qwen/qwen3-embedding-4b":0.015,"baai/bge-m3":0.010,"cohere/embed-v4":0.075,"unlisted/embedding":0.1}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+	require.NoError(t, db.Create(&[]model.Channel{
+		{Id: 31, Type: constant.ChannelTypeOpenRouter, Name: "embeddings", Status: common.ChannelStatusEnabled},
+		{Id: 32, Type: constant.ChannelTypeOpenRouter, Name: "disabled", Status: common.ChannelStatusManuallyDisabled},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "qwen/qwen3-embedding-8b", ChannelId: 31, Enabled: true},
+		{Group: "inactive", Model: "qwen/qwen3-embedding-8b", ChannelId: 32, Enabled: true},
+		{Group: "default", Model: "qwen/qwen3-embedding-4b", ChannelId: 32, Enabled: true},
+		{Group: "private", Model: "baai/bge-m3", ChannelId: 31, Enabled: true},
+		{Group: "default", Model: "cohere/embed-v4", ChannelId: 31, Enabled: true},
+		{Group: "default", Model: "unlisted/embedding", ChannelId: 31, Enabled: true},
+	}).Error)
+	model.InvalidatePricingCache()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"schemaVersion":"acu-pricing-static-v1","pricingVersion":"fixture-v1",
+			"auto":{"modelId":"acu-auto"},"responses":[{"modelId":"router-fixture","payable":{"inputCnyPerMillion":1,"outputCnyPerMillion":0}}]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "test-token")
+	for _, path := range []string{"/api/pricing", "/api/pricing?view=runtime"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			context, _ := gin.CreateTestContext(response)
+			context.Request = httptest.NewRequest(http.MethodGet, path, nil)
+			GetPricing(context)
+			require.Equal(t, http.StatusOK, response.Code)
+			var result struct {
+				Data      []model.Pricing                `json:"data"`
+				Endpoints map[string]common.EndpointInfo `json:"supported_endpoint"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			rows := pricingByModelName(result.Data)
+			assert.NotContains(t, rows, "qwen/qwen3-embedding-4b")
+			assert.NotContains(t, rows, "baai/bge-m3")
+			assert.NotContains(t, rows, "unlisted/embedding")
+			require.NotNil(t, rows["router-fixture"].Payable)
+			require.NotNil(t, rows["router-fixture"].Payable.OutputCNYPerMillion)
+			assert.Zero(t, *rows["router-fixture"].Payable.OutputCNYPerMillion)
+			for name, expected := range map[string]struct{ ratio, credit, cny float64 }{
+				"qwen/qwen3-embedding-8b": {0.010, 0.025, 0.337},
+				"cohere/embed-v4":         {0.075, 0.1875, 2.5275},
+			} {
+				row, listed := rows[name]
+				require.True(t, listed, "%s was missing", name)
+				assert.Equal(t, []constant.EndpointType{constant.EndpointTypeEmbeddings}, row.SupportedEndpointTypes)
+				require.NotNil(t, row.Payable)
+				assert.InDelta(t, expected.cny, row.Payable.InputCNYPerMillion, 1e-10)
+				assert.Nil(t, row.Payable.OutputCNYPerMillion)
+				assert.Nil(t, row.Payable.CachedInputCNYPerMillion)
+				assert.Nil(t, row.Reference)
+				if path == "/api/pricing" {
+					assert.Equal(t, []string{"default"}, row.EnableGroup)
+					assert.Equal(t, expected.ratio, row.ModelRatio)
+					assert.Zero(t, row.QuotaType)
+					assert.Zero(t, row.ModelPrice)
+					assert.Zero(t, row.CompletionRatio)
+					assert.Equal(t, "USD", row.PriceCurrency)
+					require.NotNil(t, row.InputPricePerMillion)
+					assert.InDelta(t, expected.credit, *row.InputPricePerMillion, 1e-10)
+					assert.Empty(t, row.PayableByProtocol)
+					assert.Empty(t, row.ACUCurve)
+					assert.Equal(t, common.EndpointInfo{Path: "/v1/embeddings", Method: "POST"}, result.Endpoints["embeddings"])
+				}
+			}
+		})
+	}
+
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 32).Update("status", common.ChannelStatusEnabled).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "default", Model: "baai/bge-m3", ChannelId: 31, Enabled: true}).Error)
+	model.InvalidatePricingCache()
+	response := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(response)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/pricing?view=runtime", nil)
+	GetPricing(context)
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Data []model.Pricing `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	rows := pricingByModelName(result.Data)
+	for name, expected := range map[string]float64{
+		"qwen/qwen3-embedding-8b": 0.08425,
+		"qwen/qwen3-embedding-4b": 0.5055,
+		"baai/bge-m3":             0.337,
+		"cohere/embed-v4":         2.5275,
+	} {
+		require.NotNil(t, rows[name].Payable, name)
+		assert.InDelta(t, expected, rows[name].Payable.InputCNYPerMillion, 1e-10, name)
+	}
+
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"qwen/qwen3-embedding-8b":0.020,"qwen/qwen3-embedding-4b":0.015,"baai/bge-m3":0.010}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"baai/bge-m3":0.01}`))
+	response = httptest.NewRecorder()
+	context, _ = gin.CreateTestContext(response)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/pricing?view=runtime", nil)
+	GetPricing(context)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	rows = pricingByModelName(result.Data)
+	assert.NotContains(t, rows, "cohere/embed-v4", "self-use fallback is not an explicit ratio")
+	assert.NotContains(t, rows, "baai/bge-m3", "per-request pricing must not appear as a token rate")
+	require.NotNil(t, rows["qwen/qwen3-embedding-8b"].Payable)
+	assert.InDelta(t, 0.1685, rows["qwen/qwen3-embedding-8b"].Payable.InputCNYPerMillion, 1e-10)
+}
 
 func TestPricingViewsHideRetiredRowsAndStaleMediaAbilities(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
@@ -177,7 +306,8 @@ func TestRuntimePricingKeepsPublishedPricesWithoutCurves(t *testing.T) {
 	require.Equal(t, "sample", row.ModelName)
 	require.Equal(t, "fixture-v1", row.PricingVersion)
 	require.NotNil(t, row.Payable)
-	require.Equal(t, float64(2), row.Payable.OutputCNYPerMillion)
+	require.NotNil(t, row.Payable.OutputCNYPerMillion)
+	require.Equal(t, float64(2), *row.Payable.OutputCNYPerMillion)
 	require.NotNil(t, row.Payable.CacheWriteCNYPerMillion)
 	require.Zero(t, *row.Payable.CacheWriteCNYPerMillion)
 	require.NotNil(t, row.Reference)

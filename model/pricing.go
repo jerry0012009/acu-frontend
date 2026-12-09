@@ -67,7 +67,7 @@ type PricingPayable struct {
 	PriceVersion             string                    `json:"price_version,omitempty"`
 	ContextTiers             *dto.ACUContextTierPrices `json:"context_tiers,omitempty"`
 	InputCNYPerMillion       float64                   `json:"input_cny_per_million"`
-	OutputCNYPerMillion      float64                   `json:"output_cny_per_million"`
+	OutputCNYPerMillion      *float64                  `json:"output_cny_per_million,omitempty"`
 	CachedInputCNYPerMillion *float64                  `json:"cached_input_cny_per_million,omitempty"`
 	CacheWriteCNYPerMillion  *float64                  `json:"cache_write_cny_per_million,omitempty"`
 	Status                   string                    `json:"status"`
