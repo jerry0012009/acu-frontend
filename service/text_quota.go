@@ -399,7 +399,7 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 	return "openai"
 }
 
-func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
+func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) error {
 	if relayInfo != nil && relayInfo.IsACUChannel {
 		model.RecordACUPendingConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 			ChannelId:      relayInfo.ChannelId,
@@ -414,7 +414,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 				"acu_logical_request_id": "",
 			},
 		})
-		return
+		return nil
 	}
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
@@ -427,6 +427,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	adminRejectReason := common.GetContextKeyString(ctx, constant.ContextKeyAdminRejectReason)
 	summary := calculateTextQuotaSummary(ctx, relayInfo, billingUsage)
+	_, acuMem := model.VerifiedACUMemCall(ctx)
 
 	var tieredResult *billingexpr.TieredResult
 	tieredBillingApplied := false
@@ -441,6 +442,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			tieredResult = tieredRes
 			summary.Quota = composeTieredTextQuota(relayInfo, summary, tieredQuota, tieredRes)
 		}
+	}
+	if acuMem && (!summary.hasBillableUsage() || summary.Quota <= 0 || relayInfo.QuotaClamp != nil) {
+		return fmt.Errorf("service embedding charge is outside the supported quota range")
 	}
 
 	for _, item := range summary.ToolSurchargeItems {
@@ -464,13 +468,17 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if !summary.hasBillableUsage() {
 		extraContent = append(extraContent, "上游没有返回计费信息，无法扣费（可能是上游超时）")
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
-	} else {
+	} else if !acuMem {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
 	}
 
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
-		logger.LogError(ctx, "error settling billing: "+err.Error())
+	var settleErr error
+	if !acuMem {
+		settleErr = SettleBilling(ctx, relayInfo, summary.Quota)
+		if settleErr != nil {
+			logger.LogError(ctx, "error settling billing: "+settleErr.Error())
+		}
 	}
 
 	logModel := summary.ModelName
@@ -547,7 +555,10 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	attachQuotaSaturation(ctx, relayInfo, other)
 
-	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+	if acuMem {
+		other["actual_model"] = ctx.GetString("acu_mem_embedding_actual_model")
+	}
+	params := model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     summary.PromptTokens,
 		CompletionTokens: summary.CompletionTokens,
@@ -560,8 +571,24 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		IsStream:         relayInfo.IsStream,
 		Group:            relayInfo.UsingGroup,
 		Other:            other,
-	})
+	}
+	var logErr error
+	if acuMem {
+		if err := model.SettleACUMemEmbedding(ctx, params); err != nil {
+			return err
+		}
+		checkAndSendQuotaNotify(relayInfo, summary.Quota, 0)
+	} else {
+		logErr = model.RecordConsumeLog(ctx, relayInfo.UserId, params)
+	}
 	gopool.Go(func() {
 		perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
 	})
+	if settleErr != nil {
+		return settleErr
+	}
+	if logErr != nil {
+		return logErr
+	}
+	return nil
 }

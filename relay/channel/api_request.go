@@ -299,14 +299,38 @@ func applyACUTrustedIdentity(req *http.Request, c *gin.Context, info *common.Rel
 		string(allowedCandidateIDsJSON), string(candidatePreferenceScoresJSON),
 		string(profilePreferenceScoresJSON),
 	}
-	if len(policy.DifficultyWeightBands) > 0 {
-		bandsJSON, err := common2.Marshal(policy.DifficultyWeightBands)
+	call, acuMem := model.VerifiedACUMemCall(c)
+	if len(policy.DifficultyWeightBands) > 0 || acuMem {
+		bandsJSON := []byte("[]")
+		if len(policy.DifficultyWeightBands) > 0 {
+			bandsJSON, err = common2.Marshal(policy.DifficultyWeightBands)
+		}
 		if err != nil {
 			return fmt.Errorf("marshal ACU difficulty weight bands: %w", err)
 		}
 		version = "v7"
 		fields = append(fields, string(bandsJSON))
 		req.Header.Set("X-ACU-Difficulty-Weight-Bands", string(bandsJSON))
+	}
+	if acuMem {
+		if call.Endpoint != model.ACUMemChatEndpoint || call.RequestID != requestID || call.UserID != info.UserId || call.TokenID != info.TokenId ||
+			call.PayloadHash != bodySHA || call.PolicyVersion != model.ACUMemPolicyVersion ||
+			req.Method != http.MethodPost || req.URL.EscapedPath() != call.Endpoint || req.URL.RawQuery != "" || req.URL.ForceQuery {
+			return errors.New("acu-mem relay does not match verified call")
+		}
+		version = "v8"
+		for _, field := range [][2]string{
+			{"X-ACU-Source", model.ACUMemSource},
+			{"X-ACU-Service-Policy-Version", call.PolicyVersion},
+			{"X-ACU-Judge-Enabled", "false"},
+			{"X-ACU-Private-Observer-Enabled", "false"},
+			{"X-ACU-Advisor-Enabled", "false"},
+			{"X-ACU-Learning-Enabled", "false"},
+		} {
+			fields = append(fields, field[1])
+			req.Header.Set(field[0], field[1])
+		}
+		fields = append(fields, req.Method, req.URL.EscapedPath())
 	}
 	payload := strings.Join(append(fields, policy.RoutingUtilityVersion, version, timestamp, bodySHA), "\n")
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -730,6 +754,14 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	} else {
 		client = service.GetHttpClient()
+	}
+	if _, acuMem := model.VerifiedACUMemCall(c); acuMem {
+		privateClient := *client
+		privateClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &privateClient
+		req.Header.Del("Idempotency-Key")
+		req.Header.Del("X-Idempotency-Key")
+		req.GetBody = nil
 	}
 
 	var stopPinger context.CancelFunc

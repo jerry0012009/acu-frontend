@@ -444,7 +444,12 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
     <TooltipProvider>
       <div className='inline-flex items-center gap-1'>
         {isSubscription ? (
-          <SubscriptionBadge quota={props.quota} />
+          <>
+            <SubscriptionBadge quota={props.quota} />
+            {props.other?.source === 'acu-mem' && (
+              <QuotaBadge quota={props.quota} />
+            )}
+          </>
         ) : (
           <QuotaBadge quota={props.quota} />
         )}

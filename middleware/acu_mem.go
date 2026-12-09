@@ -1,0 +1,319 @@
+package middleware
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
+)
+
+const acuMemServicePath = "/internal/services/acu-mem"
+const ACUMemIngressPrefix = acuMemServicePath + "/v1"
+const acuMemServiceAuthenticatedKey = "acu_mem_service_authenticated"
+
+var acuMemBearerPattern = regexp.MustCompile(`(?i:^bearer) (sk-)?[A-Za-z0-9]{48}$`)
+var acuMemCallKeyPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+const maxACUMemEmbeddingDimensions = 32768
+
+func ACUMemRejectUnsupportedRoute() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.FullPath() == "" && (c.Request.URL.Path == acuMemServicePath || strings.HasPrefix(c.Request.URL.Path, acuMemServicePath+"/")) {
+			c.Header("Cache-Control", "no-store")
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		c.Next()
+	}
+}
+
+func ACUMemServiceAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		secret := os.Getenv("ACU_MEM_SERVICE_KEY")
+		peerHost, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
+		peer := net.ParseIP(peerHost)
+		allowed := peer.IsLoopback()
+		if configuredPeer := os.Getenv("ACU_MEM_SERVICE_PEER_IP"); configuredPeer != "" {
+			allowed = (peer.IsLoopback() || peer.IsPrivate()) && peer.Equal(net.ParseIP(configuredPeer))
+		}
+		serviceKeys := c.Request.Header.Values("X-ACU-Mem-Service-Key")
+		c.Request.Header.Del("X-ACU-Mem-Service-Key")
+		if !allowed || len(secret) < 32 || subtle.ConstantTimeCompare([]byte(secret), []byte(os.Getenv("ACU_TRUSTED_IDENTITY_SECRET"))) == 1 ||
+			len(serviceKeys) != 1 || subtle.ConstantTimeCompare([]byte(secret), []byte(serviceKeys[0])) != 1 {
+			abortWithOpenAiMessage(c, http.StatusNotFound, "service route unavailable")
+			return
+		}
+		bearers := c.Request.Header.Values("Authorization")
+		if len(bearers) != 1 || !acuMemBearerPattern.MatchString(bearers[0]) {
+			abortWithOpenAiMessage(c, http.StatusUnauthorized, "caller bearer required")
+			return
+		}
+		if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, "query parameters are unsupported")
+			return
+		}
+		keys := c.Request.Header.Values("Idempotency-Key")
+		if c.Request.Method == http.MethodPost {
+			if len(keys) != 1 || !acuMemCallKeyPattern.MatchString(keys[0]) {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, "one lowercase UUIDv4 Idempotency-Key is required")
+				return
+			}
+			c.Set("acu_mem_call_key", keys[0])
+		}
+		contentType := c.GetHeader("Content-Type")
+		c.Request.Header = make(http.Header)
+		c.Request.Header.Set("Authorization", "Bearer "+bearers[0][7:])
+		c.Request.Header.Set("Content-Type", contentType)
+		if c.Request.Method == http.MethodPost {
+			c.Request.URL.Path = "/v1" + strings.TrimPrefix(c.FullPath(), ACUMemIngressPrefix)
+			c.Request.URL.RawPath = ""
+		}
+		c.Set(acuMemServiceAuthenticatedKey, true)
+		c.Next()
+	}
+}
+
+func ACUMemValidateCall() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Request.Header.Del("Authorization")
+		mediaType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
+		if mediaType != "application/json" {
+			abortWithOpenAiMessage(c, http.StatusUnsupportedMediaType, "application/json is required")
+			return
+		}
+		c.Request.Header.Set("Content-Type", mediaType)
+		storage, err := common.GetBodyStorage(c)
+		if err != nil {
+			status := http.StatusBadRequest
+			if common.IsRequestBodyTooLargeError(err) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			abortWithOpenAiMessage(c, status, "request body is unavailable")
+			return
+		}
+		body, err := storage.Bytes()
+		if err != nil {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, "request body is unavailable")
+			return
+		}
+		digest := sha256.Sum256(body)
+		c.Set("acu_mem_payload_hash", hex.EncodeToString(digest[:]))
+		if repeatACUMemCall(c) {
+			return
+		}
+		if !common.LogConsumeEnabled || common.DebugEnabled {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "service logging configuration is unavailable")
+			return
+		}
+		chat := c.Request.URL.Path == model.ACUMemChatEndpoint
+		if !chat && !model.ACUMemEmbeddingAccountingAvailable() {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "embedding billing requires synchronous same-database consumption logging")
+			return
+		}
+		configuredModel := os.Getenv("ACU_MEM_EMBEDDING_MODEL")
+		if chat {
+			configuredModel = os.Getenv("ACU_MEM_CHAT_MODEL")
+		}
+		if configuredModel == "" || len(configuredModel) > 128 || strings.EqualFold(configuredModel, "acu-auto") || strings.EqualFold(configuredModel, "acu-high") {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "fixed model is unavailable")
+			return
+		}
+		if !validACUMemBody(body, chat, configuredModel) {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, "unsupported request fields or model")
+			return
+		}
+		if !chat {
+			dimensions := gjson.GetBytes(body, "dimensions")
+			configuredDimensions := os.Getenv("ACU_MEM_EMBEDDING_DIMENSIONS")
+			if dimensions.Exists() {
+				configuredDimensions = dimensions.Raw
+			}
+			value, err := strconv.Atoi(configuredDimensions)
+			if err != nil || value < 1 || value > maxACUMemEmbeddingDimensions {
+				status := http.StatusServiceUnavailable
+				if dimensions.Exists() {
+					status = http.StatusBadRequest
+				}
+				abortWithOpenAiMessage(c, status, "valid embedding dimensions are required")
+				return
+			}
+			c.Set(model.ACUMemEmbeddingDimensionsKey, value)
+		}
+		if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
+			limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+			if !limits[ratio_setting.FormatMatchingModelName(configuredModel)] {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "caller token does not allow this model")
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+func validACUMemBody(body []byte, chat bool, modelName string) bool {
+	if !gjson.ValidBytes(body) {
+		return false
+	}
+	root := gjson.ParseBytes(body)
+	if !root.IsObject() || root.Get("model").Type != gjson.String || root.Get("model").Str != modelName {
+		return false
+	}
+	seen := make(map[string]bool)
+	valid := true
+	root.ForEach(func(key, value gjson.Result) bool {
+		if seen[key.Str] {
+			valid = false
+			return false
+		}
+		seen[key.Str] = true
+		switch key.Str {
+		case "model":
+		case "messages":
+			valid = chat && validACUMemMessages(value)
+		case "temperature", "top_p", "max_tokens", "max_completion_tokens":
+			valid = chat && value.Type == gjson.Number
+		case "stream":
+			valid = chat && value.Type == gjson.False
+		case "input":
+			valid = !chat && validACUMemEmbeddingInput(value)
+		case "encoding_format":
+			valid = !chat && value.Type == gjson.String && (value.Str == "float" || value.Str == "base64")
+		case "dimensions":
+			valid = !chat && value.Type == gjson.Number
+		default:
+			valid = false
+		}
+		return valid
+	})
+	return valid && (seen["messages"] || seen["input"])
+}
+
+func validACUMemEmbeddingInput(input gjson.Result) bool {
+	if input.Type == gjson.String {
+		return input.Str != ""
+	}
+	if !input.IsArray() {
+		return false
+	}
+	items := input.Array()
+	for _, item := range items {
+		if item.Type != gjson.String || item.Str == "" {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+func validACUMemMessages(messages gjson.Result) bool {
+	if !messages.IsArray() || len(messages.Array()) == 0 {
+		return false
+	}
+	for _, message := range messages.Array() {
+		fields := 0
+		valid := message.IsObject()
+		message.ForEach(func(key, value gjson.Result) bool {
+			fields++
+			valid = valid && value.Type == gjson.String && (key.Str == "content" || key.Str == "role")
+			return valid
+		})
+		role := message.Get("role").Str
+		if !valid || fields != 2 || message.Get("content").Type != gjson.String || (role != "system" && role != "user" && role != "assistant" && role != "developer") {
+			return false
+		}
+	}
+	return true
+}
+
+func ACUMemClaim() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		endpoint := c.Request.URL.Path
+		if !model.ACUMemChannelMatches(c, endpoint) {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "service channel is unavailable")
+			return
+		}
+		call := model.ACUMemCall{
+			UserID: c.GetInt("id"), TokenID: c.GetInt("token_id"), Key: c.GetString("acu_mem_call_key"),
+			RequestID: model.ACUMemRequestPrefix + common.NewRequestId(), Endpoint: endpoint,
+			Model: common.GetContextKeyString(c, constant.ContextKeyOriginalModel), ChannelID: common.GetContextKeyInt(c, constant.ContextKeyChannelId),
+			PayloadHash: c.GetString("acu_mem_payload_hash"), PolicyVersion: model.ACUMemPolicyVersion, State: model.ACUMemUnknown,
+		}
+		created, err := model.ClaimACUMemCall(c.Request.Context(), &call)
+		if err != nil {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not establish call identity")
+			return
+		}
+		if !created {
+			if !repeatACUMemCall(c) {
+				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not establish call identity")
+			}
+			return
+		}
+		c.Set(model.ACUMemContextKey, call)
+		c.Set(common.RequestIdKey, call.RequestID)
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), common.RequestIdKey, call.RequestID))
+		c.Header(common.RequestIdKey, call.RequestID)
+		c.Next()
+	}
+}
+
+func repeatACUMemCall(c *gin.Context) bool {
+	existing, err := model.FindACUMemCall(c.Request.Context(), c.GetInt("id"), c.GetString("acu_mem_call_key"))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false
+	}
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not establish call identity")
+	} else if existing.TokenID != c.GetInt("token_id") || existing.PayloadHash != c.GetString("acu_mem_payload_hash") ||
+		existing.Endpoint != c.Request.URL.Path || existing.PolicyVersion != model.ACUMemPolicyVersion {
+		abortWithOpenAiMessage(c, http.StatusConflict, "call key is bound to a different request")
+	} else {
+		acuMemReceipt(c, existing, http.StatusConflict)
+	}
+	return true
+}
+
+func ACUMemStatus(c *gin.Context) {
+	c.Request.Header.Del("Authorization")
+	key := c.Param("key")
+	if !acuMemCallKeyPattern.MatchString(key) {
+		abortWithOpenAiMessage(c, http.StatusNotFound, "call not found")
+		return
+	}
+	call, err := model.FindACUMemCall(c.Request.Context(), c.GetInt("id"), key)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && call.TokenID != c.GetInt("token_id")) {
+		abortWithOpenAiMessage(c, http.StatusNotFound, "call not found")
+		return
+	}
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not look up call")
+		return
+	}
+	acuMemReceipt(c, call, http.StatusOK)
+}
+
+func acuMemReceipt(c *gin.Context, call model.ACUMemCall, status int) {
+	state, err := model.ACUMemCallState(c.Request.Context(), call)
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not look up call state")
+		return
+	}
+	c.Header(common.RequestIdKey, call.RequestID)
+	c.AbortWithStatusJSON(status, gin.H{"request_id": call.RequestID, "state": state, "result_available": false})
+}

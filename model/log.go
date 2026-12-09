@@ -345,10 +345,14 @@ type RecordConsumeLogParams struct {
 	Other            map[string]interface{} `json:"other"`
 }
 
-func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) error {
 	if !common.LogConsumeEnabled {
-		return
+		if _, verified := VerifiedACUMemCall(c); verified {
+			return errors.New("acu-mem consumption logging is disabled")
+		}
+		return nil
 	}
+	applyACUMemConsumeSource(c, &params)
 	if fingerprint := c.GetString("acu_creative_fingerprint"); fingerprint != "" {
 		if params.Other == nil {
 			params.Other = map[string]interface{}{}
@@ -356,22 +360,27 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		params.Other["acu_creative_applied"] = fingerprint
 	}
 	logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
-	username := c.GetString("username")
-	requestId := c.GetString(common.RequestIdKey)
-	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
-	createdAt := common.GetTimestamp()
-	otherStr := common.MapToJsonStr(params.Other)
+	log := newConsumeLog(c, userId, params)
+	err := createLog(log)
+	if err != nil {
+		logger.LogError(c, "failed to record log: "+err.Error())
+	}
+	exportConsumeLog(log)
+	return err
+}
+
+func newConsumeLog(c *gin.Context, userID int, params RecordConsumeLogParams) *Log {
 	// 判断是否需要记录 IP
 	needRecordIp := false
-	if settingMap, err := GetUserSetting(userId, false); err == nil {
+	if settingMap, err := GetUserSetting(userID, false); err == nil {
 		if settingMap.RecordIpLog {
 			needRecordIp = true
 		}
 	}
-	log := &Log{
-		UserId:           userId,
-		Username:         username,
-		CreatedAt:        createdAt,
+	return &Log{
+		UserId:           userID,
+		Username:         c.GetString("username"),
+		CreatedAt:        common.GetTimestamp(),
 		Type:             LogTypeConsume,
 		Content:          params.Content,
 		PromptTokens:     params.PromptTokens,
@@ -390,48 +399,64 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			}
 			return ""
 		}(),
-		RequestId:         requestId,
-		UpstreamRequestId: upstreamRequestId,
-		Other:             otherStr,
+		RequestId:         c.GetString(common.RequestIdKey),
+		UpstreamRequestId: c.GetString(common.UpstreamRequestIdKey),
+		Other:             common.MapToJsonStr(params.Other),
 	}
-	err := createLog(log)
-	if err != nil {
-		logger.LogError(c, "failed to record log: "+err.Error())
-	}
+}
+
+func exportConsumeLog(log *Log) {
 	if common.DataExportEnabled {
 		LogQuotaData(QuotaDataLogParams{
-			UserID:    userId,
-			Username:  username,
-			ModelName: params.ModelName,
-			Quota:     params.Quota,
-			CreatedAt: createdAt,
-			TokenUsed: params.PromptTokens + params.CompletionTokens,
-			UseGroup:  params.Group,
-			TokenID:   params.TokenId,
-			ChannelID: params.ChannelId,
+			UserID:    log.UserId,
+			Username:  log.Username,
+			ModelName: log.ModelName,
+			Quota:     log.Quota,
+			CreatedAt: log.CreatedAt,
+			TokenUsed: log.PromptTokens + log.CompletionTokens,
+			UseGroup:  log.Group,
+			TokenID:   log.TokenId,
+			ChannelID: log.ChannelId,
 			NodeName:  common.NodeName,
 		})
+	}
+}
+
+func applyACUMemConsumeSource(c *gin.Context, params *RecordConsumeLogParams) {
+	if _, verified := VerifiedACUMemCall(c); !verified {
+		return
+	}
+	if params.Other == nil {
+		params.Other = make(map[string]interface{})
+	}
+	params.Other["source"] = ACUMemSource
+	if params.Content == "" {
+		params.Content = ACUMemSource
+	} else {
+		params.Content = ACUMemSource + " · " + params.Content
 	}
 }
 
 // RecordACUPendingConsumeLog creates the zero-cost request placeholder used by
 // the asynchronous ACU Usage Finalize flow. If Finalize won the race and
 // already wrote the log, this function deliberately leaves it untouched.
-func RecordACUPendingConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+func RecordACUPendingConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) error {
 	if !common.LogConsumeEnabled {
-		return
+		return errors.New("consumption logging is disabled")
 	}
 	requestId := c.GetString(common.RequestIdKey)
 	if requestId == "" {
 		logger.LogError(c, "failed to record ACU pending log: request id is empty")
-		return
+		return errors.New("request id is empty")
 	}
+	params.Content = "ACU usage pending finalize"
+	applyACUMemConsumeSource(c, &params)
 	log := &Log{
 		UserId:            userId,
 		Username:          c.GetString("username"),
 		CreatedAt:         common.GetTimestamp(),
 		Type:              LogTypeConsume,
-		Content:           "ACU usage pending finalize",
+		Content:           params.Content,
 		TokenName:         params.TokenName,
 		ModelName:         params.ModelName,
 		Quota:             0,
@@ -449,15 +474,17 @@ func RecordACUPendingConsumeLog(c *gin.Context, userId int, params RecordConsume
 	var existing Log
 	err := LOG_DB.Where("user_id = ? AND token_id = ? AND request_id = ? AND type = ?", userId, params.TokenId, requestId, LogTypeConsume).First(&existing).Error
 	if err == nil {
-		return
+		return nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.LogError(c, "failed to query ACU pending log: "+err.Error())
-		return
+		return err
 	}
 	if err := createLog(log); err != nil {
 		logger.LogError(c, "failed to record ACU pending log: "+err.Error())
+		return err
 	}
+	return nil
 }
 
 type RecordTaskBillingLogParams struct {

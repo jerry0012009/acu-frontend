@@ -347,13 +347,8 @@ func FinalizeACUUsage(request dto.ACUUsageFinalizeRequest, payloadHash string) (
 		}
 		return dto.ACUUsageFinalizeResponse{}, err
 	}
-	if record.Status != model.ACUFinalizeStatusFinalized {
-		if err := model.FinalizeACUConsumeLog(record); err != nil {
-			return dto.ACUUsageFinalizeResponse{}, err
-		}
-		if err := model.MarkACUUsageFinalized(record.Id); err != nil {
-			return dto.ACUUsageFinalizeResponse{}, err
-		}
+	if err := model.CompleteACUUsage(record); err != nil {
+		return dto.ACUUsageFinalizeResponse{}, err
 	}
 	return dto.ACUUsageFinalizeResponse{Status: "acknowledged", AlreadyProcessed: alreadyProcessed}, nil
 }
