@@ -214,6 +214,7 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.POST("/user_subscriptions/:id/invalidate", controller.AdminInvalidateUserSubscription)
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
 		}
+		apiRouter.GET("/acu/private/admin/memory", middleware.DisableCache(), middleware.RootAuth(), controller.GetACUMemAdminMemory)
 		privateACUAdminRoute := apiRouter.Group("/admin/acu-private")
 		{
 			privateACUAdminRoute.GET("/prompts", middleware.AdminAuth(), controller.GetPrivateACUPrompts)

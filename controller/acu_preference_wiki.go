@@ -35,34 +35,38 @@ func GetACUPreferenceWiki(c *gin.Context) {
 		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, "http://acu-preferences/preferences", nil)
-	if err != nil {
-		c.AbortWithStatus(http.StatusServiceUnavailable)
+	data, status := readACUPreferences(c.Request.Context(), userID, c.Request.URL.RawQuery)
+	if status != http.StatusOK {
+		c.AbortWithStatus(status)
 		return
 	}
-	req.URL.RawQuery = c.Request.URL.RawQuery
+	common.ApiSuccess(c, data)
+}
+
+func readACUPreferences(ctx context.Context, userID int, rawQuery string) (map[string]any, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://acu-preferences/preferences", nil)
+	if err != nil {
+		return nil, http.StatusServiceUnavailable
+	}
+	req.URL.RawQuery = rawQuery
 	req.Header.Set("X-ACU-User-ID", strconv.Itoa(userID))
 	response, err := acuPreferencesReader.Do(req)
 	if err != nil {
-		c.AbortWithStatus(http.StatusServiceUnavailable)
-		return
+		return nil, http.StatusServiceUnavailable
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusOK:
 	case http.StatusBadRequest, http.StatusNotFound:
-		c.AbortWithStatus(response.StatusCode)
-		return
+		return nil, response.StatusCode
 	default:
-		c.AbortWithStatus(http.StatusServiceUnavailable)
-		return
+		return nil, http.StatusServiceUnavailable
 	}
 	const maxBytes = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
 	var data map[string]any
 	if err != nil || len(body) > maxBytes || common.Unmarshal(body, &data) != nil || data["version"] != float64(1) {
-		c.AbortWithStatus(http.StatusServiceUnavailable)
-		return
+		return nil, http.StatusServiceUnavailable
 	}
-	common.ApiSuccess(c, data)
+	return data, http.StatusOK
 }
