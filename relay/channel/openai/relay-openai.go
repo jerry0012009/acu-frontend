@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -382,11 +383,20 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	defer service.CloseResponseBodyGracefully(resp)
 
 	var simpleResponse dto.OpenAITextResponse
+	var readStarted time.Time
+	if info.ACUMemEmbeddingTiming != nil {
+		readStarted = time.Now()
+	}
 	responseBody, err := io.ReadAll(resp.Body)
+	if !readStarted.IsZero() {
+		info.ACUMemEmbeddingTiming.ObserveBodyRead(time.Since(readStarted))
+	}
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
 	}
-	logger.LogDebug(c, "upstream response body: %s", responseBody)
+	if info.ACUMemEmbeddingTiming == nil {
+		logger.LogDebug(c, "upstream response body: %s", responseBody)
+	}
 	// Unmarshal to simpleResponse
 	if info.ChannelType == constant.ChannelTypeOpenRouter && info.ChannelOtherSettings.IsOpenRouterEnterprise() {
 		// 尝试解析为 openrouter enterprise
@@ -421,7 +431,12 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 		}
 		c.Set("acu_mem_embedding_actual_model", actualModel)
-		if err := service.PostTextConsumeQuota(c, info, usage, nil); err != nil {
+		settlementStarted := time.Now()
+		settlementErr := service.PostTextConsumeQuota(c, info, usage, nil)
+		if timing := info.ACUMemEmbeddingTiming; timing != nil {
+			timing.ObserveSettlement(time.Since(settlementStarted))
+		}
+		if settlementErr != nil {
 			return nil, types.NewOpenAIError(errors.New("embedding settlement could not be confirmed"), types.ErrorCodeBadResponse, http.StatusBadGateway)
 		}
 		c.Data(http.StatusOK, "application/json", responseBody)
