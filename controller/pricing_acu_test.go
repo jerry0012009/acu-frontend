@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -267,7 +268,7 @@ func TestRuntimeImagePricingUsesConfiguredTokenDimensions(t *testing.T) {
 	require.Nil(t, runtimeMediaPrice(item, usable, ratios))
 }
 
-func TestPublicPricingOmitsCarbonWithoutRemovingInternalCatalog(t *testing.T) {
+func TestPublishedGemini4PricesAreVisibleUnlessDisabled(t *testing.T) {
 	setupModelListControllerTestDB(t)
 	model.InvalidatePricingCache()
 	t.Cleanup(model.InvalidatePricingCache)
@@ -275,28 +276,45 @@ func TestPublicPricingOmitsCarbonWithoutRemovingInternalCatalog(t *testing.T) {
 		_, _ = io.WriteString(w, `{
 			"schemaVersion":"acu-pricing-static-v1","pricingVersion":"test-price-v1",
 			"auto":{"modelId":"acu-auto"},
-			"responses":[{"modelId":"gemini-4-carbon"},{"modelId":"gemini-4-hydrogen"}],
-			"curveModelStatuses":[
-				{"modelId":"gemini-4-carbon","statuses":["published_price"]},
-				{"modelId":"gemini-4-hydrogen","statuses":["published_price"]}
+			"responses":[
+				{"modelId":"gemini-4-argon","payable":{"retailModelMultiplier":"0.55","priceVersion":"test-price-v1","inputCnyPerMillion":1.1,"outputCnyPerMillion":5.5}},
+				{"modelId":"gemini-4-carbon","payable":{"retailModelMultiplier":"0.55","priceVersion":"test-price-v1","inputCnyPerMillion":7.414,"outputCnyPerMillion":37.07}},
+				{"modelId":"gemini-4-hydrogen","payable":{"retailModelMultiplier":"0.55","priceVersion":"test-price-v1","inputCnyPerMillion":5.5605,"outputCnyPerMillion":27.8025}},
+				{"modelId":"gemini-4-neon","payable":{"retailModelMultiplier":"0.55","priceVersion":"test-price-v1","inputCnyPerMillion":1.65,"outputCnyPerMillion":8.25}},
+				{"modelId":"gemini-4-disabled","payable":{"retailModelMultiplier":"0.55","priceVersion":"test-price-v1","inputCnyPerMillion":2,"outputCnyPerMillion":10}}
 			]}`)
 	}))
 	t.Cleanup(upstream.Close)
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
 	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "test-token")
 
-	response := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(response)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
-	GetPricing(c)
-	require.Equal(t, http.StatusOK, response.Code)
-	require.NotContains(t, response.Body.String(), "gemini-4-carbon")
-	require.Contains(t, response.Body.String(), "gemini-4-hydrogen")
-	require.Contains(t, response.Body.String(), `"published_price":1`)
-
-	catalog, err := loadACUPricingCatalog(c.Request.Context())
-	require.NoError(t, err)
-	require.Contains(t, acuCurveModelIDSet(catalog), "gemini-4-carbon")
+	previousOptions := common.OptionMap
+	t.Cleanup(func() { common.OptionMap = previousOptions })
+	common.OptionMap = map[string]string{
+		"ACUGlobalRoutingPolicy": `{"modelPolicy":"all_routing_eligible","modelAccess":{"gemini-4-disabled":"disabled"}}`,
+	}
+	for _, path := range []string{"/api/pricing", "/api/pricing?view=runtime"} {
+		t.Run(path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodGet, path, nil)
+			GetPricing(ctx)
+			require.Equal(t, http.StatusOK, response.Code)
+			var result struct {
+				Data []model.Pricing `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			multiplierByModel := map[string]string{}
+			for _, row := range result.Data {
+				if row.Payable != nil && strings.HasPrefix(row.ModelName, "gemini-4-") {
+					multiplierByModel[row.ModelName] = row.Payable.RetailModelMultiplier
+				}
+			}
+			require.Equal(t, map[string]string{
+				"gemini-4-argon": "0.55", "gemini-4-carbon": "0.55", "gemini-4-hydrogen": "0.55", "gemini-4-neon": "0.55",
+			}, multiplierByModel)
+		})
+	}
 }
 
 func TestRuntimePricingKeepsPublishedPricesWithoutCurves(t *testing.T) {
@@ -307,7 +325,6 @@ func TestRuntimePricingKeepsPublishedPricesWithoutCurves(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"schemaVersion":"acu-pricing-static-v1","pricingVersion":"fixture-v1",
 		  "auto":{"modelId":"acu-auto"},"responses":[
-		    {"modelId":"gemini-4-carbon"},
 		    {"modelId":"sample","displayName":"Sample","payable":{"inputCnyPerMillion":1,"outputCnyPerMillion":2,"cacheWriteCnyPerMillion":0},
 		     "reference":{"inputCnyPerMillion":10,"outputCnyPerMillion":20,"sourceType":"official"},
 		     "curve":[{"difficultyScore":10,"estimatedQuality":90}]}]}`)
@@ -503,7 +520,7 @@ func TestGetACUSelectionCorridorUsesGlobalPolicy(t *testing.T) {
 	GetACUSelectionCorridor(c)
 
 	require.Equal(t, http.StatusOK, response.Code)
-	require.NotContains(t, response.Body.String(), "gemini-4-carbon")
+	require.Contains(t, response.Body.String(), "gemini-4-carbon")
 	require.Contains(t, response.Body.String(), "gemini-4-hydrogen")
 	require.Equal(t, http.MethodPost, method)
 	require.Contains(t, string(body), `"allowedModelIds":["gpt-5.6-sol"]`)
