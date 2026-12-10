@@ -366,6 +366,12 @@ func applyACUTrustedIdentity(req *http.Request, c *gin.Context, info *common.Rel
 	req.Header.Set("X-ACU-Timestamp", timestamp)
 	req.Header.Set("X-ACU-Body-SHA256", bodySHA)
 	req.Header.Set("X-ACU-Signature", hex.EncodeToString(mac.Sum(nil)))
+	if !acuMem {
+		attachACUMemCaller(req, info.TokenKey, userID, tokenID, requestID, timestamp, bodySHA)
+		if req.Header.Get(acuMemCallerHeader) != "" {
+			forwardACUMemContinuity(req, c)
+		}
+	}
 	return nil
 }
 
@@ -754,6 +760,11 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	} else {
 		client = service.GetHttpClient()
+	}
+	if req.Header.Get(acuMemCallerHeader) != "" {
+		privateClient := *client
+		privateClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &privateClient
 	}
 	if _, acuMem := model.VerifiedACUMemCall(c); acuMem {
 		privateClient := *client
