@@ -64,6 +64,7 @@ export type PricingModel = {
     }>
   }
   reference?: PricingReference
+  official_reference?: PricingReference
   acu_role?: string
   acu_protocol?: string
   acu_tool_call?: boolean

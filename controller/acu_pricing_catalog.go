@@ -94,6 +94,7 @@ type acuPricingResponse struct {
 	Payable                                *acuCatalogPayable            `json:"payable"`
 	PayableByProtocol                      map[string]*acuCatalogPayable `json:"payableByProtocol"`
 	Reference                              *acuCatalogReference          `json:"reference"`
+	OfficialReference                      *acuCatalogReference          `json:"officialReference"`
 	CostCurrency                           string                        `json:"costCurrency"`
 	CostSemantics                          string                        `json:"costSemantics"`
 	EffectiveCostStatus                    string                        `json:"effectiveCostStatus"`
@@ -299,6 +300,7 @@ func overlayACUPricing(catalog *acuPricingCatalog, current []model.Pricing) []mo
 			item.PayableByProtocol[protocol] = payable.public()
 		}
 		item.Reference = source.Reference.public()
+		item.OfficialReference = source.OfficialReference.public()
 		item.PriceCurrency = source.CostCurrency
 		item.PriceSemantics = source.CostSemantics
 		item.ACUEffectiveCostStatus = source.EffectiveCostStatus

@@ -20,6 +20,7 @@ type ModelTotal = {
   matchedCny: string
   referenceCny: string
   incomplete: number
+  configuredEmbedding?: boolean
 }
 
 type Calibration = {
@@ -149,7 +150,7 @@ export function ACUSupplierDetail(props: {
                       'Matched cost divided by official API reference cost'
                     )}
                   >
-                    {t('Average vs. official API')}
+                    {t('Official API cost multiplier')}
                   </th>
                 </tr>
               </thead>
@@ -158,10 +159,17 @@ export function ACUSupplierDetail(props: {
                   <tr key={row.model} className='tabular-nums'>
                     <th scope='row' className='max-w-52 font-medium break-all'>
                       {row.model || t('Model not recorded')}
+                      {row.configuredEmbedding && (
+                        <div className='text-muted-foreground text-xs'>
+                          {t('Embeddings')}
+                        </div>
+                      )}
                     </th>
-                    <td>{cash(row.chargeCny)}</td>
                     <td>
-                      {cash(row.costCny)}
+                      {row.configuredEmbedding ? '—' : cash(row.chargeCny)}
+                    </td>
+                    <td>
+                      {row.configuredEmbedding ? '—' : cash(row.costCny)}
                       {Number(row.estimatedCny) !== 0 && (
                         <div className='text-muted-foreground text-xs'>
                           {t('Estimated')}: {cash(row.estimatedCny)}
@@ -175,7 +183,13 @@ export function ACUSupplierDetail(props: {
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td
+                      title={
+                        Number(row.referenceCny) > 0
+                          ? undefined
+                          : t('No matching official API price records')
+                      }
+                    >
                       {Number(row.referenceCny) > 0
                         ? `${(Number(row.matchedCny) / Number(row.referenceCny)).toFixed(4)}×`
                         : '—'}

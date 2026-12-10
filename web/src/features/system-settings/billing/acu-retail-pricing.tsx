@@ -5,6 +5,10 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { getPricing } from '@/features/pricing/api'
+import { isFixedEmbeddingPrice } from '@/features/pricing/lib/model-helpers'
+import { formatACUCNY } from '@/features/pricing/lib/price'
+import { relativePricingMultiplier } from '@/features/pricing/lib/pricing-comparison'
 import { api } from '@/lib/api'
 
 import {
@@ -71,6 +75,11 @@ export function ACURetailPricing() {
       ),
   })
   const { history, media, ranks } = useRetailCostReports(days)
+  const catalog = useQuery({ queryKey: ['pricing'], queryFn: getPricing })
+  const published = new Map(
+    (catalog.data?.data ?? []).map((row) => [row.model_name, row])
+  )
+  const detailQuote = published.get(details ?? '')
   const rowsByModel = useMemo(
     () =>
       groupByModel([
@@ -157,6 +166,11 @@ export function ACURetailPricing() {
   }
   for (const id of profilesByModel.keys()) {
     if (!allModels.has(id)) allModels.set(id, null)
+  }
+  for (const row of published.values()) {
+    if (isFixedEmbeddingPrice(row) && !allModels.has(row.model_name)) {
+      allModels.set(row.model_name, null)
+    }
   }
   return (
     <section className='min-w-0 space-y-4'>
@@ -321,6 +335,7 @@ export function ACURetailPricing() {
                 t('Suggested multiplier from historical costs'),
                 t('Top profiles by protocol'),
                 t('Fixed settlement multiplier'),
+                t('Relative to official price'),
                 t('Details'),
               ].map((label) => (
                 <th className='px-2 py-3 font-medium' key={label}>
@@ -337,13 +352,31 @@ export function ACURetailPricing() {
                 return null
               }
               const rows = rowsByModel.get(id) ?? []
+              const quote = published.get(id)
+              const embedding = quote && isFixedEmbeddingPrice(quote)
+              const officialRatio =
+                quote?.official_reference &&
+                relativePricingMultiplier(
+                  quote.payable,
+                  quote.official_reference,
+                  20_000,
+                  embedding ? 0 : 2_000
+                )
               const totals = paidCostTotals(rows)
               const leaders = (profilesByModel.get(id) ?? []).filter(
                 (profile) => profile.rank === 1
               )
               return (
                 <tr key={id} className='border-b'>
-                  <th className='px-2 py-2 font-medium'>{id}</th>
+                  <th className='px-2 py-2 font-medium'>
+                    {id}
+                    {embedding && quote?.payable && (
+                      <div className='text-muted-foreground text-xs'>
+                        {t('Embeddings')} · {t('Input')}{' '}
+                        {formatACUCNY(quote.payable.input_cny_per_million)} / 1M
+                      </div>
+                    )}
+                  </th>
                   <td className='px-2 py-2 tabular-nums'>
                     {rows.length ? totals.calls : '—'}
                   </td>
@@ -395,6 +428,9 @@ export function ACURetailPricing() {
                       model?.multiplier || '—'
                     )}
                   </td>
+                  <td className='px-2 py-2 tabular-nums'>
+                    {costMultiplier(officialRatio)}
+                  </td>
                   <td className='px-2 py-2'>
                     <Button
                       size='sm'
@@ -413,6 +449,11 @@ export function ACURetailPricing() {
       </div>
       <RetailProfileDetails
         modelId={details}
+        embeddingInputCny={
+          detailQuote && isFixedEmbeddingPrice(detailQuote)
+            ? detailQuote.payable?.input_cny_per_million
+            : undefined
+        }
         days={days}
         profiles={profilesByModel.get(details ?? '') ?? []}
         rows={rowsByModel.get(details ?? '') ?? []}

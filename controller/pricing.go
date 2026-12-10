@@ -112,23 +112,25 @@ func GetPricing(c *gin.Context) {
 	if c.Query("view") == "runtime" {
 		// The desktop table does not need quality curves or per-protocol duplicates.
 		type runtimePrice struct {
-			ModelName      string                  `json:"model_name"`
-			DisplayName    string                  `json:"display_name,omitempty"`
-			Payable        *model.PricingPayable   `json:"payable,omitempty"`
-			Reference      *model.PricingReference `json:"reference,omitempty"`
-			PricingVersion string                  `json:"pricing_version,omitempty"`
-			Media          *runtimeMediaPricing    `json:"media_pricing,omitempty"`
-			Endpoints      []constant.EndpointType `json:"supported_endpoint_types,omitempty"`
+			ModelName         string                  `json:"model_name"`
+			DisplayName       string                  `json:"display_name,omitempty"`
+			Payable           *model.PricingPayable   `json:"payable,omitempty"`
+			Reference         *model.PricingReference `json:"reference,omitempty"`
+			OfficialReference *model.PricingReference `json:"official_reference,omitempty"`
+			PricingVersion    string                  `json:"pricing_version,omitempty"`
+			Media             *runtimeMediaPricing    `json:"media_pricing,omitempty"`
+			Endpoints         []constant.EndpointType `json:"supported_endpoint_types,omitempty"`
 		}
 		rows := make([]runtimePrice, 0, len(pricing))
 		for _, item := range pricing {
 			row := runtimePrice{
-				ModelName:      item.ModelName,
-				DisplayName:    item.DisplayName,
-				Payable:        item.Payable,
-				Reference:      item.Reference,
-				PricingVersion: item.PricingVersion,
-				Media:          runtimeMediaPrice(item, usableGroup, groupRatio),
+				ModelName:         item.ModelName,
+				DisplayName:       item.DisplayName,
+				Payable:           item.Payable,
+				Reference:         item.Reference,
+				OfficialReference: item.OfficialReference,
+				PricingVersion:    item.PricingVersion,
+				Media:             runtimeMediaPrice(item, usableGroup, groupRatio),
 			}
 			if isEmbeddingPricing(item) {
 				row.Endpoints = item.SupportedEndpointTypes

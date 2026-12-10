@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/shopspring/decimal"
 	"golang.org/x/sync/errgroup"
@@ -28,13 +30,14 @@ type supplierInventory struct {
 }
 
 type supplierModelTotal struct {
-	Model      string          `json:"model"`
-	Charge     decimal.Decimal `json:"chargeCny"`
-	Cost       decimal.Decimal `json:"costCny"`
-	Estimated  decimal.Decimal `json:"estimatedCny"`
-	Matched    decimal.Decimal `json:"matchedCny"`
-	Reference  decimal.Decimal `json:"referenceCny"`
-	Incomplete int64           `json:"incomplete"`
+	Model               string          `json:"model"`
+	Charge              decimal.Decimal `json:"chargeCny"`
+	Cost                decimal.Decimal `json:"costCny"`
+	Estimated           decimal.Decimal `json:"estimatedCny"`
+	Matched             decimal.Decimal `json:"matchedCny"`
+	Reference           decimal.Decimal `json:"referenceCny"`
+	Incomplete          int64           `json:"incomplete"`
+	ConfiguredEmbedding bool            `json:"configuredEmbedding,omitempty"`
 }
 
 func ACUSupplierCalibrations(ctx context.Context, wallet, before string) (any, error) {
@@ -65,10 +68,71 @@ func ACUSupplierModelDetails(ctx context.Context, wallet string, days int, since
 			if !since.IsZero() && !since.Before(until) {
 				return []supplierModelTotal{}, nil
 			}
-			return supplierReport(ctx, inventory, wallet, days, since, until, true)
+			rows, err := supplierReport(ctx, inventory, wallet, days, since, until, true)
+			if err != nil {
+				return nil, err
+			}
+			return includeSupplierEmbeddings(ctx, inventory, wallet, rows)
 		}
 	}
 	return nil, fmt.Errorf("unknown supplier wallet")
+}
+
+func includeSupplierEmbeddings(ctx context.Context, inventory supplierInventory, wallet string, rows []supplierModelTotal) ([]supplierModelTotal, error) {
+	owners := make(map[string]string)
+	for _, channel := range inventory.Channels {
+		for _, endpoint := range channel.Endpoints {
+			if owner, found := owners[endpoint]; found && owner != channel.WalletID {
+				owners[endpoint] = ""
+			} else {
+				owners[endpoint] = channel.WalletID
+			}
+		}
+	}
+	names := make([]string, 0)
+	for _, price := range model.GetPricing() {
+		if slices.Equal(price.SupportedEndpointTypes, []constant.EndpointType{constant.EndpointTypeEmbeddings}) {
+			names = append(names, price.ModelName)
+		}
+	}
+	if len(names) == 0 {
+		return rows, nil
+	}
+	var abilities []struct {
+		Name    string
+		BaseURL *string
+		Type    int
+	}
+	if err := model.DB.WithContext(ctx).Table("abilities").
+		Select("DISTINCT abilities.model AS name, channels.base_url, channels.type").
+		Joins("JOIN channels ON abilities.channel_id = channels.id").
+		Where("abilities.enabled = ? AND channels.status = ? AND abilities.model IN ?", true, common.ChannelStatusEnabled, names).
+		Scan(&abilities).Error; err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		seen[row.Model] = true
+	}
+	var configured []string
+	for _, ability := range abilities {
+		channel := model.Channel{Type: ability.Type, BaseURL: ability.BaseURL}
+		base := channel.GetBaseURL()
+		if base == "" {
+			base = constant.ChannelBaseURLs[ability.Type]
+		}
+		endpoint, err := url.Parse(base)
+		if err != nil || endpoint.Host == "" || owners[endpoint.Scheme+"://"+endpoint.Host] != wallet || seen[ability.Name] {
+			continue
+		}
+		seen[ability.Name] = true
+		configured = append(configured, ability.Name)
+	}
+	sort.Strings(configured)
+	for _, name := range configured {
+		rows = append(rows, supplierModelTotal{Model: name, ConfiguredEmbedding: true})
+	}
+	return rows, nil
 }
 
 func snapshotSupplierCalibration(ctx context.Context, input map[string]any) error {

@@ -3,6 +3,8 @@
     "Rename channel": "Rename channel",
     "Masked API key": "Masked API key",
     "Official API cost multiplier after changes": "Official API cost multiplier after changes",
+    "Official API cost multiplier": "Supplier cost vs. official API price",
+    "No matching official API price records": "No matching official API price records",
     "Profile cost comparison": "Profile cost comparison",
     "Probe now": "Probe now",
     "Disable this Profile from global routing?": "Disable this Profile from global routing?",

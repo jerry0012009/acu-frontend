@@ -33,14 +33,16 @@ export function ACUPriceSummary(props: {
     relativeLabel = t('Relative to platform reference')
   }
   if (price?.model_multiplier) {
-    const reference = props.model.reference
+    const official = props.model.official_reference
+    const reference = official ?? props.model.reference
     const fixed = formatMultiplier(price.retail_model_multiplier)
     const comparable =
-      !fixed &&
       reference &&
-      (reference.source_type === 'official' ||
-        reference.source_type === 'openrouter' ||
-        reference.original_currency === 'USD')
+      (official ||
+        (!fixed &&
+          (reference.source_type === 'official' ||
+            reference.source_type === 'openrouter' ||
+            reference.original_currency === 'USD')))
     const input = comparable
       ? relativePricingMultiplier(price, reference, 1, 0)
       : undefined
@@ -49,18 +51,18 @@ export function ACUPriceSummary(props: {
       : undefined
     const uniform =
       input != null && output != null && Math.abs(input - output) < 1e-10
+    let label = `${t('Fixed retail price')} · ${relativeLabel}`
+    if (official) label = t('Relative to official price')
+    else if (fixed) label = t('Fixed settlement multiplier')
+    const multiplier = uniform ? formatMultiplier(input) : undefined
     return (
       <div className='space-y-1'>
-        <div className='text-muted-foreground text-xs'>
-          {fixed
-            ? t('Fixed settlement multiplier')
-            : `${t('Fixed retail price')} · ${relativeLabel}`}
-        </div>
+        <div className='text-muted-foreground text-xs'>{label}</div>
         <strong
           className='font-mono text-2xl font-semibold tabular-nums'
           aria-label={t('Price multiplier')}
         >
-          {fixed ?? (uniform ? formatMultiplier(input) : '-')}
+          {(official ? multiplier : (fixed ?? multiplier)) ?? '—'}
         </strong>
         {!uniform && comparable && (
           <div className='text-sm tabular-nums'>
@@ -80,6 +82,11 @@ export function ACUPriceSummary(props: {
           )}
         </div>
         <div className='text-muted-foreground text-xs'>
+          {official && fixed && (
+            <>
+              {t('Fixed settlement multiplier')} {fixed} ·{' '}
+            </>
+          )}
           {price.price_version}
         </div>
       </div>

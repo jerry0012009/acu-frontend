@@ -49,6 +49,19 @@ test('retail pricing keeps the new settlement version visible alongside unchange
     })
     client.setQueryData(['acu-retail-media-costs', 7], { rows: [] })
     client.setQueryData(['acu-retail-profile-ranks'], { profiles: [] })
+    client.setQueryData(['pricing'], {
+      data: [
+        {
+          model_name: 'text-embedding-3-small',
+          supported_endpoint_types: ['embeddings'],
+          quota_type: 0,
+          input_price_per_million: 0.01,
+          price_semantics: 'fixed_input_token_price',
+          payable: { input_cny_per_million: 0.0674 },
+          official_reference: { input_cny_per_million: 0.1348 },
+        },
+      ],
+    })
     dom.document.body.innerHTML = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={client}>
@@ -65,7 +78,12 @@ test('retail pricing keeps the new settlement version visible alongside unchange
     assert.ok(fixedColumn >= 0)
     assert.ok(suggestedColumn >= 0)
 
-    const [pro, control] = dom.document.querySelectorAll('tbody tr')
+    const [pro, control, embedding] = dom.document.querySelectorAll('tbody tr')
+    assert.match(
+      embedding.textContent ?? '',
+      /text-embedding-3-small.*¥0\.0674/
+    )
+    assert.match(embedding.textContent ?? '', /×0\.5000/)
     assert.equal(pro.children[fixedColumn].textContent, '0.45')
     assert.equal(pro.children[suggestedColumn].textContent, '×2.500')
     assert.match(pro.textContent ?? '', /627¥1\.53¥41\.14/)
