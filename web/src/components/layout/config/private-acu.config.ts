@@ -40,6 +40,12 @@ function getPrivateACUNavGroups(t: TFunction): NavGroup[] {
           icon: ListChecks,
         },
         {
+          title: t('ACU Memory Records'),
+          url: '/private-acu/acu-mem',
+          icon: BookOpen,
+          requiredRole: ROLE.SUPER_ADMIN,
+        },
+        {
           title: t('Advisor'),
           url: '/private-acu/advisor',
           icon: Bell,

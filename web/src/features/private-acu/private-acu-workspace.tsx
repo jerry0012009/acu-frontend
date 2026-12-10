@@ -46,6 +46,7 @@ import { PromptExamples } from '@/features/private-acu/prompt-examples'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { AdminMemoryBrowser } from './admin-memory-browser'
 import {
   preferenceDisplayText,
   preferenceDocumentLabel,
@@ -61,6 +62,7 @@ export type PrivateACUSection =
   | 'learning-runs'
   | 'advisor'
   | 'prompts'
+  | 'acu-mem'
 
 type LearningFlowStep = {
   label: string
@@ -1438,6 +1440,7 @@ export function PrivateACUWorkspace(props: {
     'learning-runs': t('Learning runs'),
     advisor: t('Advisor'),
     prompts: t('Prompts'),
+    'acu-mem': t('ACU Memory Records'),
   }
 
   let content: React.ReactNode
@@ -1483,6 +1486,8 @@ export function PrivateACUWorkspace(props: {
     )
   } else if (props.section === 'advisor') {
     content = <PrivateACUAdvisor advisorId={props.advisorId} />
+  } else if (props.section === 'acu-mem') {
+    content = <AdminMemoryBrowser key={userId} />
   } else {
     content = isAdmin ? <PrivateACUAdmin view='prompts' /> : <MemberFilmPage />
   }

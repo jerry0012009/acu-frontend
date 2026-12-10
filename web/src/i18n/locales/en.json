@@ -6744,5 +6744,12 @@
   "{{saved}} saved; {{failed}} failed. Review and retry.": "{{saved}} saved; {{failed}} failed. Review and retry.",
   "{{count}} Profiles updated": "{{count}} Profiles updated",
   "Private ACU Advisor": "Private ACU Advisor",
-  "View audit details": "View audit details"
+  "View audit details": "View audit details",
+  "ACU Memory Records": "ACU Memory Records",
+  "Find user by": "Find user by",
+  "Exact username": "Exact username",
+  "View memory": "View memory",
+  "Enter a valid user ID.": "Enter a valid user ID.",
+  "Enter an exact username.": "Enter an exact username.",
+  "Could not load this account. Check the user ID or username.": "Could not load this account. Check the user ID or username."
 }
