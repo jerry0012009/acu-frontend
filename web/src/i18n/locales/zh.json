@@ -6954,5 +6954,12 @@
   "Documents without reusable preferences": "未形成可复用偏好的文档",
   "Preference domains": "偏好领域",
   "Private ACU Advisor": "Private ACU 参考建议",
-  "View audit details": "查看审计详情"
+  "View audit details": "查看审计详情",
+  "ACU Memory Records": "ACU 记忆记录",
+  "Find user by": "用户查询方式",
+  "Exact username": "完整用户名",
+  "View memory": "查看记忆",
+  "Enter a valid user ID.": "请输入有效的用户 ID。",
+  "Enter an exact username.": "请输入完整用户名。",
+  "Could not load this account. Check the user ID or username.": "无法加载此账户，请检查用户 ID 或用户名。"
 }

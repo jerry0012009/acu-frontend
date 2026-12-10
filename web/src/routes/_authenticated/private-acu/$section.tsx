@@ -15,6 +15,7 @@ const sections = [
   'learning-runs',
   'advisor',
   'prompts',
+  'acu-mem',
 ] as const
 
 const privateACUSearchSchema = z.object({
@@ -32,7 +33,10 @@ export const Route = createFileRoute('/_authenticated/private-acu/$section')({
       })
     }
     const role = useAuthStore.getState().auth.user?.role ?? ROLE.GUEST
-    if (role < ROLE.ADMIN && params.section === 'prompts') {
+    if (
+      (role < ROLE.ADMIN && params.section === 'prompts') ||
+      (role !== ROLE.SUPER_ADMIN && params.section === 'acu-mem')
+    ) {
       throw redirect({
         to: '/private-acu/$section',
         params: { section: 'overview' },

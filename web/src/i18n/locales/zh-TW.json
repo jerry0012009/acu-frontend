@@ -6188,5 +6188,12 @@
   "China": "大陸",
   "Global": "海外",
   "Close filters": "收起篩選",
-  "Search and filters": "搜尋與篩選"
+  "Search and filters": "搜尋與篩選",
+  "ACU Memory Records": "ACU 記憶記錄",
+  "Find user by": "使用者查詢方式",
+  "Exact username": "完整使用者名稱",
+  "View memory": "查看記憶",
+  "Enter a valid user ID.": "請輸入有效的使用者 ID。",
+  "Enter an exact username.": "請輸入完整的使用者名稱。",
+  "Could not load this account. Check the user ID or username.": "無法載入此帳戶，請檢查使用者 ID 或名稱。"
 }

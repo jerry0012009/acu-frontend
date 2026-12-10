@@ -49,6 +49,10 @@ type Wiki = {
   total: number
 }
 
+export type WikiAccountLookup = { user_id: string } | { username: string }
+
+type AdminWiki = { user: { id: number; username: string }; memory: Wiki }
+
 export function PreferenceWikiSwitch({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
   const userId = useAuthStore((s) => s.auth.user?.id)
@@ -83,7 +87,10 @@ export function PreferenceWikiSwitch({ children }: { children: ReactNode }) {
   )
 }
 
-export function PreferenceWiki({ userId }: { userId?: number }) {
+export function PreferenceWiki(props: {
+  userId?: number
+  account?: WikiAccountLookup
+}) {
   const { t } = useTranslation()
   const [project, setProject] = useState('')
   const [kind, setKind] = useState<Kind>('semantic')
@@ -95,35 +102,63 @@ export function PreferenceWiki({ userId }: { userId?: number }) {
   const query = useQuery({
     queryKey: [
       'acu-preference-wiki',
-      userId,
+      props.userId,
+      props.account,
       project,
       kind,
       search,
       offset,
       linked,
     ],
-    enabled: Boolean(userId),
+    enabled: Boolean(props.userId),
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: props.account ? undefined : keepPreviousData,
     gcTime: 0,
     queryFn: async ({ signal }) => {
+      const params = {
+        project: project || undefined,
+        kind,
+        q: search || undefined,
+        offset,
+        entry: linked || undefined,
+      }
+      if (props.account) {
+        const response = await api.get<{ success: boolean; data: AdminWiki }>(
+          '/api/acu/private/admin/memory',
+          {
+            signal,
+            skipErrorHandler: true,
+            disableDuplicate: true,
+            params: { ...params, ...props.account },
+          }
+        )
+        const data = response.data.data
+        if (
+          !response.data.success ||
+          data?.memory?.version !== 1 ||
+          !data.user?.id
+        ) {
+          throw new Error('Invalid acu-mem response')
+        }
+        return data
+      }
       const response = await api.get<{ success: boolean; data: Wiki }>(
         '/api/user/self/acu-preference-wiki',
         {
           signal,
           skipErrorHandler: true,
           disableDuplicate: true,
-          params: { project, kind, q: search, offset, entry: linked },
+          params,
         }
       )
       const data = response.data.data
       if (!response.data.success || data?.version !== 1) {
         throw new Error('Invalid preference wiki response')
       }
-      return data
+      return { memory: data }
     },
   })
-  const data = query.data
+  const data = query.data?.memory
   const currentData = query.isPlaceholderData ? undefined : data
   const current =
     currentData?.items?.find((entry) => entry.id === selected) ??
@@ -141,7 +176,11 @@ export function PreferenceWiki({ userId }: { userId?: number }) {
   } else if (query.isError) {
     articleContent = (
       <div role='alert' className='space-y-2'>
-        <p>{t('Could not load this preference view.')}</p>
+        <p>
+          {props.account
+            ? t('Could not load this account. Check the user ID or username.')
+            : t('Could not load this preference view.')}
+        </p>
         <Button variant='outline' onClick={() => void query.refetch()}>
           {t('Retry')}
         </Button>
@@ -225,6 +264,14 @@ export function PreferenceWiki({ userId }: { userId?: number }) {
   }
   return (
     <div className='min-w-0 space-y-4'>
+      {props.account &&
+        query.data &&
+        !query.isError &&
+        'user' in query.data && (
+          <p role='status' className='text-sm font-medium break-words'>
+            {query.data.user.username} (#{query.data.user.id})
+          </p>
+        )}
       <div className='flex flex-wrap items-end gap-3'>
         <label className='min-w-0 space-y-1 text-sm font-medium'>
           <span className='block'>{t('Project')}</span>

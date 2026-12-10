@@ -34,6 +34,7 @@ const { I18nextProvider } = await import('react-i18next')
 const { api } = await import('@/lib/api')
 const { useAuthStore } = await import('@/stores/auth-store')
 const { PreferenceWikiSwitch } = await import('../preference-wiki')
+const { AdminMemoryBrowser } = await import('../admin-memory-browser')
 
 test('the default view reads no Wiki and the new view opens real cross-section links and empty sections', async () => {
   const i18n = createInstance()
@@ -133,6 +134,122 @@ test('the default view reads no Wiki and the new view opens real cross-section l
     )
     await click('Default view')
     assert.match(container.textContent ?? '', /Existing preferences/)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+    api.defaults.adapter = originalAdapter
+    auth.reset()
+    container.remove()
+  }
+})
+
+test('root switches between exact username and ID without retaining the previous memory', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
+  const client = new QueryClient()
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const auth = useAuthStore.getState().auth
+  const originalAdapter = api.defaults.adapter
+  const lookups: object[] = []
+  api.defaults.adapter = async (request) => {
+    assert.equal(request.url, '/api/acu/private/admin/memory')
+    assert.equal(request.params.entry, undefined)
+    const { username, user_id } = request.params
+    lookups.push(username ? { username } : { user_id })
+    const name = username ?? 'second'
+    return {
+      config: request,
+      headers: {},
+      status: 200,
+      statusText: 'OK',
+      data: {
+        success: true,
+        data: {
+          user: { id: username ? 12 : 34, username: name },
+          memory: {
+            version: 1,
+            available: true,
+            project: 'router',
+            projects: ['router'],
+            counts: { semantic: 1, procedural: 0, episodic: 0 },
+            items: [
+              {
+                id: '1',
+                title: 'Memory',
+                text: `${name} record`,
+                tags: [],
+                related: [],
+              },
+            ],
+            limit: 20,
+            total: 1,
+          },
+        },
+      },
+    }
+  }
+  const changeText = async (text: string) => {
+    const field = container.querySelector('input')
+    assert.ok(field)
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )?.set
+      setter?.call(field, text)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const submit = async () => {
+    await act(async () => container.querySelector('button')?.click())
+    await act(async () => browser.happyDOM.waitUntilComplete())
+  }
+  try {
+    auth.setUser({ id: 1, username: 'operator', role: 10 })
+    await act(async () =>
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={client}>
+            <AdminMemoryBrowser />
+          </QueryClientProvider>
+        </I18nextProvider>
+      )
+    )
+    assert.equal(container.querySelector('form'), null)
+    assert.deepEqual(lookups, [])
+    await act(async () =>
+      auth.setUser({ id: 1, username: 'operator', role: 100 })
+    )
+    await changeText('first')
+    await submit()
+    assert.match(container.textContent ?? '', /first \(#12\)/)
+    assert.match(
+      container.querySelector('article')?.textContent ?? '',
+      /first record/
+    )
+    await act(async () => {
+      const mode = container.querySelector('select')
+      assert.ok(mode)
+      mode.value = 'id'
+      mode.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    assert.equal(container.querySelector('article'), null)
+    await changeText('0')
+    await submit()
+    assert.match(
+      container.querySelector('[role="alert"]')?.textContent ?? '',
+      /valid user ID/
+    )
+    await changeText('34')
+    await submit()
+    assert.match(container.textContent ?? '', /second \(#34\)/)
+    assert.match(
+      container.querySelector('article')?.textContent ?? '',
+      /second record/
+    )
+    assert.deepEqual(lookups, [{ username: 'first' }, { user_id: '34' }])
   } finally {
     await act(async () => root.unmount())
     client.clear()
