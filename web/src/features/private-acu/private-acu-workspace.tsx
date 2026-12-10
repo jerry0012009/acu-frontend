@@ -51,6 +51,7 @@ import {
   preferenceDocumentLabel,
 } from './preference-display'
 import { PreferenceStarfish } from './preference-starfish'
+import { PreferenceWikiSwitch } from './preference-wiki'
 import { TeamPreferences, TeamSpaceLinks } from './team-preferences'
 
 export type PrivateACUSection =
@@ -1427,6 +1428,7 @@ export function PrivateACUWorkspace(props: {
   advisorId?: string
 }) {
   const { t } = useTranslation()
+  const userId = useAuthStore((state) => state.auth.user?.id)
   const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const isAdmin = role >= ROLE.ADMIN
   const titleBySection: Record<PrivateACUSection, string> = {
@@ -1443,7 +1445,9 @@ export function PrivateACUWorkspace(props: {
     content = (
       <div className='space-y-6'>
         <TeamSpaceLinks />
-        <PreferenceStarfish />
+        <PreferenceWikiSwitch key={userId}>
+          <PreferenceStarfish />
+        </PreferenceWikiSwitch>
         {isAdmin ? <OverviewPage isAdmin /> : <PrivateACUUserOverview />}
       </div>
     )
