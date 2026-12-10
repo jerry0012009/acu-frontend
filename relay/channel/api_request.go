@@ -572,7 +572,9 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
 	}
-	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
+	if info.ACUMemEmbeddingTiming == nil {
+		logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
+	}
 	var acuBody []byte
 	if info != nil && info.IsACUChannel {
 		if requestBody != nil {
@@ -802,8 +804,20 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
+	timing := info.ACUMemEmbeddingTiming
+	var dispatchStarted time.Time
+	if timing != nil {
+		req = req.WithContext(timing.Trace(req.Context()))
+		dispatchStarted = time.Now()
+	}
 	resp, err := client.Do(req)
+	if timing != nil {
+		timing.ObserveHTTP(time.Since(dispatchStarted))
+	}
 	if err != nil {
+		if timing != nil {
+			return nil, types.NewError(errors.New("upstream error: do request failed"), types.ErrorCodeDoRequestFailed)
+		}
 		logger.LogError(c, "do request failed: "+err.Error())
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}

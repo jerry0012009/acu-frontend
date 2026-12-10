@@ -86,6 +86,8 @@ type TokenCountMeta struct {
 }
 
 type RelayInfo struct {
+	ACUMemEmbeddingTiming *ACUMemEmbeddingTiming
+
 	TokenId        int
 	TokenKey       string
 	TokenGroup     string

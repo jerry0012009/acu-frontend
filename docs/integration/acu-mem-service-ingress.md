@@ -43,6 +43,12 @@ If PlugMem loses the response, look up the original key. Resume from a checkpoin
 
 Durable jobs need scoped, short-lived, revocable New API delegation that preserves the caller's token binding and limits authority by service, operation, fixed model and budget. A queued job can retain its scoped grant reference, call keys and authorized checkpoints. Deploy that model before enabling post-request inference. The current PlugMem reference uses live request context and has no durable delegated inference queue.
 
+## Embedding timing
+
+Claimed embeddings add one internal `acu_mem_embedding_timing` log line correlated by the Console request ID. It records the selected channel ID, whether the HTTP connection was new or reused, and durations in milliseconds for acquiring the connection, waiting from request write to the first response byte, the HTTP call until headers or a transport error, reading the body, and the settlement call. `-1` means a phase was not observed. Receipts, settlement, channel selection and retry policy are unchanged. The timing line contains no URL, query, payload, credentials or caller identity.
+
+`http_headers_ms=-1` means Console did not start the HTTP call. `request_written=true first_byte_seen=false` means the transport reported writing the request but observed no response bytes; it does not prove that the upstream did not process the request. `settlement_ms=-1` means settlement was not attempted. A settlement duration only measures the attempt; the existing receipt remains authoritative for whether it committed.
+
 ## Production acceptance
 
 Before enablement, integrate the PlugMem service credential and stable call keys, deploy a Router that verifies v8 and enforces all four policies, establish the private ingress transport, and provision the fixed chat and embedding channels, group access and pricing. The additive `acu_mem_calls` migration must be applied to the shared primary DB before enabling the ingress. Verify the live DB and log backends, least-privilege caller access, and response-loss reconciliation in acceptance before authorizing paid traffic. The operational choices are which fixed models to provision, which private peer or local transport to use, and whether the receipt-only recovery boundary is acceptable for the initial release.

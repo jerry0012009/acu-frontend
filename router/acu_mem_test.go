@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -197,6 +198,102 @@ type lostEmbeddingResponse struct {
 }
 
 func (writer lostEmbeddingResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func captureEmbeddingTimingLines(t *testing.T) func() []string {
+	t.Helper()
+	output := new(bytes.Buffer)
+	common.LogWriterMu.Lock()
+	previousWriter := gin.DefaultWriter
+	gin.DefaultWriter = output
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = previousWriter
+		common.LogWriterMu.Unlock()
+	})
+	return func() []string {
+		common.LogWriterMu.Lock()
+		defer common.LogWriterMu.Unlock()
+		var timingLines []string
+		for _, line := range strings.Split(output.String(), "\n") {
+			if strings.Contains(line, "acu_mem_embedding_timing") {
+				timingLines = append(timingLines, line)
+			}
+		}
+		return timingLines
+	}
+}
+
+func TestACUMemEmbeddingTimingKeepsReceiptAndSecretsPrivate(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	const reply = `{"object":"list","data":[{"index":0,"embedding":[0.12345,0.23456]}],"model":"provider-embedding-actual","usage":{"prompt_tokens":7,"total_tokens":7}}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		upstreamCalls.Add(1)
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, reply)
+	}))
+	t.Cleanup(upstream.Close)
+	engine, db := setupACUMemRelay(t, upstream.URL)
+	timingLines := captureEmbeddingTimingLines(t)
+	const input = `{"model":"text-embedding-3-small","input":"private-synthetic-input"}`
+	postPath := middleware.ACUMemIngressPrefix + "/embeddings"
+	response := memServe(engine, memRequest(http.MethodPost, postPath, memCallerA, memKey(1), input))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.JSONEq(t, reply, response.Body.String())
+	replayed := memServe(engine, memRequest(http.MethodPost, postPath, memCallerA, memKey(1), input))
+	require.Equal(t, http.StatusConflict, replayed.Code)
+	assert.Contains(t, replayed.Body.String(), `"state":"completed"`)
+	assert.Equal(t, int32(1), upstreamCalls.Load())
+	ordinary := memServe(engine, memRequest(http.MethodPost, "/v1/embeddings", memCallerB, "", input))
+	require.Equal(t, http.StatusOK, ordinary.Code, ordinary.Body.String())
+	assert.Equal(t, int32(2), upstreamCalls.Load())
+	var settled int64
+	require.NoError(t, db.Model(&model.Log{}).Where("request_id = ? AND type = ?", response.Header().Get(common.RequestIdKey), model.LogTypeConsume).Count(&settled).Error)
+	assert.EqualValues(t, 1, settled)
+	lines := timingLines()
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], response.Header().Get(common.RequestIdKey))
+	assert.Regexp(t, `acu_mem_embedding_timing channel_id=\d+ connection=(new|reused) connection_acquire_ms=\d+ request_written=true first_byte_seen=true wait_first_byte_ms=\d+ http_headers_ms=\d+ read_body_ms=\d+ settlement_ms=\d+`, lines[0])
+	for _, secret := range []string{upstream.URL, memCallerA, memServiceKey, memKey(1), "private-synthetic-input", "0.12345"} {
+		assert.NotContains(t, lines[0], secret)
+	}
+}
+
+func TestACUMemEmbeddingTimingOnUndispatchedAndLostUpstream(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		upstreamCalls.Add(1)
+		_, _ = io.Copy(io.Discard, request.Body)
+		conn, _, err := writer.(http.Hijacker).Hijack()
+		if assert.NoError(t, err) {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	engine, db := setupACUMemRelay(t, upstream.URL)
+	timingLines := captureEmbeddingTimingLines(t)
+	postPath := middleware.ACUMemIngressPrefix + "/embeddings"
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update("quota", 0).Error)
+	denied := memServe(engine, memRequest(http.MethodPost, postPath, memCallerA, memKey(1), memEmbedding))
+	require.Equal(t, http.StatusForbidden, denied.Code, denied.Body.String())
+	assert.Zero(t, upstreamCalls.Load())
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update("quota", memBank).Error)
+	failed := memServe(engine, memRequest(http.MethodPost, postPath, memCallerA, memKey(2), memEmbedding))
+	require.Equal(t, http.StatusInternalServerError, failed.Code, failed.Body.String())
+	assert.NotContains(t, failed.Body.String(), upstream.URL)
+	replay := memServe(engine, memRequest(http.MethodPost, postPath, memCallerA, memKey(2), memEmbedding))
+	require.Equal(t, http.StatusConflict, replay.Code)
+	assert.Contains(t, replay.Body.String(), `"state":"unknown"`)
+	assert.Equal(t, int32(1), upstreamCalls.Load())
+	var settled int64
+	require.NoError(t, db.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&settled).Error)
+	assert.Zero(t, settled)
+	lines := timingLines()
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], "connection=unavailable connection_acquire_ms=-1 request_written=false first_byte_seen=false wait_first_byte_ms=-1 http_headers_ms=-1 read_body_ms=-1 settlement_ms=-1")
+	assert.Regexp(t, `connection=(new|reused) connection_acquire_ms=\d+ request_written=true first_byte_seen=false wait_first_byte_ms=-1 http_headers_ms=\d+ read_body_ms=-1 settlement_ms=-1`, lines[1])
+	assert.NotContains(t, lines[1], upstream.URL)
+}
 
 func TestACUMemEmbeddingReceiptAndCallerBinding(t *testing.T) {
 	var upstreamCalls atomic.Int32

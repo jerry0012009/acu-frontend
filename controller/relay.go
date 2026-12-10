@@ -70,6 +70,12 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	requestId := c.GetString(common.RequestIdKey)
+	acuMemCall, acuMem := model.VerifiedACUMemCall(c)
+	var embeddingTiming *relaycommon.ACUMemEmbeddingTiming
+	if acuMem && acuMemCall.Endpoint == model.ACUMemEmbeddingEndpoint {
+		embeddingTiming = relaycommon.NewACUMemEmbeddingTiming()
+		defer func() { logger.LogInfo(c, embeddingTiming.LogMessage(acuMemCall.ChannelID)) }()
+	}
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
@@ -129,6 +135,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
 		return
 	}
+	relayInfo.ACUMemEmbeddingTiming = embeddingTiming
 	if relayFormat == types.RelayFormatSystemOne && !relayInfo.IsACUChannel {
 		newAPIError = types.NewErrorWithStatusCode(errors.New("System One requires an ACU native channel"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		return
@@ -172,7 +179,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
 
-	acuMemCall, acuMem := model.VerifiedACUMemCall(c)
 	if relayInfo.IsACUChannel {
 		if policyErr, exists := c.Get("acu_routing_policy_error"); exists {
 			newAPIError = types.NewError(policyErr.(error), types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest), types.ErrOptionWithSkipRetry())
