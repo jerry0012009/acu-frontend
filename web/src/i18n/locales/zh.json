@@ -28,6 +28,7 @@
     "Edit Profile costs": "编辑 Profile 成本",
     "Could not save Profile costs": "无法保存 Profile 成本",
     "Official API cost multiplier": "上游成本 · 相对厂商官价",
+    "Current supplier cost vs. official API price": "当前上游成本 · 相对厂商官价",
     "Inherited cost setting": "继承",
     "Profile override": "独立设置",
     "Profile upstream multiplier": "Profile 上游倍率",

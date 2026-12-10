@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Dialog } from '@/components/dialog'
 import { publicChannelAlias } from '@/features/acu/lib/public-channel-alias'
 import { api } from '@/lib/api'
+import { formatMultiplier } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -133,6 +134,14 @@ function ProfileContent(props: { target: Target }) {
         ? `${((100 * profile.successCount) / profile.requestCount).toFixed(1)}% (${profile.successCount}/${profile.requestCount})`
         : '—',
     ],
+    ...(root
+      ? [
+          [
+            t('Current supplier cost vs. official API price'),
+            formatMultiplier(profile?.supplierCostFactor, '×') ?? '—',
+          ],
+        ]
+      : []),
     [
       t('Supplier billing multiplier'),
       cost?.multiplier != null ? `×${cost.multiplier}` : '—',
