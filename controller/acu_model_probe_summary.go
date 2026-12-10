@@ -15,7 +15,6 @@ func GetACUModelProbeSummary(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "Model probe summary temporarily unavailable"})
 		return
 	}
-	delete(summary.Models, hiddenPublicPricingModel)
 	c.Header("Cache-Control", "private, max-age=60")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": summary})
 }

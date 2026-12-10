@@ -26,5 +26,5 @@ func TestGetACUModelProbeSummaryReturnsOnlyPublicTypedFields(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/pricing/model-probe-summary?profile=private", nil)
 	GetACUModelProbeSummary(c)
 	require.Equal(t, http.StatusOK, out.Code)
-	assert.JSONEq(t, `{"success":true,"data":{"generatedAt":123,"models":{"visible":{"buckets":"nnnnnngr","latencyMs":2000,"protocol":"responses"}}}}`, out.Body.String())
+	assert.JSONEq(t, `{"success":true,"data":{"generatedAt":123,"models":{"visible":{"buckets":"nnnnnngr","latencyMs":2000,"protocol":"responses"},"gemini-4-carbon":{"buckets":"gggggggg"}}}}`, out.Body.String())
 }

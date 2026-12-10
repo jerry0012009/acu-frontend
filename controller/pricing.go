@@ -14,8 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const hiddenPublicPricingModel = "gemini-4-carbon"
-
 func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string]string) []model.Pricing {
 	if len(pricing) == 0 {
 		return pricing
@@ -88,7 +86,7 @@ func GetPricing(c *gin.Context) {
 	visiblePricing := make([]model.Pricing, 0, len(pricing))
 	for _, item := range pricing {
 		id := item.ModelName
-		if id == hiddenPublicPricingModel || (scopeErr == nil && globalScope.ModelAccess[id] == service.ACUModelAccessDisabled) {
+		if scopeErr == nil && globalScope.ModelAccess[id] == service.ACUModelAccessDisabled {
 			continue
 		}
 		if !published[id] {
@@ -206,9 +204,6 @@ func GetACUSelectionCorridor(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if prices, ok := result["pricing"].(map[string]interface{}); ok {
-		delete(prices, hiddenPublicPricingModel)
-	}
 	c.JSON(200, gin.H{"success": true, "data": result})
 }
 
@@ -247,9 +242,6 @@ func GetACUTokenSelectionCorridor(c *gin.Context) {
 	if err := service.PublicACUPricingCorridor(result); err != nil {
 		common.ApiError(c, err)
 		return
-	}
-	if prices, ok := result["pricing"].(map[string]interface{}); ok {
-		delete(prices, hiddenPublicPricingModel)
 	}
 	c.JSON(200, gin.H{"success": true, "data": result, "token_id": token.Id, "routing_preference": policy.RoutingPreference})
 }
