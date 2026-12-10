@@ -285,7 +285,7 @@ export function ACUMonitorProfile(
           {props.showDiagnostics && (
             <div>
               <div className='text-muted-foreground'>
-                {t('Supplier cost factor')}
+                {t('Official API cost multiplier')}
               </div>
               <div className='mt-1 font-medium tabular-nums'>
                 {profile.supplierCostFactor == null
@@ -300,7 +300,7 @@ export function ACUMonitorProfile(
           )}
           <div>
             <div className='text-muted-foreground'>
-              {t('Relative to public reference')}
+              {t('Relative to official price')}
             </div>
             <div className='mt-1 font-medium tabular-nums'>
               {formatMultiplier(profile.effectivePriceMultiplier, '×') ??
@@ -455,7 +455,7 @@ export function ACUMonitorProfile(
                           : 'Disable this Profile from global routing?'
                       ),
                       `${t('Line')}: ${profile.channel}`,
-                      `${t('Supplier cost factor')}: ${profile.supplierCostFactor == null ? t('No price data') : formatMultiplier(profile.supplierCostFactor, '×')}`,
+                      `${t('Official API cost multiplier')}: ${profile.supplierCostFactor == null ? t('No price data') : formatMultiplier(profile.supplierCostFactor, '×')}`,
                       `${t('Note')}: ${profile.publicNote || t('No public note')}`,
                       `${t('Execution Profile ID')}: ${profile.executionProfileId}`,
                     ].join('\n')

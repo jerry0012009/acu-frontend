@@ -65,5 +65,13 @@ func setFixedEmbeddingPrice(item *model.Pricing, userGroup string, usableGroups 
 	item.PriceCurrency = "USD"
 	item.PriceSemantics = "fixed_input_token_price"
 	item.Payable = &model.PricingPayable{InputCNYPerMillion: minCNY, Status: "verified"}
+	if name == "text-embedding-3-small" {
+		fx := operation_setting.USDExchangeRate
+		item.OfficialReference = &model.PricingReference{
+			InputCNYPerMillion: 0.02 * fx,
+			SourceType:         "official", SourceName: "https://developers.openai.com/api/docs/pricing#embeddings",
+			ObservedAt: "2026-12-10", OriginalCurrency: "USD", FXCNYPerUSD: &fx,
+		}
+	}
 	return true
 }

@@ -171,31 +171,29 @@ export function relativePricingMultiplier(
 ): number | undefined {
   const current = contextPricingRates(payable, inputTokens)
   const official = contextPricingRates(reference, inputTokens)
-  if (
-    current?.output_cny_per_million == null ||
-    official?.output_cny_per_million == null
-  ) {
-    return undefined
-  }
+  if (!current || !official) return undefined
+  const currentOutput = outputTokens === 0 ? 0 : current.output_cny_per_million
+  const officialOutput =
+    outputTokens === 0 ? 0 : official.output_cny_per_million
+  if (currentOutput == null || officialOutput == null) return undefined
   if (
     ![
       inputTokens,
       outputTokens,
       current.input_cny_per_million,
-      current.output_cny_per_million,
+      currentOutput,
       official.input_cny_per_million,
-      official.output_cny_per_million,
+      officialOutput,
     ].every((n) => Number.isFinite(n) && n >= 0)
   ) {
     return undefined
   }
   const base =
-    inputTokens * official.input_cny_per_million +
-    outputTokens * official.output_cny_per_million
+    inputTokens * official.input_cny_per_million + outputTokens * officialOutput
   if (base <= 0) return undefined
   const ratio =
     (inputTokens * current.input_cny_per_million +
-      outputTokens * current.output_cny_per_million) /
+      outputTokens * currentOutput) /
     base
   return Number.isFinite(ratio) ? ratio : undefined
 }

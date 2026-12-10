@@ -96,9 +96,9 @@ test('profile diagnostics distinguish supplier cash factor from the same-version
         </I18nextProvider>
       )
     )
-    assert.match(host.textContent ?? '', /Supplier cost factor/)
+    assert.match(host.textContent ?? '', /Official API cost multiplier/)
     assert.match(host.textContent ?? '', /0\.015×/)
-    assert.match(host.textContent ?? '', /Relative to public reference/)
+    assert.match(host.textContent ?? '', /Relative to official price/)
     assert.match(host.textContent ?? '', /0\.040×/)
   } finally {
     await act(async () => root.unmount())

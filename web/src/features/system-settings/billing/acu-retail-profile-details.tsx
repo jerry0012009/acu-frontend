@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { formatACUCNY } from '@/features/pricing/lib/price'
 import { api } from '@/lib/api'
 
 import {
@@ -91,6 +92,7 @@ function profileStatus(profile: RankedProfile) {
 
 export function RetailProfileDetails(props: {
   modelId: string | undefined
+  embeddingInputCny?: number
   profiles: RankedProfile[]
   rows: CostRow[]
   days: number
@@ -135,6 +137,12 @@ export function RetailProfileDetails(props: {
         <DialogTitle className='pr-8 wrap-anywhere'>
           {props.modelId}
         </DialogTitle>
+        {props.embeddingInputCny != null && (
+          <p className='text-sm tabular-nums'>
+            {t('Embeddings')} · {t('Input')}{' '}
+            {formatACUCNY(props.embeddingInputCny)} / 1M
+          </p>
+        )}
         {rows.length > 0 && <RetailCostBreakdown rows={rows} />}
         {probe.isLoading && <p role='status'>{t('Loading probe costs')}</p>}
         {probe.isError && (

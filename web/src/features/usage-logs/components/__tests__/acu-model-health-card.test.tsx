@@ -198,7 +198,7 @@ test('renders anonymous model lines and isolates user-facing supply evidence', a
   const text = container.textContent ?? ''
   assert.match(text, /gpt-5\.6-luna/)
   assert.match(text, /ACU 线路 \d{4}/)
-  assert.match(text, /Relative to public reference\s*0\.030×/)
+  assert.match(text, /Relative to official price\s*0\.030×/)
   assert.doesNotMatch(
     text,
     /0\.0140?×|Supplier cost factor|Not the user model multiplier|factor range|Routing score|¥/

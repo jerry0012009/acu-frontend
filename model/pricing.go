@@ -44,6 +44,7 @@ type Pricing struct {
 	Payable                         *PricingPayable            `json:"payable,omitempty"`
 	PayableByProtocol               map[string]*PricingPayable `json:"payable_by_protocol,omitempty"`
 	Reference                       *PricingReference          `json:"reference,omitempty"`
+	OfficialReference               *PricingReference          `json:"official_reference,omitempty"`
 	ACURole                         string                     `json:"acu_role,omitempty"`
 	ACUProtocol                     string                     `json:"acu_protocol,omitempty"`
 	ACUToolCall                     *bool                      `json:"acu_tool_call,omitempty"`
