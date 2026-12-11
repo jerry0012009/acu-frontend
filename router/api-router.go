@@ -85,6 +85,8 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.POST("/epay/notify", anonymousRequestBodyLimit, controller.EpayNotify)
 			userRoute.GET("/epay/notify", controller.EpayNotify)
 			userRoute.GET("/groups", controller.GetUserGroups)
+			userRoute.POST("/migration/export", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ExportConsoleMigrationUsers)
+			userRoute.POST("/migration/import", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ImportConsoleMigrationUsers)
 
 			selfRoute := userRoute.Group("/")
 			selfRoute.Use(middleware.UserAuth())
@@ -344,6 +346,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)
 		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), controller.GetChannelAffinityUsageCacheStats)
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
+		logRoute.POST("/migration/export", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ExportConsoleMigrationHistory)
+		logRoute.POST("/migration/import", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ImportConsoleMigrationHistory)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 		logRoute.GET("/self/acu-session-trace/:identifier", middleware.UserAuth(), middleware.DisableCache(), controller.GetACUSessionTrace)

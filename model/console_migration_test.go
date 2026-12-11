@@ -1,0 +1,199 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type migrationTestInstance struct {
+	primary *gorm.DB
+	logs    *gorm.DB
+}
+
+func newMigrationTestInstance(t *testing.T, detachedLogs bool) migrationTestInstance {
+	t.Helper()
+	open := func(file string) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), file)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		require.NoError(t, err)
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+		return db
+	}
+	primary := open("console.db")
+	logs := primary
+	if detachedLogs {
+		logs = open("logs.db")
+	}
+	require.NoError(t, primary.AutoMigrate(&User{}, &Channel{}, &Token{}, &TopUp{}, &SubscriptionOrder{}, &ACUUsageFinalize{}, &QuotaData{},
+		&ConsoleMigrationIdentity{}, &ConsoleMigrationAccount{}, &ConsoleMigrationEvent{}))
+	require.NoError(t, logs.AutoMigrate(&Log{}, &ConsoleMigrationLogReceipt{}))
+	return migrationTestInstance{primary, logs}
+}
+
+func (instance migrationTestInstance) activate(t *testing.T) {
+	t.Helper()
+	previousDB, previousLogDB := DB, LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousPassword, previousRedis, previousQuota := common.PasswordLoginEnabled, common.RedisEnabled, common.QuotaPerUnit
+	previousGroup := logGroupCol
+	t.Cleanup(func() {
+		DB, LOG_DB = previousDB, previousLogDB
+		common.SetMainDatabaseType(previousMain)
+		common.SetLogDatabaseType(previousLog)
+		common.PasswordLoginEnabled, common.RedisEnabled, common.QuotaPerUnit = previousPassword, previousRedis, previousQuota
+		logGroupCol = previousGroup
+	})
+	DB, LOG_DB = instance.primary, instance.logs
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+	common.PasswordLoginEnabled, common.RedisEnabled, common.QuotaPerUnit = true, false, 500000
+	logGroupCol = "`group`"
+}
+
+func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T) {
+	ctx := context.Background()
+	source := newMigrationTestInstance(t, true)
+	target := newMigrationTestInstance(t, true)
+	source.activate(t)
+	old := time.Now().AddDate(0, 0, -45).Truncate(time.Hour).Unix()
+	const secret = "fixture-secret-do-not-export"
+	require.NoError(t, DB.Create(&User{Id: 7, Username: "source-user", Password: secret, AffCode: "source-aff", Quota: 1000}).Error)
+	require.NoError(t, LOG_DB.Create(&[]Log{
+		{Id: 10, UserId: 7, CreatedAt: old + 10, Type: LogTypeConsume, ModelName: "synthetic-ordinary", PromptTokens: 11, CompletionTokens: 3, Quota: 120, Group: "default", Content: secret, Ip: "192.0.2.4", Other: `{"prompt":"fixture-secret-do-not-export","user_charge_cny":0.1234567890123456789}`},
+		{Id: 11, UserId: 7, CreatedAt: old - 1, Type: LogTypeConsume, ModelName: "synthetic-acu", RequestId: "synthetic-request", Quota: 90, Other: `{"acu_billing_status":"finalized"}`},
+		{Id: 12, UserId: 7, CreatedAt: old + 30, Type: LogTypeRefund, ModelName: "synthetic-ordinary", Quota: 25, Content: secret},
+		{Id: 13, UserId: 7, CreatedAt: old + 40, Type: LogTypeLogin, Content: secret, Ip: "192.0.2.4"},
+		{Id: 14, UserId: 7, CreatedAt: old + 50, Type: LogTypeTopup, Content: secret},
+		{Id: 15, UserId: 7, CreatedAt: old + 60, Type: LogTypeConsume, ModelName: "synthetic-pending", Other: `{"acu_pending_finalize":true}`},
+	}).Error)
+	require.NoError(t, DB.Create(&ACUUsageFinalize{UserId: 7, LogId: "synthetic-request", ReportIdempotencyKey: "synthetic-settlement", LogicalRequestId: "synthetic-logical", ActualModel: "synthetic-acu", Provider: "synthetic", Channel: "local",
+		CreatedAt: old + 20, InputTokens: 17, OutputTokens: 13, CachedInputTokens: 3, FinalQuota: 90, UserChargeCny: "0.08", FinalUserCostUsd: "0.01", Status: ACUFinalizeStatusFinalized, CostBreakdownJson: secret}).Error)
+	require.NoError(t, DB.Create(&TopUp{UserId: 7, Amount: 2, Money: 3.75, TradeNo: secret, PaymentMethod: "stripe", PaymentProvider: "stripe", Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
+	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: 7, TradeNo: secret, ProviderPayload: secret, Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
+
+	accounts, err := ExportConsoleMigrationUsers(ctx, []int{7})
+	require.NoError(t, err)
+	history, err := ExportConsoleMigrationHistory(ctx, []int{7}, old, old+3600)
+	require.NoError(t, err)
+	require.Len(t, history.Events, 7)
+	require.Equal(t, accounts.Source, history.Source)
+	for _, pkg := range []any{accounts, history} {
+		encoded, err := common.Marshal(pkg)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), secret)
+		assert.NotContains(t, string(encoded), "192.0.2.4")
+		assert.NotContains(t, string(encoded), "synthetic-request")
+	}
+
+	target.activate(t)
+	require.NoError(t, DB.Create(&User{Id: 7, Username: "source-user", AffCode: "target-aff", Quota: 300}).Error)
+	targets := []ConsoleMigrationUserTarget{{SourceUserID: 7, TargetUserID: 41, Username: "target-user", Password: "LocalPassword!2329", Mode: "create", Balance: "copy"}}
+	first, err := ImportConsoleMigrationUsers(ctx, accounts, targets)
+	require.NoError(t, err)
+	require.Equal(t, 41, first[0].TargetUserID)
+	account := User{Username: "target-user", Password: "LocalPassword!2329"}
+	require.NoError(t, account.ValidateAndFill())
+	assert.Equal(t, 1000, account.Quota)
+	assert.Equal(t, common.RoleCommonUser, account.Role)
+	assert.Equal(t, "default", account.Group)
+
+	_, err = ImportConsoleMigrationUsers(ctx, accounts, targets)
+	require.NoError(t, err)
+	count, err := ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	assert.Equal(t, 7, count)
+	count, err = ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
+	var saved User
+	require.NoError(t, DB.First(&saved, 41).Error)
+	saved.Username = "renamed-target"
+	require.NoError(t, saved.Edit(false))
+	require.NoError(t, DB.First(&saved, 41).Error)
+	assert.Equal(t, 1000, saved.Quota)
+	var untouched User
+	require.NoError(t, DB.First(&untouched, 7).Error)
+	assert.Equal(t, 300, untouched.Quota)
+
+	userData, err := GetQuotaDataByUsername("renamed-target", old, old+3600)
+	require.NoError(t, err)
+	require.Len(t, userData, 2)
+	assert.Equal(t, QuotaData{UserID: 41, Username: "renamed-target", ModelName: "synthetic-ordinary", CreatedAt: old, Quota: 120, Count: 1, TokenUsed: 14}, *userData[0])
+	assert.Equal(t, QuotaData{UserID: 41, Username: "renamed-target", ModelName: "synthetic-acu", CreatedAt: old, Quota: 90, Count: 1, TokenUsed: 30}, *userData[1])
+	admin, err := GetQuotaDataGroupByUser(old, old+3600)
+	require.NoError(t, err)
+	require.Len(t, admin, 2)
+	assert.Equal(t, "renamed-target", admin[0].Username)
+	assert.Equal(t, "renamed-target", admin[1].Username)
+	flow, err := GetFlowQuotaData(old, old+3600, "renamed-target", 0, common.RoleRootUser)
+	require.NoError(t, err)
+	require.Len(t, flow, 2)
+
+	var rows []Log
+	require.NoError(t, LOG_DB.Where("user_id = ?", 41).Order("type, created_at").Find(&rows).Error)
+	require.Len(t, rows, 5)
+	assert.Equal(t, old-1, rows[1].CreatedAt)
+	assert.Equal(t, 25, rows[3].Quota)
+	assert.Equal(t, LogTypeRefund, rows[3].Type)
+	stat, err := SumUsedQuota(LogTypeConsume, old-10, old+3600, "", "renamed-target", "", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, "0.2034567890123456789", stat.UserChargeCNY)
+	topups, total, err := GetUserTopUps(41, &common.PageInfo{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	assert.Equal(t, 3.75, topups[0].Money)
+	assert.ErrorIs(t, ManualCompleteTopUp(topups[0].TradeNo, ""), ErrTopUpNotFound)
+	assert.ErrorIs(t, CompleteSubscriptionOrder(topups[0].TradeNo, "", "stripe", ""), ErrSubscriptionOrderNotFound)
+}
+
+func TestConsoleMigrationRetriesAfterIndependentLogCommitError(t *testing.T) {
+	instance := newMigrationTestInstance(t, true)
+	instance.activate(t)
+	ctx := context.Background()
+	require.NoError(t, DB.Create(&User{Id: 8, Username: "target", AffCode: "target-aff", Quota: 9}).Error)
+	accountPkg := ConsoleMigrationUsers{ConsoleMigrationHeader: ConsoleMigrationHeader{1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 500000}, Users: []ConsoleMigrationUser{{ID: 2, Quota: 11, Enabled: true}}}
+	selection := []ConsoleMigrationUserTarget{{SourceUserID: 2, TargetUserID: 8, Mode: "merge", Balance: "add"}}
+	_, err := ImportConsoleMigrationUsers(ctx, accountPkg, selection)
+	require.NoError(t, err)
+	_, err = ImportConsoleMigrationUsers(ctx, accountPkg, selection)
+	require.NoError(t, err)
+	selection[0].Balance = "keep"
+	_, err = ImportConsoleMigrationUsers(ctx, accountPkg, selection)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+
+	history := ConsoleMigrationHistory{ConsoleMigrationHeader: accountPkg.ConsoleMigrationHeader, Events: []ConsoleMigrationHistoryEvent{
+		{ID: 4, UserID: 2, Kind: consoleMigrationLog, At: 1700000000, Log: &ConsoleMigrationLogFields{Type: LogTypeConsume, Model: "model", Quota: 5}},
+	}}
+	require.NoError(t, LOG_DB.Callback().Create().Before("gorm:create").Register("test:migration-failure", func(tx *gorm.DB) {
+		if tx.Statement.Table == "logs" {
+			_ = tx.AddError(errors.New("synthetic log write failure"))
+		}
+	}))
+	_, err = ImportConsoleMigrationHistory(ctx, history)
+	require.Error(t, err)
+	var count int64
+	require.NoError(t, DB.Model(&QuotaData{}).Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, LOG_DB.Callback().Create().Remove("test:migration-failure"))
+	imported, err := ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	assert.Equal(t, 1, imported)
+	history.Events[0].Log.Quota++
+	_, err = ImportConsoleMigrationHistory(ctx, history)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	var target User
+	require.NoError(t, DB.First(&target, 8).Error)
+	assert.Equal(t, 20, target.Quota)
+}

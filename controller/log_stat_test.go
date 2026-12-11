@@ -22,16 +22,20 @@ func TestLogStatControllerContract(t *testing.T) {
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Log{}))
-	previousDB := model.LOG_DB
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}))
+	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousQuota, previousFX := common.QuotaPerUnit, operation_setting.USDExchangeRate
-	model.LOG_DB = db
+	model.DB, model.LOG_DB = db, db
 	common.QuotaPerUnit, operation_setting.USDExchangeRate = 500000, 6.74
 	t.Cleanup(func() {
-		model.LOG_DB = previousDB
+		model.DB, model.LOG_DB = previousDB, previousLogDB
 		common.QuotaPerUnit, operation_setting.USDExchangeRate = previousQuota, previousFX
 		require.NoError(t, sqlDB.Close())
 	})
+	require.NoError(t, db.Create(&[]model.User{
+		{Id: 7, Username: "owner", AffCode: "owner-fixture"},
+		{Id: 8, Username: "other", AffCode: "other-fixture"},
+	}).Error)
 	now := time.Now().Unix()
 	require.NoError(t, db.Create(&[]model.Log{
 		{UserId: 7, Username: "owner", Type: model.LogTypeConsume, CreatedAt: now, RequestId: "k3", UpstreamRequestId: "up-k3", Quota: 213, PromptTokens: 10, CompletionTokens: 20, Other: `{"user_charge_cny":"0.0028740000"}`},

@@ -239,7 +239,7 @@ func (o *SubscriptionOrder) Update() error {
 }
 
 func GetSubscriptionOrderByTradeNo(tradeNo string) *SubscriptionOrder {
-	if tradeNo == "" {
+	if tradeNo == "" || IsConsoleMigrationTrade(tradeNo) {
 		return nil
 	}
 	var order SubscriptionOrder
@@ -567,6 +567,9 @@ func refreshSubscriptionUserGroupCache(userId int, operation string) {
 // expectedPaymentProvider guards against cross-gateway callback attacks (empty skips the check).
 // actualPaymentMethod updates the order's PaymentMethod to reflect the real payment type used (empty skips update).
 func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedPaymentProvider string, actualPaymentMethod string) error {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return ErrSubscriptionOrderNotFound
+	}
 	if tradeNo == "" {
 		return errors.New("tradeNo is empty")
 	}
@@ -677,6 +680,9 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 }
 
 func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) error {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return ErrSubscriptionOrderNotFound
+	}
 	if tradeNo == "" {
 		return errors.New("tradeNo is empty")
 	}
