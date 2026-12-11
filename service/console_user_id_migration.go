@@ -111,7 +111,7 @@ func FindConsoleUserIDMigration(ctx context.Context) (ConsoleIDMigrationResult, 
 	if operation.Phase == model.ConsoleIDPlanned {
 		maintenance := model.ConsoleIDMaintenanceMode()
 		return ConsoleIDMigrationResult{Phase: operation.Phase, OperationID: operation.OperationID, OldUserID: operation.OldUserID,
-			NewUserID: operation.NewUserID, Maintenance: maintenance, CanAbort: !maintenance}, nil
+			NewUserID: operation.NewUserID, Maintenance: maintenance, CanAbort: true}, nil
 	}
 	return RunConsoleUserIDMigration(ctx, operation.OldUserID, operation.NewUserID, 0, false, "", "")
 }
@@ -129,13 +129,16 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 		if err != nil {
 			return result, err
 		}
+		if !maintenance && operation.Phase == model.ConsoleIDAborted {
+			return ConsoleIDMigrationResult{OperationID: operation.OperationID, Phase: model.ConsoleIDAborted}, nil
+		}
 		if !maintenance && operation.Phase == model.ConsoleIDPlanned {
 			if err := operation.CancelPlan(ctx); err != nil {
 				return result, err
 			}
 			return ConsoleIDMigrationResult{OperationID: operation.OperationID, Phase: model.ConsoleIDAborted}, nil
 		}
-		if !maintenance || operation.Phase == model.ConsoleIDPlanned {
+		if !maintenance {
 			return result, model.ErrConsoleMigrationConflict
 		}
 		result, err = abortConsoleUserIDMigration(ctx, &operation)
@@ -150,7 +153,7 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 		if operation.Phase != "" {
 			result.OperationID = operation.OperationID
 			result.OldUserID, result.NewUserID = operation.OldUserID, operation.NewUserID
-			result.CanAbort = (!maintenance && operation.Phase == model.ConsoleIDPlanned) ||
+			result.CanAbort = operation.Phase == model.ConsoleIDPlanned ||
 				(maintenance && result.Phase != model.ConsoleIDRouterApplied && (operation.Phase == model.ConsoleIDReserved || operation.Phase == model.ConsoleIDAbortPending))
 		}
 	}()
@@ -277,7 +280,7 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 }
 
 func abortConsoleUserIDMigration(ctx context.Context, operation *model.ConsoleUserIDMigration) (ConsoleIDMigrationResult, error) {
-	if operation.Phase == model.ConsoleIDReserved {
+	if operation.Phase == model.ConsoleIDPlanned || operation.Phase == model.ConsoleIDReserved {
 		if err := operation.RecordRouterPhase(ctx, model.ConsoleIDAbortPending); err != nil {
 			return ConsoleIDMigrationResult{}, err
 		}
@@ -288,7 +291,7 @@ func abortConsoleUserIDMigration(ctx context.Context, operation *model.ConsoleUs
 			return ConsoleIDMigrationResult{}, err
 		}
 		switch remote.Phase {
-		case "aborted":
+		case "aborted", "cancelled":
 			if err := operation.RecordRouterPhase(ctx, model.ConsoleIDAborted); err != nil {
 				return ConsoleIDMigrationResult{}, err
 			}

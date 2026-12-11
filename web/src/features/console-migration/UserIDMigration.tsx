@@ -40,10 +40,9 @@ export function UserIDMigration(props: { onComplete: () => void }) {
   const canExecute =
     status?.maintenance &&
     status.operation_id &&
-    !['released', 'aborted', 'abort_pending', 'planned'].includes(
+    !['released', 'aborted', 'abort_pending', 'planned', 'blocked'].includes(
       status.phase
-    ) &&
-    (status.phase !== 'blocked' || Boolean(status.can_abort))
+    )
   const abortOperationID = status?.can_abort ? status.operation_id : undefined
 
   const blockerLabels: Record<string, string> = {

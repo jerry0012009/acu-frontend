@@ -39,13 +39,18 @@ func TestConsoleUserIDDoesNotApplyRouterBeforeConsoleSettlement(t *testing.T) {
 
 func TestConsoleUserIDRejectsConfirmationForCanceledPlan(t *testing.T) {
 	ctx := context.Background()
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "false")
 	user := setupAuthSessionTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.ConsoleUserIDMigration{}))
 	operation := model.ConsoleUserIDMigration{OperationID: "00596bfd-15ef-4b50-aa0f-e9503a052529", OldUserID: user.Id, NewUserID: 50, ActorID: 1}
 	created, err := model.PlanConsoleUserIDMigration(ctx, &operation)
 	require.NoError(t, err)
 	require.True(t, created)
-	require.NoError(t, operation.CancelPlan(ctx))
+	for attempt := 0; attempt < 2; attempt++ {
+		result, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
+		require.NoError(t, err)
+		assert.Equal(t, model.ConsoleIDAborted, result.Phase)
+	}
 	replacement := model.ConsoleUserIDMigration{OperationID: "fcb3d268-c184-47da-8914-164708a8c0b0", OldUserID: user.Id, NewUserID: 50, ActorID: 1}
 	created, err = model.PlanConsoleUserIDMigration(ctx, &replacement)
 	require.NoError(t, err)
@@ -55,6 +60,22 @@ func TestConsoleUserIDRejectsConfirmationForCanceledPlan(t *testing.T) {
 	current, err := model.ConsoleUserIDMigrationState(ctx, user.Id, 50)
 	require.NoError(t, err)
 	assert.Equal(t, replacement.OperationID, current.OperationID)
+	assert.Equal(t, model.ConsoleIDPlanned, current.Phase)
+}
+
+func TestConsoleUserIDPlannedAbortRequiresWriterFences(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
+	user := setupAuthSessionTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.ConsoleUserIDMigration{}))
+	operation := model.ConsoleUserIDMigration{OperationID: "00596bfd-15ef-4b50-aa0f-e9503a052529", OldUserID: user.Id, NewUserID: 50, ActorID: 1}
+	created, err := model.PlanConsoleUserIDMigration(ctx, &operation)
+	require.NoError(t, err)
+	require.True(t, created)
+	_, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
+	require.ErrorContains(t, err, "writer fence is unavailable")
+	current, err := model.ConsoleUserIDMigrationState(ctx, user.Id, 50)
+	require.NoError(t, err)
 	assert.Equal(t, model.ConsoleIDPlanned, current.Phase)
 }
 

@@ -362,8 +362,16 @@ func (operation ConsoleUserIDMigration) Release(ctx context.Context) error {
 func (operation *ConsoleUserIDMigration) RecordRouterPhase(ctx context.Context, next string) error {
 	switch next {
 	case ConsoleIDAbortPending:
-		if operation.Phase != ConsoleIDReserved {
+		if operation.Phase != ConsoleIDPlanned && operation.Phase != ConsoleIDReserved {
 			return ErrConsoleMigrationConflict
+		}
+		if operation.Phase == ConsoleIDPlanned {
+			if !ConsoleIDMaintenanceMode() {
+				return ErrConsoleMigrationConflict
+			}
+			if err := verifyConsoleIDWriterFences(ctx, DB, LOG_DB); err != nil {
+				return err
+			}
 		}
 	case ConsoleIDAborted:
 		if operation.Phase != ConsoleIDAbortPending {

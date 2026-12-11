@@ -56,7 +56,13 @@ test('Root can retry a failed advance, cancel a waiting ID change, and start a n
   const operationID = '00596bfd-15ef-4b50-aa0f-e9503a052529'
   const statuses = [
     { phase: 'idle', maintenance: false },
-    { phase: 'blocked', maintenance: false, blockers: ['external_plugmem'] },
+    {
+      phase: 'blocked',
+      maintenance: true,
+      blockers: ['external_plugmem'],
+      operation_id: operationID,
+      can_abort: true,
+    },
     { phase: 'eligible', maintenance: true, operation_id: operationID },
     null,
     {
@@ -141,6 +147,7 @@ test('Root can retry a failed advance, cancel a waiting ID change, and start a n
       /PlugMem/
     )
     assert.equal(dialog.querySelector('button[value="execute"]'), null)
+    assert.ok(dialog.querySelector('button[value="abort"]'))
     await act(async () => {
       check.click()
     })
