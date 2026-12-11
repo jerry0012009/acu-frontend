@@ -86,6 +86,9 @@ func GetPricing(c *gin.Context) {
 	visiblePricing := make([]model.Pricing, 0, len(pricing))
 	for _, item := range pricing {
 		id := item.ModelName
+		if id == model.ACUMemLocalEmbeddingModel {
+			continue
+		}
 		if scopeErr == nil && globalScope.ModelAccess[id] == service.ACUModelAccessDisabled {
 			continue
 		}

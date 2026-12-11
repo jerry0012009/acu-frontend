@@ -387,12 +387,21 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	if info.ACUMemEmbeddingTiming != nil {
 		readStarted = time.Now()
 	}
-	responseBody, err := io.ReadAll(resp.Body)
+	const maxLocalEmbeddingResponse = 256 * 1024
+	_, local := model.VerifiedACUMemLocalEmbedding(c)
+	var reader io.Reader = resp.Body
+	if local {
+		reader = io.LimitReader(reader, maxLocalEmbeddingResponse+1)
+	}
+	responseBody, err := io.ReadAll(reader)
 	if !readStarted.IsZero() {
 		info.ACUMemEmbeddingTiming.ObserveBodyRead(time.Since(readStarted))
 	}
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError)
+	}
+	if local && len(responseBody) > maxLocalEmbeddingResponse {
+		return nil, types.NewOpenAIError(errors.New("local embedding response exceeds size limit"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 	if info.ACUMemEmbeddingTiming == nil {
 		logger.LogDebug(c, "upstream response body: %s", responseBody)
@@ -432,7 +441,18 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		}
 		c.Set("acu_mem_embedding_actual_model", actualModel)
 		settlementStarted := time.Now()
-		settlementErr := service.PostTextConsumeQuota(c, info, usage, nil)
+		var settlementErr error
+		if local {
+			if actualModel != model.ACUMemLocalEmbeddingModel {
+				return nil, types.NewOpenAIError(errors.New("unexpected local embedding model"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+			}
+			settlementErr = model.SettleACUMemEmbedding(c, model.RecordConsumeLogParams{
+				ChannelId: info.ChannelId, TokenId: info.TokenId, TokenName: c.GetString("token_name"), Group: info.UsingGroup,
+				ModelName: actualModel, PromptTokens: usage.PromptTokens, Other: map[string]any{"actual_model": actualModel},
+			})
+		} else {
+			settlementErr = service.PostTextConsumeQuota(c, info, usage, nil)
+		}
 		if timing := info.ACUMemEmbeddingTiming; timing != nil {
 			timing.ObserveSettlement(time.Since(settlementStarted))
 		}

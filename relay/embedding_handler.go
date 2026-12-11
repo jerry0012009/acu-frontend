@@ -25,6 +25,9 @@ func EmbeddingHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	if !ok {
 		return types.NewErrorWithStatusCode(fmt.Errorf("invalid request type, expected *dto.EmbeddingRequest, got %T", info.Request), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
+	if embeddingReq.Model == model.ACUMemLocalEmbeddingModel {
+		return localEmbedding(c, info, embeddingReq)
+	}
 
 	request, err := common.DeepCopy(embeddingReq)
 	if err != nil {

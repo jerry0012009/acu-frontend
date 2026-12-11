@@ -89,11 +89,16 @@ func ACUMemEmbeddingAccountingAvailable() bool {
 
 func SettleACUMemEmbedding(c *gin.Context, params RecordConsumeLogParams) error {
 	call, verified := VerifiedACUMemCall(c)
+	_, local := VerifiedACUMemLocalEmbedding(c)
 	if !verified || !ACUMemEmbeddingAccountingAvailable() || call.Endpoint != ACUMemEmbeddingEndpoint ||
-		call.TokenID != params.TokenId || call.ChannelID != params.ChannelId || params.Quota <= 0 {
+		call.TokenID != params.TokenId || call.ChannelID != params.ChannelId ||
+		(local && params.Quota != 0) || (!local && (params.Quota <= 0 || call.Model == ACUMemLocalEmbeddingModel)) {
 		return errors.New("service embedding accounting is unavailable")
 	}
 	applyACUMemConsumeSource(c, &params)
+	if local {
+		params.Other["billing_source"] = "acu_mem_local"
+	}
 	log := newConsumeLog(c, call.UserID, params)
 	log.RequestId = call.RequestID
 	err := acuSettlementTransaction(func(tx *gorm.DB) error {
@@ -106,6 +111,9 @@ func SettleACUMemEmbedding(c *gin.Context, params RecordConsumeLogParams) error 
 		}
 		if claim.RowsAffected != 1 {
 			return errors.New("embedding call has no available completion record")
+		}
+		if local {
+			return tx.Create(log).Error
 		}
 		if err := debitACUWalletAndToken(tx, call.UserID, call.TokenID, log.Quota, log.CreatedAt); err != nil {
 			return err
@@ -123,7 +131,9 @@ func SettleACUMemEmbedding(c *gin.Context, params RecordConsumeLogParams) error 
 	if err != nil {
 		return err
 	}
-	refreshACUChargeCaches(call.UserID, call.TokenID)
+	if !local {
+		refreshACUChargeCaches(call.UserID, call.TokenID)
+	}
 	exportConsumeLog(log)
 	return nil
 }

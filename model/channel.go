@@ -334,7 +334,8 @@ func (channel *Channel) GetTag() string {
 // SupportsRequestPath keeps the ACU virtual model on its native wire
 // protocol before the request reaches any format-converting adaptor.
 func (channel *Channel) SupportsRequestPath(requestPath string, modelName string) bool {
-	if channel == nil {
+	if channel == nil || modelName == ACUMemLocalEmbeddingModel || ACUMemLocalEmbeddingChannel(channel.Id) ||
+		strings.Contains(","+channel.Models+",", ","+ACUMemLocalEmbeddingModel+",") {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(channel.GetTag()), constant.ChannelTagACURouter) {

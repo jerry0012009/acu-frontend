@@ -195,9 +195,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 		}
 	} else if acuMem {
-		newAPIError = service.CheckACUMemEmbeddingAdmission(relayInfo)
-		if newAPIError != nil {
-			return
+		if _, local := model.VerifiedACUMemLocalEmbedding(c); !local {
+			newAPIError = service.CheckACUMemEmbeddingAdmission(relayInfo)
+			if newAPIError != nil {
+				return
+			}
 		}
 	} else if priceData.FreeModel {
 		logger.LogInfo(c, fmt.Sprintf("模型 %s 免费，跳过预扣费", relayInfo.OriginModelName))
@@ -285,7 +287,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
+		_, localEmbedding := model.VerifiedACUMemLocalEmbedding(c)
+		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan() && !localEmbedding), newAPIError)
 
 		if acuMem || !shouldRetry(c, newAPIError, maxRetries-retryParam.GetRetry()) {
 			break
@@ -311,7 +314,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 // downstream relay bookkeeping well-formed before PostTextConsumeQuota skips
 // legacy settlement for ACU channels.
 func resolveTextPriceData(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (types.PriceData, error) {
-	if info != nil && info.IsACUChannel {
+	_, local := model.VerifiedACUMemLocalEmbedding(c)
+	if info != nil && (info.IsACUChannel || local) {
 		priceData := types.PriceData{FreeModel: true}
 		info.PriceData = priceData
 		return priceData, nil

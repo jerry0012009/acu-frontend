@@ -128,8 +128,15 @@ func ACUMemValidateCall() gin.HandlerFunc {
 			return
 		}
 		configuredModel := os.Getenv("ACU_MEM_EMBEDDING_MODEL")
+		local := !chat && gjson.GetBytes(body, "model").Str == model.ACUMemLocalEmbeddingModel
 		if chat {
 			configuredModel = os.Getenv("ACU_MEM_CHAT_MODEL")
+		} else if local {
+			if model.ACUMemLocalEmbeddingSocket(c.GetInt("id"), c.GetInt("token_id")) == "" {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
+				return
+			}
+			configuredModel = model.ACUMemLocalEmbeddingModel
 		}
 		if configuredModel == "" || len(configuredModel) > 128 || strings.EqualFold(configuredModel, "acu-auto") || strings.EqualFold(configuredModel, "acu-high") {
 			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "fixed model is unavailable")
@@ -141,20 +148,28 @@ func ACUMemValidateCall() gin.HandlerFunc {
 		}
 		if !chat {
 			dimensions := gjson.GetBytes(body, "dimensions")
-			configuredDimensions := os.Getenv("ACU_MEM_EMBEDDING_DIMENSIONS")
-			if dimensions.Exists() {
-				configuredDimensions = dimensions.Raw
-			}
-			value, err := strconv.Atoi(configuredDimensions)
-			if err != nil || value < 1 || value > maxACUMemEmbeddingDimensions {
-				status := http.StatusServiceUnavailable
-				if dimensions.Exists() {
-					status = http.StatusBadRequest
+			if local {
+				if len(body) > 96*1024 || dimensions.Exists() || gjson.GetBytes(body, "encoding_format").Exists() {
+					abortWithOpenAiMessage(c, http.StatusBadRequest, "unsupported local embedding dimensions, encoding, or body size")
+					return
 				}
-				abortWithOpenAiMessage(c, status, "valid embedding dimensions are required")
-				return
+				c.Set(model.ACUMemEmbeddingDimensionsKey, model.ACUMemLocalEmbeddingDimensions)
+			} else {
+				configuredDimensions := os.Getenv("ACU_MEM_EMBEDDING_DIMENSIONS")
+				if dimensions.Exists() {
+					configuredDimensions = dimensions.Raw
+				}
+				value, err := strconv.Atoi(configuredDimensions)
+				if err != nil || value < 1 || value > maxACUMemEmbeddingDimensions {
+					status := http.StatusServiceUnavailable
+					if dimensions.Exists() {
+						status = http.StatusBadRequest
+					}
+					abortWithOpenAiMessage(c, status, "valid embedding dimensions are required")
+					return
+				}
+				c.Set(model.ACUMemEmbeddingDimensionsKey, value)
 			}
-			c.Set(model.ACUMemEmbeddingDimensionsKey, value)
 		}
 		if common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 			limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
@@ -253,6 +268,10 @@ func ACUMemClaim() gin.HandlerFunc {
 			RequestID: model.ACUMemRequestPrefix + common.NewRequestId(), Endpoint: endpoint,
 			Model: common.GetContextKeyString(c, constant.ContextKeyOriginalModel), ChannelID: common.GetContextKeyInt(c, constant.ContextKeyChannelId),
 			PayloadHash: c.GetString("acu_mem_payload_hash"), PolicyVersion: model.ACUMemPolicyVersion, State: model.ACUMemUnknown,
+		}
+		if call.Model == model.ACUMemLocalEmbeddingModel && !model.ACUMemLocalEmbeddingChannel(call.ChannelID) {
+			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "service channel is unavailable")
+			return
 		}
 		created, err := model.ClaimACUMemCall(c.Request.Context(), &call)
 		if err != nil {
