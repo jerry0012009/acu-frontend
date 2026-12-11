@@ -15,6 +15,8 @@ import (
 const (
 	ACUMemSource                 = "acu-mem"
 	ACUMemPolicyVersion          = "acu-mem-v1"
+	ACUMemIdleStepPolicy         = "acu-mem-idle-step-v1"
+	ACUMemIdleOperationPolicy    = "acu-mem-idle-op-v1"
 	ACUMemContextKey             = "verified_acu_mem_call"
 	ACUMemRequestPrefix          = "acu-mem-"
 	ACUMemChatEndpoint           = "/v1/chat/completions"
@@ -81,6 +83,13 @@ func FindACUMemCall(ctx context.Context, userID int, key string) (ACUMemCall, er
 	var call ACUMemCall
 	err := DB.WithContext(ctx).Where(&ACUMemCall{UserID: userID, Key: key}).Take(&call).Error
 	return call, err
+}
+
+func ACUMemIdleOriginMatches(ctx context.Context, userID, tokenID int, requestID string) bool {
+	var log Log
+	err := LOG_DB.WithContext(ctx).Select("request_id").Where("user_id = ? AND token_id = ? AND type = ? AND request_id = ?",
+		userID, tokenID, LogTypeConsume, requestID).Take(&log).Error
+	return err == nil && log.RequestId == requestID
 }
 
 func ACUMemEmbeddingAccountingAvailable() bool {

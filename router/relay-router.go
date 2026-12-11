@@ -16,7 +16,10 @@ func SetRelayRouter(router *gin.Engine) {
 	router.Use(middleware.DecompressRequestMiddleware())
 	router.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	router.Use(middleware.StatsMiddleware())
-	acuMem := router.Group(middleware.ACUMemIngressPrefix, middleware.RouteTag("relay"), middleware.ACUMemServiceAuth(), middleware.TokenAuth())
+	acuMemPrivate := router.Group(middleware.ACUMemIngressPrefix, middleware.RouteTag("relay"), middleware.ACUMemServiceAuth())
+	acuMemPrivate.POST("/idle-grants", middleware.ACUMemMintIdleGrant)
+	acuMem := acuMemPrivate.Group("", middleware.TokenAuth())
+	acuMem.POST("/idle-grants/validate", middleware.ACUMemValidateIdleGrant)
 	acuMem.GET("/model-calls/:key", middleware.ACUMemStatus)
 	acuMemModels := acuMem.Group("", middleware.SystemPerformanceCheck(), middleware.ACUMemValidateCall(), middleware.ModelRequestRateLimit(), middleware.Distribute(), middleware.ACUMemClaim())
 	acuMemModels.POST("/chat/completions", func(c *gin.Context) { controller.Relay(c, types.RelayFormatOpenAI) })

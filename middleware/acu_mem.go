@@ -60,32 +60,45 @@ func ACUMemServiceAuth() gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusNotFound, "service route unavailable")
 			return
 		}
-		bearers := c.Request.Header.Values("Authorization")
-		if len(bearers) != 1 || !acuMemBearerPattern.MatchString(bearers[0]) {
-			abortWithOpenAiMessage(c, http.StatusUnauthorized, "caller bearer required")
-			return
-		}
 		if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "query parameters are unsupported")
 			return
 		}
+		path := c.FullPath()
+		mint, validate := path == acuMemIdleMintPath, path == acuMemIdleValidatePath
+		bearers := c.Request.Header.Values("Authorization")
+		grants := c.Request.Header.Values(acuMemIdleGrantHeader)
+		operations := c.Request.Header.Values(acuMemIdleOperationHeader)
+		steps := c.Request.Header.Values(acuMemIdleStepHeader)
 		keys := c.Request.Header.Values("Idempotency-Key")
-		if c.Request.Method == http.MethodPost {
+		contentType := c.GetHeader("Content-Type")
+		c.Request.Header = make(http.Header)
+		c.Request.Header.Set("Content-Type", contentType)
+		c.Set(acuMemServiceAuthenticatedKey, true)
+		if validate || len(grants)+len(operations)+len(steps) > 0 {
+			if mint || len(bearers) != 0 || len(grants) != 1 {
+				abortWithOpenAiMessage(c, http.StatusUnauthorized, "idle grant required")
+				return
+			}
+			if !authenticateACUMemIdle(c, grants[0], operations, steps, keys, validate) {
+				return
+			}
+		} else {
+			if len(bearers) != 1 || !acuMemBearerPattern.MatchString(bearers[0]) {
+				abortWithOpenAiMessage(c, http.StatusUnauthorized, "caller bearer required")
+				return
+			}
+			c.Request.Header.Set("Authorization", "Bearer "+bearers[0][7:])
+		}
+		if c.Request.Method == http.MethodPost && !mint && !validate {
 			if len(keys) != 1 || !acuMemCallKeyPattern.MatchString(keys[0]) {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, "one lowercase UUIDv4 Idempotency-Key is required")
 				return
 			}
 			c.Set("acu_mem_call_key", keys[0])
-		}
-		contentType := c.GetHeader("Content-Type")
-		c.Request.Header = make(http.Header)
-		c.Request.Header.Set("Authorization", "Bearer "+bearers[0][7:])
-		c.Request.Header.Set("Content-Type", contentType)
-		if c.Request.Method == http.MethodPost {
-			c.Request.URL.Path = "/v1" + strings.TrimPrefix(c.FullPath(), ACUMemIngressPrefix)
+			c.Request.URL.Path = "/v1" + strings.TrimPrefix(path, ACUMemIngressPrefix)
 			c.Request.URL.RawPath = ""
 		}
-		c.Set(acuMemServiceAuthenticatedKey, true)
 		c.Next()
 	}
 }
@@ -144,6 +157,10 @@ func ACUMemValidateCall() gin.HandlerFunc {
 		}
 		if !validACUMemBody(body, chat, configuredModel) {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "unsupported request fields or model")
+			return
+		}
+		if _, ok := acuMemIdleFromContext(c); ok && !validIdleModelBody(chat, body) {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, "request exceeds idle grant model scope")
 			return
 		}
 		if !chat {
@@ -273,7 +290,17 @@ func ACUMemClaim() gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "service channel is unavailable")
 			return
 		}
-		created, err := model.ClaimACUMemCall(c.Request.Context(), &call)
+		var created bool
+		var err error
+		if idle, ok := acuMemIdleFromContext(c); ok {
+			created, err = idle.claimStep(c, call)
+		} else {
+			created, err = model.ClaimACUMemCall(c.Request.Context(), &call)
+		}
+		if errors.Is(err, errIdleStepOrder) {
+			abortWithOpenAiMessage(c, http.StatusConflict, "preceding idle model step is unavailable")
+			return
+		}
 		if err != nil {
 			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not establish call identity")
 			return
@@ -297,10 +324,14 @@ func repeatACUMemCall(c *gin.Context) bool {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false
 	}
+	policy, digest := model.ACUMemPolicyVersion, c.GetString("acu_mem_payload_hash")
+	if idle, ok := acuMemIdleFromContext(c); ok {
+		policy, digest = model.ACUMemIdleStepPolicy, idle.stepDigest(digest)
+	}
 	if err != nil {
 		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "could not establish call identity")
-	} else if existing.TokenID != c.GetInt("token_id") || existing.PayloadHash != c.GetString("acu_mem_payload_hash") ||
-		existing.Endpoint != c.Request.URL.Path || existing.PolicyVersion != model.ACUMemPolicyVersion {
+	} else if existing.TokenID != c.GetInt("token_id") || existing.PayloadHash != digest ||
+		existing.Endpoint != c.Request.URL.Path || existing.PolicyVersion != policy {
 		abortWithOpenAiMessage(c, http.StatusConflict, "call key is bound to a different request")
 	} else {
 		acuMemReceipt(c, existing, http.StatusConflict)
@@ -316,7 +347,11 @@ func ACUMemStatus(c *gin.Context) {
 		return
 	}
 	call, err := model.FindACUMemCall(c.Request.Context(), c.GetInt("id"), key)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && call.TokenID != c.GetInt("token_id")) {
+	policy := model.ACUMemPolicyVersion
+	if _, ok := acuMemIdleFromContext(c); ok {
+		policy = model.ACUMemIdleStepPolicy
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (call.TokenID != c.GetInt("token_id") || call.PolicyVersion != policy)) {
 		abortWithOpenAiMessage(c, http.StatusNotFound, "call not found")
 		return
 	}
