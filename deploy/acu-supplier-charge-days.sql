@@ -20,15 +20,15 @@ CREATE OR REPLACE FUNCTION acu_mark_supplier_charge_day() RETURNS trigger LANGUA
 DECLARE days date[] := ARRAY[]::date[];
 BEGIN
   IF TG_OP = 'UPDATE' THEN
-    IF ROW(OLD.created_at,OLD.status,OLD.final_quota,OLD.channel,OLD.actual_model,OLD.user_charge_cny,OLD.cost_breakdown_json)
-       IS NOT DISTINCT FROM ROW(NEW.created_at,NEW.status,NEW.final_quota,NEW.channel,NEW.actual_model,NEW.user_charge_cny,NEW.cost_breakdown_json) THEN
+    IF ROW(OLD.created_at,OLD.status,OLD.final_quota,OLD.channel,OLD.actual_model,OLD.user_charge_cny,OLD.cost_breakdown_json,OLD.report_idempotency_key)
+       IS NOT DISTINCT FROM ROW(NEW.created_at,NEW.status,NEW.final_quota,NEW.channel,NEW.actual_model,NEW.user_charge_cny,NEW.cost_breakdown_json,NEW.report_idempotency_key) THEN
       RETURN NULL;
     END IF;
   END IF;
-  IF TG_OP <> 'INSERT' AND OLD.status='finalized' AND OLD.final_quota>0 THEN
+  IF TG_OP <> 'INSERT' AND OLD.status='finalized' AND OLD.final_quota>0 AND OLD.report_idempotency_key NOT LIKE 'migration:%' THEN
     days := array_append(days,(to_timestamp(OLD.created_at) AT TIME ZONE 'UTC')::date);
   END IF;
-  IF TG_OP <> 'DELETE' AND NEW.status='finalized' AND NEW.final_quota>0 THEN
+  IF TG_OP <> 'DELETE' AND NEW.status='finalized' AND NEW.final_quota>0 AND NEW.report_idempotency_key NOT LIKE 'migration:%' THEN
     days := array_append(days,(to_timestamp(NEW.created_at) AT TIME ZONE 'UTC')::date);
   END IF;
   INSERT INTO acu_supplier_charge_days(utc_day)

@@ -887,6 +887,18 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
+	if newUser.Username != current.Username {
+		if strings.Contains(newUser.Username, "@") {
+			return ErrEmailAlreadyTaken
+		}
+		var emailOwners int64
+		if err := tx.Unscoped().Model(&User{}).Where("email = ? AND id <> ?", newUser.Username, user.Id).Count(&emailOwners).Error; err != nil {
+			return err
+		}
+		if emailOwners > 0 {
+			return ErrEmailAlreadyTaken
+		}
+	}
 	authChanged := (updatePassword && current.Password != newUser.Password) || current.Group != newUser.Group
 	if authChanged {
 		newUser.AuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)

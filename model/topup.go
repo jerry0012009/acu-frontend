@@ -70,6 +70,9 @@ func GetTopUpById(id int) *TopUp {
 }
 
 func GetTopUpByTradeNo(tradeNo string) *TopUp {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return nil
+	}
 	var topUp *TopUp
 	var err error
 	err = DB.Where("trade_no = ?", tradeNo).First(&topUp).Error
@@ -80,6 +83,9 @@ func GetTopUpByTradeNo(tradeNo string) *TopUp {
 }
 
 func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, targetStatus string) error {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return ErrTopUpNotFound
+	}
 	if tradeNo == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -107,6 +113,9 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 }
 
 func Recharge(referenceId string, customerId string, callerIp string) (err error) {
+	if IsConsoleMigrationTrade(referenceId) {
+		return ErrTopUpNotFound
+	}
 	if referenceId == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -182,14 +191,14 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, tota
 	cutoff := topUpQueryCutoff()
 
 	// Get total count within transaction
-	err = tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, cutoff).Count(&total).Error
+	err = tx.Model(&TopUp{}).Where("user_id = ? AND (create_time >= ? OR trade_no LIKE ?)", userId, cutoff, consoleMigrationPrefix+"%").Count(&total).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
 
 	// Get paginated topups within same transaction
-	err = tx.Where("user_id = ? AND create_time >= ?", userId, cutoff).Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
+	err = tx.Where("user_id = ? AND (create_time >= ? OR trade_no LIKE ?)", userId, cutoff, consoleMigrationPrefix+"%").Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -248,7 +257,7 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (to
 		}
 	}()
 
-	query := tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, topUpQueryCutoff())
+	query := tx.Model(&TopUp{}).Where("user_id = ? AND (create_time >= ? OR trade_no LIKE ?)", userId, topUpQueryCutoff(), consoleMigrationPrefix+"%")
 	if keyword != "" {
 		pattern, perr := sanitizeLikePattern(keyword)
 		if perr != nil {
@@ -318,6 +327,9 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 
 // ManualCompleteTopUp 管理员手动完成订单并给用户充值
 func ManualCompleteTopUp(tradeNo string, callerIp string) error {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return ErrTopUpNotFound
+	}
 	if tradeNo == "" {
 		return errors.New("未提供订单号")
 	}
@@ -390,6 +402,9 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 	return nil
 }
 func RechargeCreem(referenceId string, customerEmail string, customerName string, callerIp string) (err error) {
+	if IsConsoleMigrationTrade(referenceId) {
+		return ErrTopUpNotFound
+	}
 	if referenceId == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -465,6 +480,9 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 }
 
 func RechargeWaffo(tradeNo string, callerIp string) (err error) {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return ErrTopUpNotFound
+	}
 	if tradeNo == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -528,6 +546,9 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 }
 
 func RechargeWaffoPancake(tradeNo string) (err error) {
+	if IsConsoleMigrationTrade(tradeNo) {
+		return ErrTopUpNotFound
+	}
 	if tradeNo == "" {
 		return errors.New("未提供支付单号")
 	}

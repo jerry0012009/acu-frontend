@@ -35,6 +35,21 @@ func applyExplicitLogTextFilter(tx *gorm.DB, column string, value string) (*gorm
 	return tx.Where(column+" = ?", value), nil
 }
 
+func applyLogUsernameFilter(tx *gorm.DB, column string, username string) (*gorm.DB, error) {
+	if username == "" || strings.Contains(username, "%") {
+		return applyExplicitLogTextFilter(tx, column, username)
+	}
+	var user User
+	err := DB.WithContext(tx.Statement.Context).Select("id").Where("username = ?", username).Take(&user).Error
+	if err == nil {
+		return tx.Where("logs.user_id = ?", user.Id), nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	return applyExplicitLogTextFilter(tx, column, username)
+}
+
 func buildLogLikeCondition(column string, value string) (string, string, error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		pattern, err := sanitizeClickHouseLikePattern(value)
@@ -562,7 +577,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
 		return nil, 0, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
+	if tx, err = applyLogUsernameFilter(tx, "logs.username", username); err != nil {
 		return nil, 0, err
 	}
 	if tokenName != "" {
@@ -786,7 +801,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if logType != LogTypeUnknown {
 		tx = tx.Where("type = ?", logType)
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
+	if tx, err = applyLogUsernameFilter(tx, "username", username); err != nil {
 		return stat, err
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
@@ -814,6 +829,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	rpmTpmQuery := tx.Session(&gorm.Session{}).
 		Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").
+		Where("COALESCE(request_id, '') NOT LIKE ?", consoleMigrationPrefix+"%").
 		Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
 	tx = tx.Session(&gorm.Session{})
 	if startTimestamp != 0 {

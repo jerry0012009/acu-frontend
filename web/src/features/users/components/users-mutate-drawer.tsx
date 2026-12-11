@@ -241,11 +241,7 @@ export function UsersMutateDrawer({
                     <FormItem>
                       <FormLabel>{t('Username')}</FormLabel>
                       <FormControl>
-                        <Input
-                          {...field}
-                          placeholder={t('Enter username')}
-                          disabled={isUpdate}
-                        />
+                        <Input {...field} placeholder={t('Enter username')} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

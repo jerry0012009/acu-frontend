@@ -40,10 +40,10 @@ func RefreshACUSupplierChargeDay(ctx context.Context) (bool, error) {
 			CASE WHEN channel LIKE 'private-acu-%' THEN coalesce(nullif(cost_breakdown_json::json->>'channel_id',''),'') ELSE channel END,
 			coalesce(nullif(cost_breakdown_json::json->>'canonical_model',''),actual_model),
 			sum(user_charge_cny),count(*),count(*) FILTER (WHERE user_charge_cny=0)
-			FROM acu_usage_finalizes WHERE status='finalized' AND final_quota>0
+			FROM acu_usage_finalizes WHERE status='finalized' AND final_quota>0 AND report_idempotency_key NOT LIKE ?
 			AND created_at>=extract(epoch FROM CAST(? AS date)::timestamp AT TIME ZONE 'UTC')::bigint
 			AND created_at<extract(epoch FROM (CAST(? AS date)+1)::timestamp AT TIME ZONE 'UTC')::bigint
-			GROUP BY 2,3`, day.Day, day.Day, day.Day).Error; err != nil {
+			GROUP BY 2,3`, day.Day, consoleMigrationPrefix+"%", day.Day, day.Day).Error; err != nil {
 			return err
 		}
 		worked = true

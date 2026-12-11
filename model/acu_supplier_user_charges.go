@@ -39,7 +39,7 @@ func ACUSupplierChargesInRange(ctx context.Context, since, until time.Time, mode
 	}
 	settlements := DB.WithContext(ctx).Model(&ACUUsageFinalize{}).
 		Select("CASE WHEN channel LIKE 'private-acu-%' THEN COALESCE(NULLIF("+privateChannel+", ''), '') ELSE channel END AS channel_id, user_charge_cny"+modelSelect).
-		Where("status = ? AND final_quota > 0", ACUFinalizeStatusFinalized)
+		Where("status = ? AND final_quota > 0 AND report_idempotency_key NOT LIKE ?", ACUFinalizeStatusFinalized, consoleMigrationPrefix+"%")
 	settlements = settlements.Where("created_at >= ? AND created_at < ?", since.Unix(), until.Unix())
 	rows := make([]ACUSupplierUserChargesRow, 0)
 	err := DB.WithContext(ctx).Table("(?) AS settlements", settlements).
