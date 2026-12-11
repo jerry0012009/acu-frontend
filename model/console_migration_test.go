@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -254,7 +255,7 @@ func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T
 	require.Len(t, flow, 2)
 	for _, row := range flow {
 		assert.Zero(t, row.TokenID)
-		assert.Empty(t, row.TokenName)
+		assert.Equal(t, fmt.Sprintf("Historical Key %s:%d", history.Source, map[string]int{"synthetic-ordinary": 11, "synthetic-acu": 12}[row.ModelName]), row.TokenName)
 	}
 	var tokens []Token
 	require.NoError(t, DB.Find(&tokens).Error)
@@ -285,6 +286,151 @@ func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T
 	assert.Equal(t, 3.75, topups[0].Money)
 	assert.ErrorIs(t, ManualCompleteTopUp(topups[0].TradeNo, ""), ErrTopUpNotFound)
 	assert.ErrorIs(t, CompleteSubscriptionOrder(topups[0].TradeNo, "", "stripe", ""), ErrSubscriptionOrderNotFound)
+}
+
+func TestConsoleMigrationSameWindowReportsAcrossSources(t *testing.T) {
+	ctx := context.Background()
+	const hour = 1700002800
+	const sourceUser = 7
+	const targetUser = 41
+	const tokenID = 12
+	previousFX := operation_setting.USDExchangeRate
+	t.Cleanup(func() { operation_setting.USDExchangeRate = previousFX })
+	type snapshot struct {
+		accounts ConsoleMigrationUsers
+		history  ConsoleMigrationHistory
+		overview ACUAccountOverview
+	}
+	var sources []snapshot
+	for _, sourceFX := range []float64{5, 8} {
+		newMigrationTestInstance(t, true).activate(t)
+		operation_setting.USDExchangeRate = sourceFX
+		require.NoError(t, DB.Create(&User{Id: sourceUser, Username: "source-user", Quota: 90}).Error)
+		require.NoError(t, DB.Create(&Token{Id: tokenID, UserId: sourceUser, Key: "source-key", Name: "source name"}).Error)
+		require.NoError(t, DB.Create(&QuotaData{UserID: sourceUser, TokenID: tokenID, CreatedAt: hour, ModelName: "relay", UseGroup: "default", Count: 1, Quota: 50000, TokenUsed: 13}).Error)
+		require.NoError(t, DB.Create(&ACUUsageFinalize{UserId: sourceUser, TokenId: tokenID, LogId: "source-request", ReportIdempotencyKey: "source-settlement",
+			ActualModel: "acu-alias", CreatedAt: hour + 20, InputTokens: 4, OutputTokens: 3, FinalQuota: 20, UserChargeCny: "0", FinalUserCostUsd: "0",
+			Status: ACUFinalizeStatusFinalized}).Error)
+		require.NoError(t, LOG_DB.Create(&[]Log{
+			{UserId: sourceUser, TokenId: tokenID, CreatedAt: hour + 10, Type: LogTypeConsume, ModelName: "relay", PromptTokens: 8, CompletionTokens: 5, Quota: 50000, Group: "default"},
+			{UserId: sourceUser, TokenId: tokenID, CreatedAt: hour + 20, Type: LogTypeConsume, ModelName: "acu-alias", PromptTokens: 4, CompletionTokens: 3, Quota: 20,
+				RequestId: "source-request", Other: `{"acu_billing_status":"finalized","user_charge_cny":"0","acu_cost_breakdown":{"canonical_model":"acu-canonical","retail_reference_amount_cny":0.3141592653589793238,"retail_reference_type":"official","retail_reference_source":"vendor","diagnostic":"sk-privatefixture123"}}`},
+			{UserId: sourceUser, CreatedAt: hour + 30, Type: LogTypeRefund, ModelName: "relay", Quota: 25},
+			{UserId: sourceUser, CreatedAt: hour + 40, Type: LogTypeConsume, ModelName: "acu-pending", Other: `{"acu_billing_status":"pending"}`},
+		}).Error)
+		require.NoError(t, DB.Create(&TopUp{UserId: sourceUser, Amount: 2, Money: 3.75, TradeNo: "source-payment", Status: common.TopUpStatusSuccess, CreateTime: hour + 40}).Error)
+		accounts, err := ExportConsoleMigrationUsers(ctx, []int{sourceUser})
+		require.NoError(t, err)
+		history, err := ExportConsoleMigrationHistory(ctx, []int{sourceUser}, hour, hour+3599)
+		require.NoError(t, err)
+		encoded, err := common.Marshal(history)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), "sk-privatefixture123")
+		require.NoError(t, common.DecodeStrictJson(strings.NewReader(string(encoded)), &history))
+		overview, err := GetACUAccountOverview(ctx, sourceUser, hour, hour+3599)
+		require.NoError(t, err)
+		assert.Equal(t, "0.3141592653589793238", overview.Comparison.ReferenceCNY)
+		assert.Equal(t, "acu-canonical", overview.Models[1].Model)
+		daily, err := GetQuotaDataByUserId(sourceUser, hour, hour+3599)
+		require.NoError(t, err)
+		require.Len(t, daily, 2)
+		assert.Equal(t, 50020, daily[0].Quota+daily[1].Quota)
+		flow, err := GetFlowQuotaData(hour, hour+3599, "", sourceUser, common.RoleCommonUser)
+		require.NoError(t, err)
+		require.Len(t, flow, 2)
+		assert.Equal(t, "source name", flow[0].TokenName)
+		assert.Equal(t, "source name", flow[1].TokenName)
+		sources = append(sources, snapshot{accounts, history, overview})
+	}
+	newMigrationTestInstance(t, true).activate(t)
+	operation_setting.USDExchangeRate = 7
+	require.NoError(t, DB.Create(&User{Id: targetUser, Username: "target-user", Quota: 50}).Error)
+	require.NoError(t, DB.Create(&Token{Id: tokenID, UserId: targetUser, Key: "target-key", Name: "target name"}).Error)
+	for index, src := range sources {
+		_, err := ImportConsoleMigrationUsers(ctx, src.accounts, []ConsoleMigrationUserTarget{{SourceUserID: sourceUser, TargetUserID: targetUser, Mode: "merge", Balance: "keep"}})
+		require.NoError(t, err)
+		for _, want := range []int{4, 0} {
+			count, err := ImportConsoleMigrationHistory(ctx, src.history)
+			require.NoError(t, err)
+			assert.Equal(t, want, count)
+		}
+		if index == 0 {
+			overview, err := GetACUAccountOverview(ctx, targetUser, hour, hour+3599)
+			require.NoError(t, err)
+			assert.Equal(t, src.overview, overview)
+			require.NoError(t, DB.Model(&QuotaData{}).Where("user_id = ?", targetUser).Update("historical_token_name", nil).Error)
+			require.NoError(t, DB.Model(&ACUUsageFinalize{}).Where("user_id = ?", targetUser).Update("historical_token_name", nil).Error)
+			require.NoError(t, DB.Model(&ConsoleMigrationEvent{}).Where("target_user_id = ?", targetUser).Update("flow_attributed", nil).Error)
+			flow, err := GetFlowQuotaData(hour, hour+3599, "", targetUser, common.RoleCommonUser)
+			require.NoError(t, err)
+			require.Len(t, flow, 2)
+			assert.Empty(t, flow[0].TokenName)
+			assert.Empty(t, flow[1].TokenName)
+			for range 2 {
+				count, err := ImportConsoleMigrationHistory(ctx, src.history)
+				require.NoError(t, err)
+				assert.Zero(t, count)
+			}
+		}
+	}
+	require.NoError(t, DB.Create(&QuotaData{UserID: targetUser, TokenID: tokenID, CreatedAt: hour, ModelName: "relay", UseGroup: "default", Count: 1, Quota: 3, TokenUsed: 2}).Error)
+	require.NoError(t, LOG_DB.Create(&Log{UserId: targetUser, TokenId: tokenID, CreatedAt: hour + 55, Type: LogTypeConsume, ModelName: "relay", Quota: 3, PromptTokens: 2, TokenName: "target name", Other: `{"user_charge_cny":"0.1"}`}).Error)
+	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
+		flow, err := GetFlowQuotaData(hour, hour+3599, "target-user", targetUser, role)
+		require.NoError(t, err)
+		counts := make(map[string]int)
+		var quota, tokens int
+		for _, row := range flow {
+			counts[row.TokenName] += row.Count
+			quota += row.Quota
+			tokens += row.TokenUsed
+			if row.TokenName != "target name" {
+				assert.Zero(t, row.TokenID)
+			}
+			if role == common.RoleCommonUser {
+				assert.Zero(t, row.UserID)
+				assert.Empty(t, row.NodeName)
+			}
+		}
+		assert.Equal(t, 100043, quota)
+		assert.Equal(t, 42, tokens)
+		if role == common.RoleAdminUser {
+			assert.Equal(t, map[string]int{"": 5}, counts)
+		} else {
+			assert.Equal(t, map[string]int{"target name": 1, "Historical Key " + sources[0].accounts.Source + ":12": 2, "Historical Key " + sources[1].accounts.Source + ":12": 2}, counts)
+		}
+	}
+	require.NoError(t, DB.Create(&QuotaData{UserID: 92, Username: "old-orphan", CreatedAt: hour, ModelName: "orphan", UseGroup: "default", Count: 1, Quota: 6}).Error)
+	for _, role := range []int{common.RoleAdminUser, common.RoleRootUser} {
+		flow, err := GetFlowQuotaData(hour, hour+3599, "old-orphan", targetUser, role)
+		require.NoError(t, err)
+		require.Len(t, flow, 1)
+		assert.Equal(t, "old-orphan", flow[0].Username)
+		assert.Equal(t, 6, flow[0].Quota)
+	}
+	stat, err := SumUsedQuota(LogTypeConsume, hour, hour+3599, "", "target-user", "", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, Stat{Quota: 100043, UserChargeCNY: "1.4", ExactChargeCount: 3, LegacyChargeCount: 2, MigrationEstimateCount: 2}, stat)
+	overview, err := GetACUAccountOverview(ctx, targetUser, hour, hour+3599)
+	require.NoError(t, err)
+	assert.Equal(t, "1.4", overview.ChargeCNY)
+	assert.Equal(t, "0.6283185307179586476", overview.Comparison.ReferenceCNY)
+	assert.EqualValues(t, 2, overview.Comparison.Count)
+	refunds, total, err := GetUserLogs(targetUser, LogTypeRefund, hour, hour+3599, "", "", 0, 10, "", "", "")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	assert.Equal(t, 50, refunds[0].Quota+refunds[1].Quota)
+	topups, total, err := GetUserTopUps(targetUser, &common.PageInfo{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	assert.Equal(t, 7.50, topups[0].Money+topups[1].Money)
+	var user User
+	require.NoError(t, DB.First(&user, targetUser).Error)
+	assert.Equal(t, 50, user.Quota)
+	var keys []Token
+	require.NoError(t, DB.Find(&keys).Error)
+	require.Len(t, keys, 1)
+	assert.Equal(t, "target-key", keys[0].Key)
 }
 
 func TestConsoleMigrationRetriesAfterIndependentLogCommitError(t *testing.T) {

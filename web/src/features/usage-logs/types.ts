@@ -358,6 +358,7 @@ export interface AcuStreamDelivery {
 }
 
 export interface LogOtherData {
+  migration_estimated_charge_cny?: string
   acu_log_delivery?: AcuCostBreakdown
   status_code?: number | string
   admin_info?: {
@@ -559,6 +560,7 @@ export interface LogStatistics {
   user_charge_cny?: string
   exact_charge_count?: number
   legacy_charge_count?: number
+  migration_estimate_count?: number
 }
 
 // ============================================================================

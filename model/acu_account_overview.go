@@ -40,7 +40,7 @@ type ACUAccountOverview struct {
 
 // Stream rows and retain only billing facts; do not deserialize large diagnostics.
 func accountOverviewMetadata(metadata string) map[string]json.RawMessage {
-	fields := []string{"user_charge_cny", "acu_cost_breakdown.canonical_model", "acu_cost_breakdown.retail_reference_amount_cny", "acu_cost_breakdown.retail_reference_type", "acu_cost_breakdown.retail_reference_source", "acu_billing_status"}
+	fields := []string{"user_charge_cny", "migration_estimated_charge_cny", "acu_cost_breakdown.canonical_model", "acu_cost_breakdown.retail_reference_amount_cny", "acu_cost_breakdown.retail_reference_type", "acu_cost_breakdown.retail_reference_source", "acu_billing_status"}
 	result := make(map[string]json.RawMessage, len(fields))
 	if !gjson.Valid(metadata) || !gjson.Parse(metadata).IsObject() {
 		return result
@@ -110,12 +110,16 @@ func GetACUAccountOverview(ctx context.Context, userID int, start, end int64) (A
 			result.LegacyChargeCount++
 		}
 		if !exact {
-			if common.QuotaPerUnit <= 0 || operation_setting.USDExchangeRate <= 0 {
-				return result, fmt.Errorf("invalid quota conversion")
-			}
-			charge = decimal.NewFromInt(quota).Mul(decimal.NewFromFloat(operation_setting.USDExchangeRate)).Div(decimal.NewFromFloat(common.QuotaPerUnit))
-			if charge.IsNegative() {
-				return result, fmt.Errorf("invalid historical charge")
+			if estimate, ok := accountOverviewAmount(fields["migration_estimated_charge_cny"]); ok {
+				charge = estimate
+			} else {
+				if common.QuotaPerUnit <= 0 || operation_setting.USDExchangeRate <= 0 {
+					return result, fmt.Errorf("invalid quota conversion")
+				}
+				charge = decimal.NewFromInt(quota).Mul(decimal.NewFromFloat(operation_setting.USDExchangeRate)).Div(decimal.NewFromFloat(common.QuotaPerUnit))
+				if charge.IsNegative() {
+					return result, fmt.Errorf("invalid historical charge")
+				}
 			}
 		}
 		var canonical, basis, referenceSource string

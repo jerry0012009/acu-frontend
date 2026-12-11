@@ -29,6 +29,7 @@ type ACUUsageFinalize struct {
 	UserId                              int    `json:"user_id" gorm:"index;not null"`
 	TokenId                             int    `json:"token_id" gorm:"index;not null"`
 	LogId                               string `json:"log_id" gorm:"type:varchar(128);index;not null"`
+	HistoricalTokenName                 string `json:"-" gorm:"size:64"`
 	ActualModel                         string `json:"actual_model" gorm:"type:varchar(128);not null"`
 	Provider                            string `json:"provider" gorm:"type:varchar(128);not null"`
 	Channel                             string `json:"channel" gorm:"type:varchar(128);not null"`
