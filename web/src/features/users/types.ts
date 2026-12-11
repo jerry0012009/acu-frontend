@@ -107,6 +107,7 @@ export interface UserFormData {
   quota?: number // Only used when updating user
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
+  created_at?: number
   admin_permissions?: AdminPermissionMatrix
 }
 
