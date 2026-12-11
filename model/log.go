@@ -745,12 +745,13 @@ func GetAllUsersACUTimelineLogs(from, to int64) (logs []*Log, truncated bool, er
 }
 
 type Stat struct {
-	Quota             int    `json:"quota"`
-	Rpm               int    `json:"rpm"`
-	Tpm               int    `json:"tpm"`
-	UserChargeCNY     string `json:"user_charge_cny"`
-	ExactChargeCount  int64  `json:"exact_charge_count"`
-	LegacyChargeCount int64  `json:"legacy_charge_count"`
+	Quota                  int    `json:"quota"`
+	Rpm                    int    `json:"rpm"`
+	Tpm                    int    `json:"tpm"`
+	UserChargeCNY          string `json:"user_charge_cny"`
+	ExactChargeCount       int64  `json:"exact_charge_count"`
+	LegacyChargeCount      int64  `json:"legacy_charge_count"`
+	MigrationEstimateCount int64  `json:"migration_estimate_count,omitempty"`
 }
 
 type LogStatFilter struct {
@@ -847,11 +848,14 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	// PostgreSQL <16 cannot safely cast malformed text to JSON without installing
 	// a function, so it retains a streaming compatibility path under the deadline.
 	var amountSQL string
+	var estimateSQL string
 	switch common.LogDatabaseType() {
 	case common.DatabaseTypeSQLite:
 		amountSQL = "CASE WHEN json_valid(other) THEN CASE WHEN json_type(other) = 'object' THEN other -> '$.user_charge_cny' END END"
+		estimateSQL = "CASE WHEN json_valid(other) THEN CASE WHEN json_type(other) = 'object' THEN other -> '$.migration_estimated_charge_cny' END END"
 	case common.DatabaseTypeMySQL:
 		amountSQL = "CASE WHEN JSON_VALID(other) THEN CAST(JSON_EXTRACT(other, '$.user_charge_cny') AS CHAR) END"
+		estimateSQL = "CASE WHEN JSON_VALID(other) THEN CAST(JSON_EXTRACT(other, '$.migration_estimated_charge_cny') AS CHAR) END"
 	case common.DatabaseTypePostgreSQL:
 		var version string
 		if err = LOG_DB.WithContext(ctx).Raw("SELECT current_setting('server_version_num')").Scan(&version).Error; err != nil {
@@ -863,15 +867,21 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		}
 		if versionNum >= 160000 {
 			amountSQL = "CASE WHEN pg_input_is_valid(other, 'json') THEN (other::json -> 'user_charge_cny')::text END"
+			estimateSQL = "CASE WHEN pg_input_is_valid(other, 'json') THEN (other::json -> 'migration_estimated_charge_cny')::text END"
 		}
 	case common.DatabaseTypeClickHouse:
 		amountSQL = "CASE WHEN isValidJSON(other) THEN JSONExtractRaw(other, 'user_charge_cny') END"
 	}
 	grouped := amountSQL != ""
 	if grouped {
-		tx = tx.Select("COALESCE(sum(quota), 0) quota, count(*) charge_count, " + amountSQL + " AS charge_amount").Group("charge_amount")
+		if estimateSQL != "" {
+			estimateSQL = "CASE WHEN request_id LIKE 'migration:%' THEN " + estimateSQL + " END"
+		} else {
+			estimateSQL = "NULL"
+		}
+		tx = tx.Select("COALESCE(sum(quota), 0) quota, count(*) charge_count, " + amountSQL + " AS charge_amount, " + estimateSQL + " AS estimate_amount").Group("charge_amount, estimate_amount")
 	} else {
-		tx = tx.Select("quota, 1 AS charge_count, other AS charge_amount")
+		tx = tx.Select("quota, 1 AS charge_count, other AS charge_amount, NULL AS estimate_amount")
 	}
 	rows, err := tx.Rows()
 	if err != nil {
@@ -879,10 +889,11 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	defer rows.Close()
 	total, legacyQuota := decimal.Zero, decimal.Zero
+	var localEstimateCount int64
 	for rows.Next() {
 		var quota, count int64
-		var rawAmount *string
-		if err = rows.Scan(&quota, &count, &rawAmount); err != nil {
+		var rawAmount, rawEstimate *string
+		if err = rows.Scan(&quota, &count, &rawAmount, &rawEstimate); err != nil {
 			return stat, err
 		}
 		stat.Quota += int(quota)
@@ -898,14 +909,26 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 			total = total.Add(amount.Mul(decimal.NewFromInt(count)))
 			stat.ExactChargeCount += count
 		} else {
-			legacyQuota = legacyQuota.Add(decimal.NewFromInt(quota))
 			stat.LegacyChargeCount += count
+			var estimate json.RawMessage
+			if rawEstimate != nil {
+				estimate = json.RawMessage(*rawEstimate)
+			} else if !grouped {
+				estimate = accountOverviewMetadata(metadata)["migration_estimated_charge_cny"]
+			}
+			if amount, ok := accountOverviewAmount(estimate); ok {
+				stat.MigrationEstimateCount += count
+				total = total.Add(amount.Mul(decimal.NewFromInt(count)))
+			} else {
+				localEstimateCount += count
+				legacyQuota = legacyQuota.Add(decimal.NewFromInt(quota))
+			}
 		}
 	}
 	if err = rows.Err(); err != nil {
 		return stat, err
 	}
-	if stat.LegacyChargeCount > 0 {
+	if localEstimateCount > 0 {
 		quotaPerUnit, fx := common.QuotaPerUnit, operation_setting.USDExchangeRate
 		if quotaPerUnit <= 0 || fx <= 0 || math.IsNaN(quotaPerUnit) || math.IsInf(quotaPerUnit, 0) || math.IsNaN(fx) || math.IsInf(fx, 0) {
 			return stat, errors.New("invalid legacy quota currency conversion")

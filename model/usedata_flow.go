@@ -13,7 +13,7 @@ type FlowQuotaData struct {
 	Username    string `json:"username,omitempty" gorm:"column:username"`
 	NodeName    string `json:"node_name,omitempty" gorm:"column:node_name"`
 	TokenID     int    `json:"token_id,omitempty" gorm:"column:token_id"`
-	TokenName   string `json:"token_name,omitempty" gorm:"-"`
+	TokenName   string `json:"token_name,omitempty" gorm:"column:token_name"`
 	UseGroup    string `json:"use_group" gorm:"column:use_group"`
 	ChannelID   int    `json:"channel_id,omitempty" gorm:"column:channel_id"`
 	ChannelName string `json:"channel_name,omitempty" gorm:"-"`
@@ -24,14 +24,38 @@ type FlowQuotaData struct {
 }
 
 func GetFlowQuotaData(startTime int64, endTime int64, username string, userID int, role int) ([]*FlowQuotaData, error) {
+	if role >= common.RoleAdminUser {
+		userID = 0
+		if username != "" {
+			var user User
+			if err := DB.Select("id").Where("username = ?", username).Take(&user).Error; err == nil {
+				userID = user.Id
+			} else if err != gorm.ErrRecordNotFound {
+				return nil, err
+			}
+		}
+	}
 	switch {
 	case role >= common.RoleRootUser:
-		return getRootFlowQuotaData(startTime, endTime, username)
+		return getRootFlowQuotaData(startTime, endTime, userID, username)
 	case role >= common.RoleAdminUser:
-		return getAdminFlowQuotaData(startTime, endTime, username)
+		return getAdminFlowQuotaData(startTime, endTime, userID, username)
 	default:
+		if userID <= 0 {
+			return []*FlowQuotaData{}, nil
+		}
 		return getSelfFlowQuotaData(startTime, endTime, userID)
 	}
+}
+
+func scopeFlowQuotaData(query *gorm.DB, userID int, username string) *gorm.DB {
+	if userID > 0 {
+		return query.Where("quota_data.user_id = ?", userID)
+	}
+	if username != "" {
+		return query.Where("usage_users.id IS NULL AND quota_data.username = ?", username)
+	}
+	return query
 }
 
 func flowQuotaBaseQuery(startTime int64, endTime int64) *gorm.DB {
@@ -44,9 +68,9 @@ func flowQuotaBaseQuery(startTime int64, endTime int64) *gorm.DB {
 func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	err := flowQuotaBaseQuery(startTime, endTime).
-		Select("token_id, use_group, model_name, sum(count) as count, sum(quota_data.quota) as quota, sum(token_used) as token_used").
+		Select("token_id, use_group, model_name, COALESCE(historical_token_name, '') as token_name, sum(count) as count, sum(quota_data.quota) as quota, sum(token_used) as token_used").
 		Where("user_id = ?", userID).
-		Group("token_id, use_group, model_name").
+		Group("token_id, use_group, model_name, COALESCE(historical_token_name, '')").
 		Order("quota DESC").
 		Find(&rows).Error
 	if err != nil {
@@ -59,45 +83,36 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 	return rows, fillFlowTokenNames(rows)
 }
 
-func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
+func getAdminFlowQuotaData(startTime int64, endTime int64, userID int, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).
 		Select("user_id, " + quotaDataCurrentUsername + " as username, use_group, model_name, channel_id, sum(count) as count, sum(quota_data.quota) as quota, sum(token_used) as token_used")
-	if username != "" {
-		query = query.Where(quotaDataCurrentUsername+" = ?", username)
-	}
-	err := query.
+	err := scopeFlowQuotaData(query, userID, username).
 		Group("user_id, " + quotaDataCurrentUsername + ", use_group, model_name, channel_id").
 		Order("quota DESC").
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	rows, err = appendACUFlowQuotaData(rows, startTime, endTime, 0, username, common.RoleAdminUser)
+	rows, err = appendACUFlowQuotaData(rows, startTime, endTime, userID, username, common.RoleAdminUser)
 	if err != nil {
 		return nil, err
 	}
 	return rows, fillFlowChannelNames(rows)
 }
 
-func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
+func getRootFlowQuotaData(startTime int64, endTime int64, userID int, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).
-		Select("user_id, " + quotaDataCurrentUsername + " as username, node_name, token_id, use_group, model_name, channel_id, sum(count) as count, sum(quota_data.quota) as quota, sum(token_used) as token_used")
-	if username != "" {
-		query = query.Where(quotaDataCurrentUsername+" = ?", username)
-	}
-	err := query.
-		Group("user_id, " + quotaDataCurrentUsername + ", node_name, token_id, use_group, model_name, channel_id").
+		Select("user_id, " + quotaDataCurrentUsername + " as username, node_name, token_id, use_group, model_name, channel_id, COALESCE(historical_token_name, '') as token_name, sum(count) as count, sum(quota_data.quota) as quota, sum(token_used) as token_used")
+	err := scopeFlowQuotaData(query, userID, username).
+		Group("user_id, " + quotaDataCurrentUsername + ", node_name, token_id, use_group, model_name, channel_id, COALESCE(historical_token_name, '')").
 		Order("quota DESC").
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	if err := fillFlowTokenNames(rows); err != nil {
-		return rows, err
-	}
-	rows, err = appendACUFlowQuotaData(rows, startTime, endTime, 0, username, common.RoleRootUser)
+	rows, err = appendACUFlowQuotaData(rows, startTime, endTime, userID, username, common.RoleRootUser)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +128,7 @@ type acuFlowQuotaData struct {
 	ModelName string `gorm:"column:model_name"`
 	Provider  string `gorm:"column:provider"`
 	Channel   string `gorm:"column:channel"`
+	TokenName string `gorm:"column:token_name"`
 	Count     int    `gorm:"column:count"`
 	Quota     int    `gorm:"column:quota"`
 	TokenUsed int    `gorm:"column:token_used"`
@@ -133,26 +149,26 @@ func appendACUFlowQuotaData(
 		return rows, nil
 	}
 	if userID <= 0 && username != "" {
-		var user User
-		if err := DB.Select("id").Where("username = ?", username).First(&user).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return rows, nil
-			}
-			return nil, err
-		}
-		userID = user.Id
+		return rows, nil
 	}
 
+	tokenDimension := "''"
+	if role < common.RoleAdminUser || role >= common.RoleRootUser {
+		tokenDimension = "COALESCE(historical_token_name, '')"
+	}
 	query := DB.Table("acu_usage_finalizes").
-		Select("user_id, token_id, actual_model as model_name, provider, channel, count(*) as count, sum(final_quota) as quota, sum(input_tokens + output_tokens) as token_used").
+		Select("user_id, token_id, actual_model as model_name, provider, channel, "+tokenDimension+" as token_name, count(*) as count, sum(final_quota) as quota, sum(input_tokens + output_tokens) as token_used").
 		Where("status = ? AND created_at >= ? AND created_at <= ?", ACUFinalizeStatusFinalized, startTime, endTime)
 	if userID > 0 {
 		query = query.Where("user_id = ?", userID)
 	}
 
 	var acuRows []*acuFlowQuotaData
-	if err := query.
-		Group("user_id, token_id, actual_model, provider, channel").
+	group := "user_id, token_id, actual_model, provider, channel"
+	if tokenDimension != "''" {
+		group += ", " + tokenDimension
+	}
+	if err := query.Group(group).
 		Order("quota DESC").
 		Find(&acuRows).Error; err != nil {
 		return nil, err
@@ -185,6 +201,7 @@ func appendACUFlowQuotaData(
 			Username:    usernameByID[acuRow.UserID],
 			NodeName:    "acu-router",
 			TokenID:     acuRow.TokenID,
+			TokenName:   acuRow.TokenName,
 			UseGroup:    "acu-auto",
 			ModelName:   acuRow.ModelName,
 			TokenUsed:   acuRow.TokenUsed,

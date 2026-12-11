@@ -410,6 +410,7 @@ function CostReferenceTooltip(props: {
 }
 
 export function LogCostDisplay(props: LogCostDisplayProps) {
+  const { t } = useTranslation()
   if (props.other?.user_charge_cny != null) {
     const breakdown = props.other.acu_cost_breakdown
     return (
@@ -428,6 +429,12 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
         </div>
       </TooltipProvider>
     )
+  }
+  const estimate = formatListDecimal(
+    props.other?.migration_estimated_charge_cny
+  )
+  if (estimate != null) {
+    return <span title={t('Estimated')}>{`≈¥${estimate}`}</span>
   }
   const isSubscription = props.other?.billing_source === 'subscription'
   const showToolSurcharge = hasToolSurcharge(props.other)
