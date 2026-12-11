@@ -21,7 +21,6 @@ interface MigrationStatus {
   old_user_id?: number
   new_user_id?: number
   phase: string
-  maintenance: boolean
   blockers?: string[]
   can_abort?: boolean
 }
@@ -38,9 +37,8 @@ export function UserIDMigration(props: { onComplete: () => void }) {
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState(false)
   const canExecute =
-    status?.maintenance &&
-    status.operation_id &&
-    !['released', 'aborted', 'abort_pending', 'planned', 'blocked'].includes(
+    status?.operation_id &&
+    !['released', 'aborted', 'abort_pending', 'blocked'].includes(
       status.phase
     )
   const abortOperationID = status?.can_abort ? status.operation_id : undefined
@@ -55,9 +53,6 @@ export function UserIDMigration(props: { onComplete: () => void }) {
     external_history_evidence_required: t(
       'Verify the external account history for this operation, then check again.'
     ),
-    external_window_evidence_required: t(
-      'Verify external ownership and pending work for this maintenance window, then check again.'
-    ),
     source_unavailable: t('Select an existing regular user.'),
     target_in_use: t('The target ID is already in use or reserved.'),
     identity_reserved: t('The target ID is already in use or reserved.'),
@@ -70,9 +65,6 @@ export function UserIDMigration(props: { onComplete: () => void }) {
     ),
     active_passkey: t(
       'Verify another sign-in method, then remove this passkey before changing the ID.'
-    ),
-    writer_cutover_required: t(
-      'Complete the writer cutover before changing the ID.'
     ),
   }
 
@@ -151,7 +143,7 @@ export function UserIDMigration(props: { onComplete: () => void }) {
             <DialogTitle>{t('Change User ID')}</DialogTitle>
             <DialogDescription>
               {t(
-                'Check both IDs before entering maintenance. The user must sign in again after the change.'
+                'Check both IDs before changing the ID. The user must sign in again after the change.'
               )}
             </DialogDescription>
           </DialogHeader>
@@ -223,10 +215,7 @@ export function UserIDMigration(props: { onComplete: () => void }) {
                   </p>
                 )}
                 {status.phase === 'released' && <p>{t('User ID changed.')}</p>}
-                {status.phase === 'eligible' && !status.maintenance && (
-                  <p>{t('Checks passed. Enter maintenance to continue.')}</p>
-                )}
-                {status.phase === 'eligible' && status.maintenance && (
+                {status.phase === 'eligible' && (
                   <p>
                     {t('Checks passed. Confirm the ID change to continue.')}
                   </p>

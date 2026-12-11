@@ -55,31 +55,28 @@ test('Root can retry a failed advance, cancel a waiting ID change, and start a n
   const root = createRoot(node)
   const operationID = '00596bfd-15ef-4b50-aa0f-e9503a052529'
   const statuses = [
-    { phase: 'idle', maintenance: false },
+    { phase: 'idle' },
     {
       phase: 'blocked',
-      maintenance: true,
       blockers: ['external_plugmem'],
       operation_id: operationID,
       can_abort: true,
     },
-    { phase: 'eligible', maintenance: true, operation_id: operationID },
+    { phase: 'eligible', operation_id: operationID },
     null,
     {
       phase: 'draining',
-      maintenance: true,
       can_abort: true,
       operation_id: operationID,
     },
     {
       phase: 'abort_pending',
-      maintenance: true,
       can_abort: true,
       operation_id: operationID,
     },
-    { phase: 'aborted', maintenance: true, operation_id: operationID },
-    { phase: 'eligible', maintenance: true, operation_id: operationID },
-    { phase: 'released', maintenance: true },
+    { phase: 'aborted', operation_id: operationID },
+    { phase: 'eligible', operation_id: operationID },
+    { phase: 'released' },
   ]
   const requests: unknown[] = []
   api.defaults.adapter = async (config) => {

@@ -24,7 +24,7 @@ func TestConsoleUserIDDoesNotApplyRouterBeforeConsoleSettlement(t *testing.T) {
 		_, _ = response.Write([]byte(`{"operation_id":"00596bfd-15ef-4b50-aa0f-e9503a052529","old_user_id":"1","new_user_id":"50","phase":"ready"}`))
 	}))
 	t.Cleanup(router.Close)
-	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "false")
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
 	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", "synthetic-router-secret")
 
@@ -57,26 +57,27 @@ func TestConsoleUserIDRejectsConfirmationForCanceledPlan(t *testing.T) {
 	require.True(t, created)
 	_, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, true, operation.OperationID, "")
 	require.ErrorIs(t, err, model.ErrConsoleMigrationConflict)
-	current, err := model.ConsoleUserIDMigrationState(ctx, user.Id, 50)
+	current, err := model.ConsoleUserIDMigrationByOperation(ctx, replacement.OperationID, user.Id, 50)
 	require.NoError(t, err)
 	assert.Equal(t, replacement.OperationID, current.OperationID)
 	assert.Equal(t, model.ConsoleIDPlanned, current.Phase)
 }
 
-func TestConsoleUserIDPlannedAbortRequiresWriterFences(t *testing.T) {
+func TestConsoleUserIDPlannedAbortDoesNotRequireMaintenanceMode(t *testing.T) {
 	ctx := context.Background()
-	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "false")
 	user := setupAuthSessionTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.ConsoleUserIDMigration{}))
 	operation := model.ConsoleUserIDMigration{OperationID: "00596bfd-15ef-4b50-aa0f-e9503a052529", OldUserID: user.Id, NewUserID: 50, ActorID: 1}
 	created, err := model.PlanConsoleUserIDMigration(ctx, &operation)
 	require.NoError(t, err)
 	require.True(t, created)
-	_, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
-	require.ErrorContains(t, err, "writer fence is unavailable")
-	current, err := model.ConsoleUserIDMigrationState(ctx, user.Id, 50)
+	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
 	require.NoError(t, err)
-	assert.Equal(t, model.ConsoleIDPlanned, current.Phase)
+	assert.Equal(t, model.ConsoleIDAborted, status.Phase)
+	current, err := model.ConsoleUserIDMigrationByOperation(ctx, operation.OperationID, user.Id, 50)
+	require.NoError(t, err)
+	assert.Equal(t, model.ConsoleIDAborted, current.Phase)
 }
 
 func TestConsoleUserIDAbortRequiresRouterConfirmation(t *testing.T) {
@@ -102,7 +103,7 @@ func TestConsoleUserIDAbortRequiresRouterConfirmation(t *testing.T) {
 		response.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(router.Close)
-	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "false")
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
 	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", "synthetic-router-secret")
 

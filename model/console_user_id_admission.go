@@ -113,19 +113,9 @@ func registerConsoleIDWriter(db *gorm.DB, allowBootstrap bool) (string, error) {
 		if !held {
 			return errors.New("Console writer admission is held by another process")
 		}
-		var migrations, drains sql.NullString
-		if err := tx.Raw("SELECT to_regclass('console_user_id_migrations')::text, to_regclass('console_id_writer_drains')::text").Row().Scan(&migrations, &drains); err != nil {
+		var drains sql.NullString
+		if err := tx.Raw("SELECT to_regclass('console_id_writer_drains')::text").Row().Scan(&drains); err != nil {
 			return errors.New("Console writer admission tables could not be verified")
-		}
-		if migrations.Valid {
-			var active bool
-			if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN (?, ?, ?))",
-				ConsoleIDReleased, ConsoleIDAborted, ConsoleIDPlanned).Scan(&active).Error; err != nil {
-				return errors.New("Console user ID migration state could not be verified")
-			}
-			if active {
-				return errors.New("an incomplete user ID migration prevents normal Console startup")
-			}
 		}
 		if !drains.Valid {
 			if !allowBootstrap {

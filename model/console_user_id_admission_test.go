@@ -130,8 +130,9 @@ func TestConsoleAdmissionDurableRegistrationProtectsMixedVersions(t *testing.T) 
 	require.NoError(t, restartedDB.Where("id = ?", restoredWriterID).Delete(&ConsoleIDWriterDrain{}).Error)
 
 	require.NoError(t, restartedDB.Exec("INSERT INTO console_user_id_migrations VALUES (?)", ConsoleIDReserved).Error)
-	_, err = registerConsoleIDWriter(restartedDB, false)
-	require.EqualError(t, err, "an incomplete user ID migration prevents normal Console startup")
+	activeWriterID, err := registerConsoleIDWriter(restartedDB, false)
+	require.NoError(t, err, "an incomplete ID migration must not prevent normal Console startup")
+	require.NoError(t, restartedDB.Where("id = ?", activeWriterID).Delete(&ConsoleIDWriterDrain{}).Error)
 	require.NoError(t, restartedDB.Model(&ConsoleIDWriterDrain{}).Pluck("id", &remaining).Error)
 	assert.Empty(t, remaining)
 }

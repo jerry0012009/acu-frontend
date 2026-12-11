@@ -365,14 +365,6 @@ func (operation *ConsoleUserIDMigration) RecordRouterPhase(ctx context.Context, 
 		if operation.Phase != ConsoleIDPlanned && operation.Phase != ConsoleIDReserved {
 			return ErrConsoleMigrationConflict
 		}
-		if operation.Phase == ConsoleIDPlanned {
-			if !ConsoleIDMaintenanceMode() {
-				return ErrConsoleMigrationConflict
-			}
-			if err := verifyConsoleIDWriterFences(ctx, DB, LOG_DB); err != nil {
-				return err
-			}
-		}
 	case ConsoleIDAborted:
 		if operation.Phase != ConsoleIDAbortPending {
 			return ErrConsoleMigrationConflict
