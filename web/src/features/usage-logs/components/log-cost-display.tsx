@@ -430,7 +430,9 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
       </TooltipProvider>
     )
   }
-  const estimate = formatListDecimal(props.other?.migration_estimated_charge_cny)
+  const estimate = formatListDecimal(
+    props.other?.migration_estimated_charge_cny
+  )
   if (estimate != null) {
     return <span title={t('Estimated')}>{`≈¥${estimate}`}</span>
   }

@@ -172,7 +172,10 @@ describe('log cost display', () => {
       other: { migration_estimated_charge_cny: '0.5' },
     })
     try {
-      assert.equal(normalizedText(rendered.container.textContent), '≈¥0.50000000')
+      assert.equal(
+        normalizedText(rendered.container.textContent),
+        '≈¥0.50000000'
+      )
     } finally {
       await unmountCost(rendered)
     }

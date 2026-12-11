@@ -16,4 +16,4 @@
 
 ## 发布前置
 
-主库先准备 `quota_data.historical_token_name` 和 `acu_usage_finalizes.historical_token_name` 两列可空 `varchar(64)`，以及 `console_migration_events.flow_attributed` 可空布尔列。部署前检查列与代码一致。独立关系日志库沿用 #30 表结构。旧版本可以保留并忽略这三列。若回退期间仍需导入历史，需使用该版本可识别的包。回退到 #30 时，流量暂时按旧逻辑显示历史 Key，保留列可供恢复。沿用 #30 对供应商报表和日汇总触发器的发布约束。
+在已完成 #30 兼容迁移的 PostgreSQL 主库上，用 `psql -v ON_ERROR_STOP=1 -f deploy/console-migration-reporting-postgres.sql` 先准备 `quota_data.historical_token_name` 和 `acu_usage_finalizes.historical_token_name` 两列可空 `varchar(64)`，以及 `console_migration_events.flow_attributed` 可空布尔列。脚本在同一事务内执行。遇到锁等待超时可在锁释放后重试。部署前检查列与代码一致。独立关系日志库沿用 #30 表结构。旧版本可以保留并忽略这三列。若回退期间仍需导入历史，需使用该版本可识别的包。回退到 #30 时，流量暂时按旧逻辑显示历史 Key，保留列可供恢复。沿用 #30 对供应商报表和日汇总触发器的发布约束。
