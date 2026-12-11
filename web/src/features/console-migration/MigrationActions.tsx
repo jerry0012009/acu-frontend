@@ -21,6 +21,7 @@ import {
   downloadMigrationPackage,
   importMigrationAccounts,
   migrationUsersSchema,
+  parseMigrationHistoryRange,
   parseMigrationUserIds,
   type MigrationUsers,
 } from './api'
@@ -108,15 +109,19 @@ function MigrationDialog(props: {
     try {
       if (exporting) {
         const userIDs = parseMigrationUserIds(String(form.get('ids') ?? ''))
-        const start = Date.parse(String(form.get('start'))) / 1000
-        const end = Date.parse(String(form.get('end'))) / 1000
-        if (!userIDs.length || (history && !(start < end))) {
+        const range = history
+          ? parseMigrationHistoryRange(
+              String(form.get('start')),
+              String(form.get('end'))
+            )
+          : undefined
+        if (!userIDs.length || (history && !range)) {
           throw new Error('migration_invalid')
         }
         const data = await consoleMigrationRequest(
           props.kind,
           'export',
-          history ? { user_ids: userIDs, start, end } : { user_ids: userIDs }
+          history ? { user_ids: userIDs, ...range } : { user_ids: userIDs }
         )
         downloadMigrationPackage(props.kind, data)
         props.onClose()
