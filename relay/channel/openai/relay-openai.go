@@ -432,7 +432,18 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		}
 		c.Set("acu_mem_embedding_actual_model", actualModel)
 		settlementStarted := time.Now()
-		settlementErr := service.PostTextConsumeQuota(c, info, usage, nil)
+		var settlementErr error
+		if _, local := model.VerifiedACUMemLocalEmbedding(c); local {
+			if actualModel != model.ACUMemLocalEmbeddingModel {
+				return nil, types.NewOpenAIError(errors.New("unexpected local embedding model"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+			}
+			settlementErr = model.SettleACUMemEmbedding(c, model.RecordConsumeLogParams{
+				ChannelId: info.ChannelId, TokenId: info.TokenId, TokenName: c.GetString("token_name"), Group: info.UsingGroup,
+				ModelName: actualModel, PromptTokens: usage.PromptTokens, Other: map[string]any{"actual_model": actualModel},
+			})
+		} else {
+			settlementErr = service.PostTextConsumeQuota(c, info, usage, nil)
+		}
 		if timing := info.ACUMemEmbeddingTiming; timing != nil {
 			timing.ObserveSettlement(time.Since(settlementStarted))
 		}
