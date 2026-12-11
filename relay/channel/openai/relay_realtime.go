@@ -139,13 +139,11 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 							localUsage.InputTokenDetails.AudioTokens += audioToken
 							realtimeUsage = localUsage
 						}
+						addRealtimeUsage(sumUsage, realtimeUsage)
 						localUsage = &dto.RealtimeUsage{}
-						updated := *sumUsage
-						addRealtimeUsage(&updated, realtimeUsage)
-						if err := service.ReserveRealtimeQuota(info, &updated); err != nil {
+						if err := service.ReserveRealtimeQuota(c, info, sumUsage); err != nil {
 							return fmt.Errorf("reserve Realtime usage: %w", err)
 						}
-						*sumUsage = updated
 
 					} else if realtimeEvent.Type == dto.RealtimeEventTypeSessionUpdated || realtimeEvent.Type == dto.RealtimeEventTypeSessionCreated {
 						realtimeSession := realtimeEvent.Session

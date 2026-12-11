@@ -23,10 +23,12 @@ func TestRealtimeBillingSettlesCumulativeUsageAndConfirmsLogs(t *testing.T) {
 		name       string
 		preConsume int
 		logFail    bool
+		shortfall  bool
 	}{
 		{name: "reserve cumulative usage", preConsume: 20},
 		{name: "refund unused reservation", preConsume: 300},
 		{name: "independent log write failed", preConsume: 20, logFail: true},
+		{name: "delivered usage exceeds remaining wallet", preConsume: 20, shortfall: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			previousDB, previousLogDB := model.DB, model.LOG_DB
@@ -46,7 +48,11 @@ func TestRealtimeBillingSettlesCumulativeUsageAndConfirmsLogs(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, primaryPool.Close()) })
 			require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}))
-			seedUser(t, 1, 1_000)
+			startingQuota := 1_000
+			if test.shortfall {
+				startingQuota = 200
+			}
+			seedUser(t, 1, startingQuota)
 			seedToken(t, 1, 1, "fixture-realtime-key", 1_000)
 			seedChannel(t, 1)
 
@@ -78,21 +84,30 @@ func TestRealtimeBillingSettlesCumulativeUsageAndConfirmsLogs(t *testing.T) {
 			}
 			require.Nil(t, PreConsumeBilling(ctx, test.preConsume, info))
 			for _, input := range []int{2, 100, 102} {
-				require.NoError(t, ReserveRealtimeQuota(info, &dto.RealtimeUsage{
+				if test.shortfall && input >= 100 {
+					break
+				}
+				require.NoError(t, ReserveRealtimeQuota(ctx, info, &dto.RealtimeUsage{
 					TotalTokens: input, InputTokens: input, InputTokenDetails: dto.InputTokenDetails{TextTokens: input},
 				}))
 			}
-			PostWssConsumeQuota(ctx, info, modelName, &dto.RealtimeUsage{
+			usage := &dto.RealtimeUsage{
 				TotalTokens: 102, InputTokens: 102, InputTokenDetails: dto.InputTokenDetails{TextTokens: 102},
-			}, "")
+			}
+			expectedCharge := 255
+			if test.shortfall {
+				require.ErrorContains(t, ReserveRealtimeQuota(ctx, info, usage), "insufficient wallet quota")
+				expectedCharge = 20
+			}
+			PostWssConsumeQuota(ctx, info, modelName, usage, "")
 
 			var user model.User
 			var key model.Token
 			require.NoError(t, model.DB.First(&user, 1).Error)
 			require.NoError(t, model.DB.First(&key, 1).Error)
-			assert.Equal(t, 745, user.Quota)
-			assert.Equal(t, user.Quota, key.RemainQuota)
-			assert.Equal(t, 255, key.UsedQuota)
+			assert.Equal(t, startingQuota-expectedCharge, user.Quota)
+			assert.Equal(t, 1000-expectedCharge, key.RemainQuota)
+			assert.Equal(t, expectedCharge, key.UsedQuota)
 			var entries []model.Log
 			require.NoError(t, logs.Where("type = ?", model.LogTypeConsume).Find(&entries).Error)
 			if test.logFail {
@@ -101,10 +116,15 @@ func TestRealtimeBillingSettlesCumulativeUsageAndConfirmsLogs(t *testing.T) {
 				return
 			}
 			require.Len(t, entries, 1)
-			assert.Equal(t, 255, entries[0].Quota)
+			assert.Equal(t, expectedCharge, entries[0].Quota)
 			assert.Equal(t, 102, entries[0].PromptTokens)
 			assert.Equal(t, "fixture-realtime-request", entries[0].RequestId)
-			assert.NoError(t, DrainBillingRefunds())
+			if test.shortfall {
+				assert.Contains(t, entries[0].Other, `"realtime_unconfirmed_quota":235`)
+				assert.ErrorContains(t, DrainBillingRefunds(), "unconfirmed")
+			} else {
+				assert.NoError(t, DrainBillingRefunds())
+			}
 		})
 	}
 }

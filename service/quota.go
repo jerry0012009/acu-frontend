@@ -84,7 +84,7 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 	return common.QuotaFromDecimalChecked(quota)
 }
 
-func ReserveRealtimeQuota(relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) error {
+func ReserveRealtimeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) error {
 	if relayInfo.Billing == nil || relayInfo.PriceData.UsePrice {
 		return nil
 	}
@@ -106,8 +106,12 @@ func ReserveRealtimeQuota(relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeU
 	quota, clamp := calculateAudioQuota(quotaInfo)
 	noteQuotaClamp(relayInfo, clamp)
 	if clamp != nil {
-		return clamp
+		return recordRealtimeReserveFailure(ctx, relayInfo, quota, clamp)
 	}
+	return reserveRealtimeCharge(ctx, relayInfo, quota)
+}
+
+func reserveRealtimeCharge(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, quota int) error {
 	delta := quota - relayInfo.Billing.GetPreConsumedQuota()
 	if delta <= 0 {
 		return nil
@@ -115,13 +119,24 @@ func ReserveRealtimeQuota(relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeU
 	if relayInfo.BillingSource == BillingSourceWallet {
 		userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 		if err != nil {
-			return err
+			return recordRealtimeReserveFailure(ctx, relayInfo, quota, err)
 		}
 		if userQuota < delta {
-			return fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(delta))
+			return recordRealtimeReserveFailure(ctx, relayInfo, quota, errors.New("insufficient wallet quota"))
 		}
 	}
-	return relayInfo.Billing.Reserve(quota)
+	if err := relayInfo.Billing.Reserve(quota); err != nil {
+		return recordRealtimeReserveFailure(ctx, relayInfo, quota, err)
+	}
+	return nil
+}
+
+func recordRealtimeReserveFailure(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, expected int, err error) error {
+	relayInfo.RealtimeReserveFailed = true
+	billingDrainFailed.Store(true)
+	confirmed := relayInfo.Billing.GetPreConsumedQuota()
+	logger.LogError(ctx, fmt.Sprintf("Realtime reservation unconfirmed, user_id=%d token_id=%d expected_quota=%d reserved_quota=%d: %v", relayInfo.UserId, relayInfo.TokenId, expected, confirmed, err))
+	return err
 }
 
 func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
@@ -194,6 +209,16 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 			"tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
 	}
 
+	expectedQuota := quota
+	if relayInfo.Billing != nil {
+		if !relayInfo.RealtimeReserveFailed {
+			_ = reserveRealtimeCharge(ctx, relayInfo, quota)
+		}
+		if relayInfo.RealtimeReserveFailed {
+			quota = min(quota, relayInfo.Billing.GetPreConsumedQuota())
+			logger.LogError(ctx, fmt.Sprintf("Realtime usage requires reconciliation, user_id=%d token_id=%d prompt_tokens=%d completion_tokens=%d expected_quota=%d confirmed_quota=%d: outstanding_quota=%d", relayInfo.UserId, relayInfo.TokenId, usage.InputTokens, usage.OutputTokens, expectedQuota, quota, expectedQuota-quota))
+		}
+	}
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
 		billingDrainFailed.Store(true)
 		logger.LogError(ctx, fmt.Sprintf("Realtime settlement unconfirmed, user_id=%d token_id=%d quota=%d: %v", relayInfo.UserId, relayInfo.TokenId, quota, err))
@@ -212,6 +237,9 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		completionRatio.InexactFloat64(), audioRatio.InexactFloat64(), audioCompletionRatio.InexactFloat64(), modelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	if tieredResult != nil {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
+	}
+	if relayInfo.RealtimeReserveFailed {
+		other["realtime_unconfirmed_quota"] = expectedQuota - quota
 	}
 	attachQuotaSaturation(ctx, relayInfo, other)
 	if err := model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
