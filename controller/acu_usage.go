@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -22,6 +23,11 @@ func FinalizeACUUsage(c *gin.Context) {
 		return
 	}
 	response, err := service.FinalizeACUUsage(request, c.GetString(middleware.ACUFinalizePayloadHashKey))
+	if errors.Is(err, service.ErrACUFinalizeRetry) {
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": service.ErrACUFinalizeRetry.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
