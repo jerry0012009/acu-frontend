@@ -48,6 +48,19 @@ test('shows a mixed total without internal historical conversion annotations', a
   assert.equal(html.replaceAll(/<[^>]+>/g, ''), '¥0.0028740004')
 })
 
+test('marks totals that include a migrated charge estimate', async () => {
+  const html = await renderAmount({
+    quota: 50000,
+    rpm: 0,
+    tpm: 0,
+    user_charge_cny: '0.5',
+    legacy_charge_count: 1,
+    migration_estimate_count: 1,
+  })
+  assert.ok(html.includes('≈¥0.50'))
+  assert.ok(html.includes('title="Estimated"'))
+})
+
 test('keeps a tiny positive exact total visible', async () => {
   assert.ok(
     (

@@ -166,6 +166,21 @@ describe('log cost display', () => {
     await unmountCost(rendered)
   })
 
+  test('labels the source estimate for migrated quota-only consumption', async () => {
+    const rendered = await renderCost({
+      quota: 50000,
+      other: { migration_estimated_charge_cny: '0.5' },
+    })
+    try {
+      assert.equal(
+        normalizedText(rendered.container.textContent),
+        '≈¥0.50000000'
+      )
+    } finally {
+      await unmountCost(rendered)
+    }
+  })
+
   test('keeps zero-cost ACU records denominated in CNY', async () => {
     const rendered = await renderCost({
       quota: 0,

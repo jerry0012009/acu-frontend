@@ -50,13 +50,14 @@ type ConsoleMigrationAccount struct {
 }
 
 type ConsoleMigrationEvent struct {
-	Key           string `gorm:"type:char(64);primaryKey"`
-	Source        string `gorm:"type:char(32);not null"`
-	SourceUserID  int    `gorm:"not null"`
-	SourceEventID int    `gorm:"not null"`
-	Kind          string `gorm:"type:varchar(16);not null"`
-	Digest        string `gorm:"type:char(64);not null"`
-	TargetUserID  int    `gorm:"index;not null"`
+	Key            string `gorm:"type:char(64);primaryKey"`
+	Source         string `gorm:"type:char(32);not null"`
+	SourceUserID   int    `gorm:"not null"`
+	SourceEventID  int    `gorm:"not null"`
+	Kind           string `gorm:"type:varchar(16);not null"`
+	Digest         string `gorm:"type:char(64);not null"`
+	TargetUserID   int    `gorm:"index;not null"`
+	FlowAttributed bool
 }
 
 type ConsoleMigrationHeader struct {
