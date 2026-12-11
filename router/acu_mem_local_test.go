@@ -158,6 +158,8 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 		require.True(t, strings.Contains(receipt.Body.String(), `"state":"unknown"`))
 	}
 	blocking.Store(false)
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update("quota", memBank).Error)
+	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Update("remain_quota", memBank).Error)
 	idleFixtureOrigin(t, db)
 	scope := idleFixtureScope("101", "router", idleOperation)
 	grant := idleFixtureAt(t, idleFixtureMint(t, engine, scope, memCallerA, "201"), time.Now().Unix())
