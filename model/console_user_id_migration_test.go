@@ -30,24 +30,24 @@ func TestConsoleUserIDPreflightSharesSingleConnectionWithLogs(t *testing.T) {
 	var blocker string
 	require.NoError(t, DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		blocker, err = inspectConsoleUserIDMigration(tx, 9, 50)
+		blocker, err = inspectConsoleUserIDMigration(tx, 9, 50, "")
 		return err
 	}))
 	assert.Equal(t, "target_in_use", blocker)
 
 	require.NoError(t, DB.Create(&PasskeyCredential{UserID: 9, CredentialID: "fixture-credential", PublicKey: "fixture-public-key"}).Error)
-	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51)
+	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51, "")
 	require.NoError(t, err)
 	assert.Equal(t, "active_passkey", blocker)
 	require.NoError(t, DB.Delete(&PasskeyCredential{}, "user_id = ?", 9).Error)
 	pending := true
 	task := Task{UserId: 9, Status: TaskStatusSuccess, Quota: 17, BillingPending: &pending}
 	require.NoError(t, DB.Create(&task).Error)
-	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51)
+	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51, "")
 	require.NoError(t, err)
 	assert.Equal(t, "pending_console_work", blocker)
 	require.NoError(t, task.ConfirmBilling())
-	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51)
+	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51, "")
 	require.NoError(t, err)
 	assert.Empty(t, blocker)
 }

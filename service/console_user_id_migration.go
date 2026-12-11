@@ -108,13 +108,18 @@ func FindConsoleUserIDMigration(ctx context.Context) (ConsoleIDMigrationResult, 
 	if err != nil {
 		return ConsoleIDMigrationResult{}, err
 	}
-	return RunConsoleUserIDMigration(ctx, operation.OldUserID, operation.NewUserID, 0, false, "")
+	if operation.Phase == model.ConsoleIDPlanned {
+		maintenance := model.ConsoleIDMaintenanceMode()
+		return ConsoleIDMigrationResult{Phase: operation.Phase, OperationID: operation.OperationID, OldUserID: operation.OldUserID,
+			NewUserID: operation.NewUserID, Maintenance: maintenance, CanAbort: !maintenance}, nil
+	}
+	return RunConsoleUserIDMigration(ctx, operation.OldUserID, operation.NewUserID, 0, false, "", "")
 }
 
-func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, execute bool, abortOperationID string) (result ConsoleIDMigrationResult, err error) {
+func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, execute bool, expectedOperationID, abortOperationID string) (result ConsoleIDMigrationResult, err error) {
 	maintenance := model.ConsoleIDMaintenanceMode()
 	if abortOperationID != "" {
-		if !maintenance || execute {
+		if execute {
 			return result, model.ErrConsoleMigrationConflict
 		}
 		operation, err := model.ConsoleUserIDMigrationByOperation(ctx, abortOperationID, oldID, newID)
@@ -123,6 +128,15 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 		}
 		if err != nil {
 			return result, err
+		}
+		if !maintenance && operation.Phase == model.ConsoleIDPlanned {
+			if err := operation.CancelPlan(ctx); err != nil {
+				return result, err
+			}
+			return ConsoleIDMigrationResult{OperationID: operation.OperationID, Phase: model.ConsoleIDAborted}, nil
+		}
+		if !maintenance || operation.Phase == model.ConsoleIDPlanned {
+			return result, model.ErrConsoleMigrationConflict
 		}
 		result, err = abortConsoleUserIDMigration(ctx, &operation)
 		result.OperationID = operation.OperationID
@@ -136,11 +150,15 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 		if operation.Phase != "" {
 			result.OperationID = operation.OperationID
 			result.OldUserID, result.NewUserID = operation.OldUserID, operation.NewUserID
-			result.CanAbort = maintenance && result.Phase != model.ConsoleIDRouterApplied && (operation.Phase == model.ConsoleIDReserved || operation.Phase == model.ConsoleIDAbortPending)
+			result.CanAbort = (!maintenance && operation.Phase == model.ConsoleIDPlanned) ||
+				(maintenance && result.Phase != model.ConsoleIDRouterApplied && (operation.Phase == model.ConsoleIDReserved || operation.Phase == model.ConsoleIDAbortPending))
 		}
 	}()
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return result, err
+	}
+	if execute && (expectedOperationID == "" || operation.OperationID != expectedOperationID) {
+		return result, model.ErrConsoleMigrationConflict
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		blocker, err := model.PreflightConsoleUserIDMigration(ctx, oldID, newID)
@@ -151,11 +169,26 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 			return ConsoleIDMigrationResult{Phase: "blocked", Blockers: []string{blocker}}, nil
 		}
 		operation = model.ConsoleUserIDMigration{OperationID: uuid.NewString(), OldUserID: oldID, NewUserID: newID, ActorID: actorID}
+		created, err := model.PlanConsoleUserIDMigration(ctx, &operation)
+		if err != nil {
+			return result, err
+		}
+		if !created {
+			operation, err = model.ConsoleUserIDMigrationState(ctx, oldID, newID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ConsoleIDMigrationResult{Phase: "blocked", Blockers: []string{"identity_reserved"}}, nil
+			}
+			if err != nil {
+				return result, err
+			}
+		}
+	}
+	if operation.Phase == model.ConsoleIDPlanned {
 		result, err = requestConsoleIDRouterPhase(ctx, "preflight", operation)
 		if err != nil || result.Phase != "eligible" || !execute || !maintenance {
 			return result, err
 		}
-		blocker, err = model.ReserveConsoleUserIDMigration(ctx, &operation)
+		blocker, err := model.ReserveConsoleUserIDMigration(ctx, &operation)
 		if err != nil {
 			return result, err
 		}

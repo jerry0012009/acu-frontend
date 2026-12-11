@@ -14,6 +14,7 @@ func ConsoleUserIDMigration(c *gin.Context) {
 		OldUserID        int    `json:"old_user_id"`
 		NewUserID        int    `json:"new_user_id"`
 		Execute          bool   `json:"execute"`
+		OperationID      string `json:"operation_id"`
 		AbortOperationID string `json:"abort_operation_id"`
 		FindActive       bool   `json:"find_active"`
 	}
@@ -21,7 +22,7 @@ func ConsoleUserIDMigration(c *gin.Context) {
 		return
 	}
 	if input.FindActive {
-		if input.OldUserID != 0 || input.NewUserID != 0 || input.Execute || input.AbortOperationID != "" {
+		if input.OldUserID != 0 || input.NewUserID != 0 || input.Execute || input.OperationID != "" || input.AbortOperationID != "" {
 			consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
 			return
 		}
@@ -40,6 +41,16 @@ func ConsoleUserIDMigration(c *gin.Context) {
 			return
 		}
 	}
-	result, err := service.RunConsoleUserIDMigration(c.Request.Context(), input.OldUserID, input.NewUserID, c.GetInt("id"), input.Execute, input.AbortOperationID)
+	if input.Execute {
+		id, err := uuid.Parse(input.OperationID)
+		if err != nil || id == uuid.Nil || id.String() != input.OperationID {
+			consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
+			return
+		}
+	} else if input.OperationID != "" {
+		consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
+		return
+	}
+	result, err := service.RunConsoleUserIDMigration(c.Request.Context(), input.OldUserID, input.NewUserID, c.GetInt("id"), input.Execute, input.OperationID, input.AbortOperationID)
 	consoleMigrationResponse(c, result, err)
 }

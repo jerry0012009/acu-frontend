@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS console_user_id_migrations (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_console_id_migrations_active_old ON console_user_id_migrations (old_user_id) WHERE phase <> 'aborted';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_console_id_migrations_active_new ON console_user_id_migrations (new_user_id) WHERE phase <> 'aborted';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_console_id_migrations_single_plan ON console_user_id_migrations (phase) WHERE phase = 'planned';
 DROP INDEX IF EXISTS idx_console_user_id_migrations_old_user_id;
 DROP INDEX IF EXISTS idx_console_user_id_migrations_new_user_id;
 

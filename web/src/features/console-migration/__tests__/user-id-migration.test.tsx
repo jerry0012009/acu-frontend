@@ -57,7 +57,7 @@ test('Root can retry a failed advance, cancel a waiting ID change, and start a n
   const statuses = [
     { phase: 'idle', maintenance: false },
     { phase: 'blocked', maintenance: false, blockers: ['external_plugmem'] },
-    { phase: 'eligible', maintenance: true },
+    { phase: 'eligible', maintenance: true, operation_id: operationID },
     null,
     {
       phase: 'draining',
@@ -72,7 +72,7 @@ test('Root can retry a failed advance, cancel a waiting ID change, and start a n
       operation_id: operationID,
     },
     { phase: 'aborted', maintenance: true, operation_id: operationID },
-    { phase: 'eligible', maintenance: true },
+    { phase: 'eligible', maintenance: true, operation_id: operationID },
     { phase: 'released', maintenance: true },
   ]
   const requests: unknown[] = []
@@ -208,6 +208,7 @@ test('Root can retry a failed advance, cancel a waiting ID change, and start a n
         old_user_id: 21,
         new_user_id: 42,
         execute: action === 'execute',
+        ...(action === 'execute' ? { operation_id: operationID } : {}),
         ...(action === 'abort' ? { abort_operation_id: operationID } : {}),
       }))
     )

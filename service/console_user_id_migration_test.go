@@ -28,13 +28,34 @@ func TestConsoleUserIDDoesNotApplyRouterBeforeConsoleSettlement(t *testing.T) {
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
 	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", "synthetic-router-secret")
 
-	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, true, "")
+	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, true, operation.OperationID, "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"pending_console_work"}, status.Blockers)
 	assert.True(t, status.CanAbort)
 	require.Len(t, requests, 2)
 	assert.Equal(t, "/internal/admin/user-id-migrations/prepare", <-requests)
 	assert.Equal(t, "/internal/admin/user-id-migrations/status", <-requests)
+}
+
+func TestConsoleUserIDRejectsConfirmationForCanceledPlan(t *testing.T) {
+	ctx := context.Background()
+	user := setupAuthSessionTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.ConsoleUserIDMigration{}))
+	operation := model.ConsoleUserIDMigration{OperationID: "00596bfd-15ef-4b50-aa0f-e9503a052529", OldUserID: user.Id, NewUserID: 50, ActorID: 1}
+	created, err := model.PlanConsoleUserIDMigration(ctx, &operation)
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NoError(t, operation.CancelPlan(ctx))
+	replacement := model.ConsoleUserIDMigration{OperationID: "fcb3d268-c184-47da-8914-164708a8c0b0", OldUserID: user.Id, NewUserID: 50, ActorID: 1}
+	created, err = model.PlanConsoleUserIDMigration(ctx, &replacement)
+	require.NoError(t, err)
+	require.True(t, created)
+	_, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, true, operation.OperationID, "")
+	require.ErrorIs(t, err, model.ErrConsoleMigrationConflict)
+	current, err := model.ConsoleUserIDMigrationState(ctx, user.Id, 50)
+	require.NoError(t, err)
+	assert.Equal(t, replacement.OperationID, current.OperationID)
+	assert.Equal(t, model.ConsoleIDPlanned, current.Phase)
 }
 
 func TestConsoleUserIDAbortRequiresRouterConfirmation(t *testing.T) {
@@ -64,15 +85,15 @@ func TestConsoleUserIDAbortRequiresRouterConfirmation(t *testing.T) {
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
 	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", "synthetic-router-secret")
 
-	_, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, operation.OperationID)
+	_, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
 	require.ErrorContains(t, err, "HTTP 503")
-	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "")
+	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", "")
 	require.NoError(t, err)
 	assert.True(t, status.CanAbort)
 	assert.Equal(t, model.ConsoleIDAbortPending, status.Phase)
-	_, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, true, "")
+	_, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, true, operation.OperationID, "")
 	require.ErrorContains(t, err, "unexpected Router migration identity")
-	status, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, operation.OperationID)
+	status, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
 	require.NoError(t, err)
 	assert.Equal(t, model.ConsoleIDAborted, status.Phase)
 	assert.False(t, status.CanAbort)
@@ -84,7 +105,7 @@ func TestConsoleUserIDAbortRequiresRouterConfirmation(t *testing.T) {
 	successor := operation
 	successor.OperationID = "30596bfd-15ef-4b50-aa0f-e9503a052529"
 	require.NoError(t, model.DB.Create(&successor).Error)
-	status, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, operation.OperationID)
+	status, err = RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
 	require.NoError(t, err)
 	assert.Equal(t, model.ConsoleIDAborted, status.Phase)
 	state, err := model.ConsoleUserIDMigrationState(ctx, user.Id, 50)
@@ -111,7 +132,7 @@ func TestConsoleUserIDAbortAfterRouterApplyKeepsOperationFenced(t *testing.T) {
 	t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
 	t.Setenv("ACU_TRUSTED_IDENTITY_SECRET", "synthetic-router-secret")
 
-	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, operation.OperationID)
+	status, err := RunConsoleUserIDMigration(ctx, user.Id, 50, 1, false, "", operation.OperationID)
 	require.NoError(t, err)
 	assert.Equal(t, model.ConsoleIDRouterApplied, status.Phase)
 	assert.False(t, status.CanAbort)

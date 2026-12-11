@@ -7,9 +7,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
+	ConsoleIDPlanned       = "planned"
 	ConsoleIDReserved      = "reserved"
 	ConsoleIDAbortPending  = "abort_pending"
 	ConsoleIDAborted       = "aborted"
@@ -61,7 +63,7 @@ func ActiveConsoleUserIDMigration(ctx context.Context) (ConsoleUserIDMigration, 
 	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		return operation, gorm.ErrRecordNotFound
 	}
-	err := DB.WithContext(ctx).Where("phase NOT IN ?", []string{ConsoleIDReleased, ConsoleIDAborted}).Take(&operation).Error
+	err := DB.WithContext(ctx).Where("phase NOT IN ?", []string{ConsoleIDReleased, ConsoleIDAborted}).Order("CASE WHEN phase = 'planned' THEN 1 ELSE 0 END").Take(&operation).Error
 	return operation, err
 }
 
@@ -75,8 +77,8 @@ func ConsoleIDMigrationAllowsCallback(ctx context.Context, userID string) (bool,
 	}
 	var count int64
 	err = DB.WithContext(ctx).Model(&ConsoleUserIDMigration{}).
-		Where("phase <> ? AND ((old_user_id = ? AND phase NOT IN ?) OR (new_user_id = ? AND phase <> ?))",
-			ConsoleIDAborted, id, []string{ConsoleIDReserved, ConsoleIDAbortPending}, id, ConsoleIDReleased).
+		Where("phase NOT IN ? AND ((old_user_id = ? AND phase NOT IN ?) OR (new_user_id = ? AND phase <> ?))",
+			[]string{ConsoleIDAborted, ConsoleIDPlanned}, id, []string{ConsoleIDReserved, ConsoleIDAbortPending}, id, ConsoleIDReleased).
 		Limit(1).Count(&count).Error
 	return count == 0, err
 }
@@ -114,10 +116,10 @@ func consoleMigrationSourceUserIDs(ctx context.Context, ids []int) (map[int]int,
 }
 
 func PreflightConsoleUserIDMigration(ctx context.Context, oldID, newID int) (string, error) {
-	return preflightConsoleUserIDMigration(DB.WithContext(ctx), oldID, newID)
+	return preflightConsoleUserIDMigration(DB.WithContext(ctx), oldID, newID, "")
 }
 
-func preflightConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error) {
+func preflightConsoleUserIDMigration(tx *gorm.DB, oldID, newID int, plannedID string) (string, error) {
 	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) || !common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
 		return "unsupported_storage", nil
 	}
@@ -128,10 +130,10 @@ func preflightConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, err
 	if !transactionalSequence {
 		return "unsupported_storage", nil
 	}
-	return inspectConsoleUserIDMigration(tx, oldID, newID)
+	return inspectConsoleUserIDMigration(tx, oldID, newID, plannedID)
 }
 
-func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error) {
+func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int, plannedID string) (string, error) {
 	var user User
 	err := tx.Select("id", "role").First(&user, oldID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && user.Role != common.RoleCommonUser) {
@@ -179,7 +181,7 @@ func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error
 		args  []any
 		code  string
 	}{
-		{&ConsoleUserIDMigration{}, "phase <> ? AND (old_user_id = ? OR new_user_id = ? OR phase <> ?)", []any{ConsoleIDAborted, oldID, newID, ConsoleIDReleased}, "identity_reserved"},
+		{&ConsoleUserIDMigration{}, "(phase <> ? OR operation_id <> ?) AND phase <> ? AND (old_user_id = ? OR new_user_id = ? OR phase <> ?)", []any{ConsoleIDPlanned, plannedID, ConsoleIDAborted, oldID, newID, ConsoleIDReleased}, "identity_reserved"},
 		{&ACUMemCall{}, "user_id = ?", []any{oldID}, "external_plugmem"},
 	}
 	for _, check := range checks {
@@ -253,6 +255,16 @@ func consoleUserIDSettlementBlocker(tx *gorm.DB, oldID int) (string, error) {
 	return "", nil
 }
 
+func PlanConsoleUserIDMigration(ctx context.Context, operation *ConsoleUserIDMigration) (bool, error) {
+	operation.Phase = ConsoleIDPlanned
+	result := DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(operation)
+	return result.RowsAffected == 1, result.Error
+}
+
+func (operation ConsoleUserIDMigration) CancelPlan(ctx context.Context) error {
+	return operation.advance(DB.WithContext(ctx), ConsoleIDPlanned, ConsoleIDAborted)
+}
+
 func ReserveConsoleUserIDMigration(ctx context.Context, operation *ConsoleUserIDMigration) (string, error) {
 	if err := verifyConsoleIDWriterFences(ctx, DB, LOG_DB); err != nil {
 		return "writer_cutover_required", nil
@@ -260,13 +272,15 @@ func ReserveConsoleUserIDMigration(ctx context.Context, operation *ConsoleUserID
 	var blocker string
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		blocker, err = preflightConsoleUserIDMigration(tx, operation.OldUserID, operation.NewUserID)
+		blocker, err = preflightConsoleUserIDMigration(tx, operation.OldUserID, operation.NewUserID, operation.OperationID)
 		if err != nil || blocker != "" {
 			return err
 		}
-		operation.Phase = ConsoleIDReserved
-		return tx.Create(operation).Error
+		return operation.advance(tx, ConsoleIDPlanned, ConsoleIDReserved)
 	})
+	if err == nil && blocker == "" {
+		operation.Phase = ConsoleIDReserved
+	}
 	return blocker, err
 }
 

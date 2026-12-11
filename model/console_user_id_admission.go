@@ -86,7 +86,7 @@ func acquireConsoleIDMigrationAdmission(pool *sql.DB) error {
 		err = connection.QueryRowContext(ctx, "SELECT to_regclass('console_user_id_migrations')::text").Scan(&table)
 		var active bool
 		if err == nil && table.Valid {
-			err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN ($1, $2))", ConsoleIDReleased, ConsoleIDAborted).Scan(&active)
+			err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN ($1, $2, $3))", ConsoleIDReleased, ConsoleIDAborted, ConsoleIDPlanned).Scan(&active)
 		}
 		if err != nil || active {
 			_, _ = connection.ExecContext(ctx, unlock, consoleIDMigrationAdvisoryKey)

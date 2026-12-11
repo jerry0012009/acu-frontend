@@ -39,7 +39,10 @@ export function UserIDMigration(props: { onComplete: () => void }) {
   const [pending, setPending] = useState(false)
   const canExecute =
     status?.maintenance &&
-    !['released', 'aborted', 'abort_pending'].includes(status.phase) &&
+    status.operation_id &&
+    !['released', 'aborted', 'abort_pending', 'planned'].includes(
+      status.phase
+    ) &&
     (status.phase !== 'blocked' || Boolean(status.can_abort))
   const abortOperationID = status?.can_abort ? status.operation_id : undefined
 
@@ -49,6 +52,12 @@ export function UserIDMigration(props: { onComplete: () => void }) {
     ),
     external_plugmem: t(
       'This account has PlugMem memories that require migration.'
+    ),
+    external_history_evidence_required: t(
+      'Verify the external account history for this operation, then check again.'
+    ),
+    external_window_evidence_required: t(
+      'Verify external ownership and pending work for this maintenance window, then check again.'
     ),
     source_unavailable: t('Select an existing regular user.'),
     target_in_use: t('The target ID is already in use or reserved.'),
@@ -116,6 +125,7 @@ export function UserIDMigration(props: { onComplete: () => void }) {
           old_user_id: Number(oldID),
           new_user_id: Number(newID),
           execute,
+          operation_id: execute ? status?.operation_id : undefined,
           abort_operation_id: action === 'abort' ? abortOperationID : undefined,
         },
         { skipErrorHandler: true, skipBusinessError: true }
@@ -208,6 +218,11 @@ export function UserIDMigration(props: { onComplete: () => void }) {
             )}
             {status && (
               <div role='status'>
+                {status.operation_id && (
+                  <p className='break-all'>
+                    {t('Operation ID')}: <code>{status.operation_id}</code>
+                  </p>
+                )}
                 {status.phase === 'released' && <p>{t('User ID changed.')}</p>}
                 {status.phase === 'eligible' && !status.maintenance && (
                   <p>{t('Checks passed. Enter maintenance to continue.')}</p>
@@ -232,6 +247,7 @@ export function UserIDMigration(props: { onComplete: () => void }) {
                   'released',
                   'eligible',
                   'blocked',
+                  'planned',
                   'aborted',
                   'abort_pending',
                   'router_applied',
