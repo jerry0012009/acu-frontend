@@ -978,7 +978,7 @@ func StartACUProfileGpttesticu(
 	acuGpttesticuJobsMu.Lock()
 	acuGpttesticuJobs[jobID] = job
 	acuGpttesticuJobsMu.Unlock()
-	go func() {
+	common.ConsoleWriters.Continue(func() {
 		result, requestErr := runACUProfileGpttesticuRequest(context.Background(), profileID, job.tokenKey)
 		completedAt := time.Now()
 		acuGpttesticuJobsMu.Lock()
@@ -999,7 +999,7 @@ func StartACUProfileGpttesticu(
 		if err := recordACUGpttesticuHistory(job.profileID, int64(job.userID), result, durationMs); err != nil {
 			common.SysLog("failed to record gpttesticu history: " + err.Error())
 		}
-	}()
+	})
 	return map[string]interface{}{
 		"jobId":     jobID,
 		"status":    "running",
