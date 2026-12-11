@@ -397,7 +397,7 @@ func TestConsoleMigrationSameWindowReportsAcrossSources(t *testing.T) {
 		if role == common.RoleAdminUser {
 			assert.Equal(t, map[string]int{"": 5}, counts)
 		} else {
-			assert.Equal(t, map[string]int{"target name": 1, "Historical Key " + sources[0].accounts.Source + ":12": 2, "Historical Key " + sources[1].accounts.Source + ":12": 2}, counts)
+			assert.Equal(t, map[string]int{"": 1, "target name": 1, "Historical Key " + sources[0].accounts.Source + ":12": 1, "Historical Key " + sources[1].accounts.Source + ":12": 2}, counts)
 		}
 	}
 	require.NoError(t, DB.Create(&QuotaData{UserID: 92, Username: "old-orphan", CreatedAt: hour, ModelName: "orphan", UseGroup: "default", Count: 1, Quota: 6}).Error)
@@ -431,6 +431,69 @@ func TestConsoleMigrationSameWindowReportsAcrossSources(t *testing.T) {
 	require.NoError(t, DB.Find(&keys).Error)
 	require.Len(t, keys, 1)
 	assert.Equal(t, "target-key", keys[0].Key)
+}
+
+func TestConsoleMigrationReplayLeavesSurvivingLegacyRelayBucketUnassigned(t *testing.T) {
+	ctx := context.Background()
+	const hour = 1700002800
+	const ownerID = 41
+	newMigrationTestInstance(t, true).activate(t)
+	for _, database := range []*gorm.DB{DB, LOG_DB} {
+		pool, err := database.DB()
+		require.NoError(t, err)
+		pool.SetMaxOpenConns(1)
+	}
+	require.NoError(t, DB.Create(&User{Id: ownerID, Username: "legacy-target", AffCode: "target-code", Quota: 50}).Error)
+	header := ConsoleMigrationHeader{1, strings.Repeat("a", 32), 500000}
+	_, err := ImportConsoleMigrationUsers(ctx, ConsoleMigrationUsers{header, []ConsoleMigrationUser{{ID: 7, Enabled: true}}},
+		[]ConsoleMigrationUserTarget{{SourceUserID: 7, TargetUserID: ownerID, Mode: "merge", Balance: "keep"}})
+	require.NoError(t, err)
+	fields := ConsoleMigrationLogFields{Type: LogTypeConsume, Model: "relay", Group: "default", Input: 9, Quota: 50000}
+	history := ConsoleMigrationHistory{header, []ConsoleMigrationHistoryEvent{
+		{ID: 1, UserID: 7, At: hour + 10, Kind: consoleMigrationLog, SourceTokenID: 11, Log: &fields},
+		{ID: 2, UserID: 7, At: hour + 20, Kind: consoleMigrationLog, SourceTokenID: 12, Log: &fields},
+	}}
+	imported, err := ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	require.Equal(t, 2, imported)
+	firstLabel, secondLabel := "Historical Key "+header.Source+":11", "Historical Key "+header.Source+":12"
+	removed := DB.Where("user_id = ? AND historical_token_name = ?", ownerID, firstLabel).Delete(&QuotaData{})
+	require.NoError(t, removed.Error)
+	require.EqualValues(t, 1, removed.RowsAffected)
+	survivor := DB.Model(&QuotaData{}).Where("user_id = ? AND historical_token_name = ?", ownerID, secondLabel).UpdateColumn("historical_token_name", nil)
+	require.NoError(t, survivor.Error)
+	require.EqualValues(t, 1, survivor.RowsAffected)
+	require.NoError(t, DB.Model(&ConsoleMigrationEvent{}).Where("target_user_id = ?", ownerID).UpdateColumn("flow_attributed", nil).Error)
+
+	var mainChanges, logChanges int
+	require.NoError(t, DB.Raw("SELECT total_changes()").Scan(&mainChanges).Error)
+	require.NoError(t, LOG_DB.Raw("SELECT total_changes()").Scan(&logChanges).Error)
+	for range 2 {
+		imported, err = ImportConsoleMigrationHistory(ctx, history)
+		require.NoError(t, err)
+		assert.Zero(t, imported)
+	}
+	var replayMainChanges, replayLogChanges int
+	require.NoError(t, DB.Raw("SELECT total_changes()").Scan(&replayMainChanges).Error)
+	require.NoError(t, LOG_DB.Raw("SELECT total_changes()").Scan(&replayLogChanges).Error)
+	assert.Equal(t, mainChanges, replayMainChanges)
+	assert.Equal(t, logChanges, replayLogChanges)
+
+	flow, err := GetFlowQuotaData(hour, hour+3599, "", ownerID, common.RoleCommonUser)
+	require.NoError(t, err)
+	require.Len(t, flow, 1)
+	assert.Equal(t, FlowQuotaData{UseGroup: "default", ModelName: "relay", TokenUsed: 9, Count: 1, Quota: 50000}, *flow[0])
+	for _, label := range []string{firstLabel, secondLabel} {
+		logs, total, err := GetUserLogs(ownerID, LogTypeConsume, hour, hour+3599, "", label, 0, 10, "", "", "")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, total)
+		require.Len(t, logs, 1)
+		assert.Equal(t, label, logs[0].TokenName)
+		assert.Zero(t, logs[0].TokenId)
+	}
+	var user User
+	require.NoError(t, DB.First(&user, ownerID).Error)
+	assert.Equal(t, 50, user.Quota)
 }
 
 func TestConsoleMigrationRetriesAfterIndependentLogCommitError(t *testing.T) {

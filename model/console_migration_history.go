@@ -445,8 +445,8 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 				if (existing.Digest != record.Digest && (legacyDigest == "" || existing.Digest != legacyDigest)) || existing.TargetUserID != user.Id {
 					return ErrConsoleMigrationConflict
 				}
-				if record.FlowAttributed && !existing.FlowAttributed {
-					if err := event.attributeExistingFlow(tx, existing); err != nil {
+				if event.Kind == consoleMigrationACU && record.FlowAttributed && !existing.FlowAttributed {
+					if err := event.attributeExistingACUFlow(tx, existing); err != nil {
 						return err
 					}
 				}
@@ -491,32 +491,10 @@ func (event ConsoleMigrationHistoryEvent) historicalTokenName(source string) str
 	return ""
 }
 
-func (event ConsoleMigrationHistoryEvent) attributeExistingFlow(tx *gorm.DB, receipt ConsoleMigrationEvent) error {
-	var updated *gorm.DB
-	label := event.historicalTokenName(receipt.Source)
-	if event.Kind == consoleMigrationACU {
-		updated = tx.Model(&ACUUsageFinalize{}).
-			Where("report_idempotency_key = ? AND user_id = ? AND token_id = 0 AND historical_token_name IS NULL", consoleMigrationPrefix+receipt.Key, receipt.TargetUserID).
-			UpdateColumn("historical_token_name", label)
-	} else {
-		row := event.Log
-		group := row.Group
-		if group == "" {
-			group = "migration"
-		}
-		var bucket QuotaData
-		err := lockForUpdate(tx).Select("id").
-			Where("user_id = ? AND node_name = ? AND created_at = ? AND model_name = ? AND use_group = ?", receipt.TargetUserID, consoleMigrationPrefix+receipt.Source, event.At-event.At%3600, row.Model, group).
-			Where("token_id = 0 AND channel_id = 0 AND count = 1 AND quota = ? AND token_used = ? AND historical_token_name IS NULL", row.Quota, row.Input+row.Output).
-			Order("id").Take(&bucket).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		updated = tx.Model(&bucket).Where("historical_token_name IS NULL").UpdateColumn("historical_token_name", label)
-	}
+func (event ConsoleMigrationHistoryEvent) attributeExistingACUFlow(tx *gorm.DB, receipt ConsoleMigrationEvent) error {
+	updated := tx.Model(&ACUUsageFinalize{}).
+		Where("report_idempotency_key = ? AND user_id = ? AND token_id = 0 AND historical_token_name IS NULL", consoleMigrationPrefix+receipt.Key, receipt.TargetUserID).
+		UpdateColumn("historical_token_name", event.historicalTokenName(receipt.Source))
 	if updated.Error != nil || updated.RowsAffected == 0 {
 		return updated.Error
 	}
