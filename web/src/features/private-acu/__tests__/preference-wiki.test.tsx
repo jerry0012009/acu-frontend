@@ -112,7 +112,8 @@ test('the default view reads no Wiki and the new view opens real cross-section l
     )
     assert.match(container.textContent ?? '', /Existing preferences/)
     assert.equal(reads, 0)
-    await click('New view')
+    assert.equal(container.querySelectorAll('header button').length, 1)
+    await click('Switch to the new view')
     assert.equal(
       container.querySelectorAll('nav[aria-label="Preference sections"] button')
         .length,
@@ -132,7 +133,7 @@ test('the default view reads no Wiki and the new view opens real cross-section l
       container.querySelector('article')?.textContent ?? '',
       /No methods or workflows in this project/
     )
-    await click('Default view')
+    await click('Switch to the original view')
     assert.match(container.textContent ?? '', /Existing preferences/)
   } finally {
     await act(async () => root.unmount())
