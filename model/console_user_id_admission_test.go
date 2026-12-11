@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
@@ -40,7 +39,7 @@ func consoleAdmissionFixture(t *testing.T) (primary, logs *sql.DB) {
 		require.NoError(t, err)
 	}
 	t.Cleanup(func() {
-		_, err := primary.Exec("DROP TABLE IF EXISTS fixture_wallet, console_user_id_migrations, console_id_writer_drains")
+		_, err := primary.Exec("DROP TABLE fixture_wallet, console_user_id_migrations, console_id_writer_drains")
 		assert.NoError(t, err)
 	})
 	_, err = logs.Exec("CREATE TABLE fixture_settlements (receipt text PRIMARY KEY, user_id bigint NOT NULL)")
@@ -112,16 +111,6 @@ func TestConsoleAdmissionTimeoutFencesNewWorkUntilSameGenerationRecovers(t *test
 	expectLegacyMaintenanceBlocked(t, primary)
 }
 
-func TestConsoleAdmissionBootstrapsFreshPostgresBeforeMasterMigrations(t *testing.T) {
-	primary, _ := consoleAdmissionFixture(t)
-	_, err := primary.Exec("DROP TABLE console_id_writer_drains, console_user_id_migrations")
-	require.NoError(t, err)
-	admission := &consoleIDAdmission{pool: primary, work: &common.ConsoleWriterWork{}}
-	t.Cleanup(admission.discard)
-	require.NoError(t, admission.acquire(context.Background(), true))
-	expectLegacyMaintenanceBlocked(t, primary)
-}
-
 func TestConsoleAdmissionLostSessionFencesCompetitorsAndKeepsInFlightSettlement(t *testing.T) {
 	primary, logs := consoleAdmissionFixture(t)
 	admission := startAdmissionFixture(t, primary, false)
@@ -182,52 +171,6 @@ func TestConsoleAdmissionRecoveryRequiresMigrationAndStorageBarriers(t *testing.
 	require.NoError(t, err)
 	admission.probe(ctx, primary)
 	assert.False(t, admission.work.Begin(), "recovery cannot silently register a replacement generation")
-}
-
-func TestConsoleAdmissionKeepsGateClosedIfRecoverySessionDiesDuringStorageCheck(t *testing.T) {
-	primary, logs := consoleAdmissionFixture(t)
-	admission := startAdmissionFixture(t, primary, false)
-	ctx := context.Background()
-	terminateAdmissionFixture(t, admission)
-	admission.probe(ctx, logs)
-	logs.SetMaxOpenConns(1)
-	busy, err := logs.Conn(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = busy.Close() })
-	probeDone := make(chan struct{})
-	go func() {
-		defer close(probeDone)
-		admission.probe(ctx, logs)
-	}()
-	t.Cleanup(func() { <-probeDone })
-	var replacementPID int
-	require.Eventually(t, func() bool {
-		return primary.QueryRow(`SELECT pid FROM pg_locks WHERE locktype='advisory' AND granted AND mode='ShareLock'
-			AND classid=($1::bigint >> 32)::oid AND objid=($1::bigint & 4294967295)::oid AND objsubid=1`,
-			consoleIDMigrationAdvisoryKey).Scan(&replacementPID) == nil
-	}, time.Second, 10*time.Millisecond)
-	var terminated bool
-	require.NoError(t, primary.QueryRow("SELECT pg_terminate_backend($1, 5000)", replacementPID).Scan(&terminated))
-	require.True(t, terminated)
-	require.NoError(t, busy.Close())
-	<-probeDone
-	assert.False(t, admission.work.Begin())
-	admission.probe(ctx, logs)
-	require.True(t, admission.work.Begin())
-	admission.work.Done()
-}
-
-func TestConsoleAdmissionDetectsIndependentLogOutageWhileHealthy(t *testing.T) {
-	primary, logs := consoleAdmissionFixture(t)
-	admission := startAdmissionFixture(t, primary, false)
-	ctx := context.Background()
-	require.NoError(t, logs.Close())
-	admission.probe(ctx, logs)
-	assert.Equal(t, "logs_unavailable", admission.storage.Load())
-	assert.False(t, admission.work.Begin())
-	admission.probe(ctx, primary)
-	require.True(t, admission.work.Begin())
-	admission.work.Done()
 }
 
 func TestConsoleAdmissionMaintenanceLossLeavesInFlightBarrier(t *testing.T) {

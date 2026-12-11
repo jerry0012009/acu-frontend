@@ -2,8 +2,6 @@ package service
 
 import (
 	"fmt"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,117 +11,11 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/glebarez/sqlite"
-	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
-
-func TestFinalizeACUUsageRecoversIndependentPostgresLogWithoutDuplicate(t *testing.T) {
-	dsn := os.Getenv("TEST_CONSOLE_ADMISSION_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("set TEST_CONSOLE_ADMISSION_POSTGRES_DSN to a disposable loopback PostgreSQL fixture")
-	}
-	address, err := url.Parse(dsn)
-	require.NoError(t, err)
-	require.Equal(t, "127.0.0.1", address.Hostname())
-	require.Equal(t, "/acu_admission_fixture", address.Path)
-	setupACUFinalizeTestDB(t)
-	schema := "fixture_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	admin, err := gorm.Open(postgres.Open(address.String()), &gorm.Config{})
-	require.NoError(t, err)
-	adminPool, err := admin.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, adminPool.Close()) })
-	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
-	t.Cleanup(func() { assert.NoError(t, admin.Exec("DROP SCHEMA "+schema+" CASCADE").Error) })
-	query := address.Query()
-	query.Set("search_path", schema)
-	address.RawQuery = query.Encode()
-	primary, err := gorm.Open(postgres.Open(address.String()), &gorm.Config{})
-	require.NoError(t, err)
-	primaryPool, err := primary.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, primaryPool.Close()) })
-	logs, err := gorm.Open(postgres.Open(address.String()), &gorm.Config{})
-	require.NoError(t, err)
-	logPool, err := logs.DB()
-	require.NoError(t, err)
-	require.NoError(t, primary.AutoMigrate(&model.User{}, &model.Token{}, &model.ACUUsageFinalize{}))
-	require.NoError(t, logs.AutoMigrate(&model.Log{}))
-	model.DB, model.LOG_DB = primary, logs
-	previousDialect := common.MainDatabaseType()
-	common.SetMainDatabaseType(common.DatabaseTypePostgreSQL)
-	t.Cleanup(func() { common.SetMainDatabaseType(previousDialect) })
-	user := model.User{Username: "fixture-settlement", Status: common.UserStatusEnabled, Quota: 10_000}
-	require.NoError(t, primary.Create(&user).Error)
-	token := model.Token{UserId: user.Id, Key: "fixture-settlement-key", Status: common.TokenStatusEnabled, RemainQuota: 10_000}
-	require.NoError(t, primary.Create(&token).Error)
-	request := dto.ACUUsageFinalizeRequest{
-		ReportIdempotencyKey: "fixture-report", LogicalRequestID: "fixture-logical", NewAPILogID: "fixture-log",
-		NewAPIUserID: fmt.Sprint(user.Id), NewAPITokenID: fmt.Sprint(token.Id), ActualModel: "fixture-model",
-		Provider: "fixture-provider", Channel: "fixture-channel", ProviderCostUSD: "0.001", FinalUserCostUSD: "0.001",
-	}
-	payloadHash := strings.Repeat("a", 64)
-	require.NoError(t, logPool.Close())
-	_, err = FinalizeACUUsage(request, payloadHash)
-	require.ErrorIs(t, err, ErrACUFinalizeRetry)
-	var record model.ACUUsageFinalize
-	require.NoError(t, primary.First(&record).Error)
-	assert.Equal(t, model.ACUFinalizeStatusCharged, record.Status)
-	logs, err = gorm.Open(postgres.Open(address.String()), &gorm.Config{})
-	require.NoError(t, err)
-	logPool, err = logs.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, logPool.Close()) })
-	model.LOG_DB = logs
-	barrier := logs.Begin()
-	require.NoError(t, barrier.Error)
-	require.NoError(t, barrier.Exec("LOCK TABLE logs IN SHARE MODE").Error)
-	type response struct {
-		result dto.ACUUsageFinalizeResponse
-		err    error
-	}
-	retryResults := make(chan response, 2)
-	remaining := 2
-	t.Cleanup(func() {
-		_ = barrier.Rollback().Error
-		for range remaining {
-			<-retryResults
-		}
-	})
-	for range 2 {
-		go func() {
-			result, err := FinalizeACUUsage(request, payloadHash)
-			retryResults <- response{result, err}
-		}()
-	}
-	require.Eventually(t, func() bool {
-		var blocked int64
-		err := admin.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND (query LIKE 'INSERT INTO \"logs\"%' OR query LIKE 'SELECT % FROM \"acu_usage_finalizes\"%FOR UPDATE%')").Scan(&blocked).Error
-		return err == nil && blocked >= 2
-	}, 5*time.Second, 20*time.Millisecond)
-	require.NoError(t, barrier.Rollback().Error)
-	for range 2 {
-		replay := <-retryResults
-		remaining--
-		require.NoError(t, replay.err)
-		assert.True(t, replay.result.AlreadyProcessed)
-	}
-	require.NoError(t, primary.First(&record).Error)
-	assert.Equal(t, model.ACUFinalizeStatusFinalized, record.Status)
-	require.NoError(t, primary.First(&user, user.Id).Error)
-	require.NoError(t, primary.First(&token, token.Id).Error)
-	assert.Equal(t, 9_500, user.Quota)
-	assert.Equal(t, 1, user.RequestCount)
-	assert.Equal(t, 9_500, token.RemainQuota)
-	var written []model.Log
-	require.NoError(t, logs.Where("request_id = ?", request.NewAPILogID).Find(&written).Error)
-	require.Len(t, written, 1)
-	assert.Equal(t, 500, written[0].Quota)
-}
 
 func setupACUFinalizeTestDB(t *testing.T) {
 	t.Helper()

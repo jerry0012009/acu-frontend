@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -111,7 +110,7 @@ func SettleACUMemEmbedding(c *gin.Context, params RecordConsumeLogParams) error 
 	}
 	log := newConsumeLog(c, call.UserID, params)
 	log.RequestId = call.RequestID
-	err := acuSettlementTransaction(context.Background(), func(tx *gorm.DB) error {
+	err := acuSettlementTransaction(func(tx *gorm.DB) error {
 		claim := tx.Model(&ACUMemCall{}).
 			Where("request_id = ? AND user_id = ? AND token_id = ? AND endpoint = ? AND state = ?",
 				call.RequestID, call.UserID, call.TokenID, ACUMemEmbeddingEndpoint, ACUMemUnknown).
@@ -189,7 +188,7 @@ func ACUMemFinalizeSource(userID, tokenID int, logID string) (string, error) {
 		return "", err
 	}
 	if call.UserID != userID || call.TokenID != tokenID || call.Endpoint != ACUMemChatEndpoint {
-		return "", fmt.Errorf("%w: acu-mem finalize identity does not match the call", ErrACUFinalizeRejected)
+		return "", errors.New("acu-mem finalize identity does not match the call")
 	}
 	return ACUMemSource, nil
 }

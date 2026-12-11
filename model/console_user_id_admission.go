@@ -39,7 +39,6 @@ type consoleIDAdmission struct {
 	mu             sync.Mutex
 	pool           *sql.DB
 	conn           *sql.Conn
-	backendPID     int
 	work           *common.ConsoleWriterWork
 	maintenance    bool
 	maintenanceRun sync.Mutex
@@ -60,12 +59,12 @@ func (admission *consoleIDAdmission) acquire(ctx context.Context, bootstrap bool
 		return err
 	}
 	admission.conn = conn
-	statement := "SELECT pg_backend_pid(), pg_try_advisory_lock_shared($1)"
+	statement := "SELECT pg_try_advisory_lock_shared($1)"
 	if admission.maintenance {
-		statement = "SELECT pg_backend_pid(), pg_try_advisory_lock($1)"
+		statement = "SELECT pg_try_advisory_lock($1)"
 	}
 	var held bool
-	if err := conn.QueryRowContext(ctx, statement, consoleIDMigrationAdvisoryKey).Scan(&admission.backendPID, &held); err != nil {
+	if err := conn.QueryRowContext(ctx, statement, consoleIDMigrationAdvisoryKey).Scan(&held); err != nil {
 		return err
 	}
 	if !held {
@@ -109,11 +108,8 @@ func (admission *consoleIDAdmission) checkBarrier(ctx context.Context, bootstrap
 	}
 	if bootstrap {
 		var table sql.NullString
-		if err := admission.conn.QueryRowContext(ctx, "SELECT to_regclass('console_user_id_migrations')::text").Scan(&table); err != nil {
+		if err := admission.conn.QueryRowContext(ctx, "SELECT to_regclass('console_user_id_migrations')::text").Scan(&table); err != nil || !table.Valid {
 			return err
-		}
-		if !table.Valid {
-			return nil
 		}
 	}
 	if err := admission.conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN ($1, $2, $3))",
@@ -132,10 +128,10 @@ func (admission *consoleIDAdmission) checkOwnership(ctx context.Context) error {
 		mode = "ExclusiveLock"
 	}
 	var held, generation bool
-	err := admission.conn.QueryRowContext(ctx, `SELECT pg_backend_pid()=$4 AND EXISTS (SELECT 1 FROM pg_locks WHERE pid=pg_backend_pid() AND granted
+	err := admission.conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid=pg_backend_pid() AND granted
 		AND locktype='advisory' AND classid=($1::bigint >> 32)::oid AND objid=($1::bigint & 4294967295)::oid
 		AND objsubid=1 AND mode=$2), $3::text='' OR EXISTS (SELECT 1 FROM console_id_writer_drains WHERE id=$3::char(36))`,
-		consoleIDMigrationAdvisoryKey, mode, admission.writerID, admission.backendPID).Scan(&held, &generation)
+		consoleIDMigrationAdvisoryKey, mode, admission.writerID).Scan(&held, &generation)
 	if err != nil {
 		return err
 	}
@@ -230,6 +226,9 @@ func (admission *consoleIDAdmission) probe(ctx context.Context, logs *sql.DB) {
 	switch {
 	case admission.conn != nil:
 		err = admission.checkOwnership(probeCtx)
+		if err == nil && admission.failures > 0 && !admission.maintenance {
+			err = admission.checkBarrier(probeCtx, false)
+		}
 	case admission.maintenance:
 		err = errConsoleAdmissionLost
 	default:
@@ -245,47 +244,22 @@ func (admission *consoleIDAdmission) probe(ctx context.Context, logs *sql.DB) {
 			admission.discard()
 		}
 	}
-	storage := "readable"
-	if admission.failures > 0 {
-		readCtx, cancelRead := context.WithTimeout(ctx, consoleAdmissionTimeout)
-		if readErr := admission.pool.PingContext(readCtx); readErr != nil {
-			storage = "primary_unavailable"
-		}
-		cancelRead()
+	if admission.failures == 0 {
+		return
 	}
-	if storage == "readable" && logs != admission.pool {
-		logCtx, cancelLogs := context.WithTimeout(ctx, consoleAdmissionTimeout)
-		logErr := logs.PingContext(logCtx)
-		cancelLogs()
-		if logErr != nil {
-			storage = "logs_unavailable"
-			if err == nil {
-				admission.fence(logErr, time.Since(started))
-			}
-		}
+	storage := "readable"
+	readCtx, cancelRead := context.WithTimeout(ctx, consoleAdmissionTimeout)
+	defer cancelRead()
+	if readErr := admission.pool.PingContext(readCtx); readErr != nil {
+		storage = "primary_unavailable"
+	} else if logs != admission.pool && logs.PingContext(readCtx) != nil {
+		storage = "logs_unavailable"
 	}
 	if storage != admission.storage.Load() {
 		common.SysLog("Console writer admission storage=" + storage)
 		admission.storage.Store(storage)
 	}
-	if err == nil && storage == "readable" && admission.failures > 0 && ctx.Err() == nil {
-		verifyCtx, cancelVerify := context.WithTimeout(ctx, consoleAdmissionTimeout)
-		if !admission.maintenance {
-			err = admission.checkBarrier(verifyCtx, false)
-		}
-		if err == nil {
-			err = admission.checkOwnership(verifyCtx)
-		}
-		cancelVerify()
-		if err != nil || ctx.Err() != nil {
-			if err != nil && ctx.Err() == nil {
-				admission.fence(err, time.Since(started))
-				if !admission.maintenance {
-					admission.discard()
-				}
-			}
-			return
-		}
+	if err == nil && storage == "readable" && ctx.Err() == nil {
 		common.SysLog(fmt.Sprintf("Console writer admission recovered elapsed=%s consecutive=%d", time.Since(admission.fencedAt), admission.failures))
 		admission.failures = 0
 		admission.work.SetFenced(false)
@@ -331,7 +305,6 @@ func StartConsoleIDAdmission() error {
 			return fmt.Errorf("Console maintenance startup drain failed: %s", consoleAdmissionErrorClass(err))
 		}
 	}
-	admission.probe(context.Background(), logs)
 	monitorCtx, stop := context.WithCancel(context.Background())
 	admission.cancel = stop
 	go func() {

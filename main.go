@@ -103,10 +103,6 @@ func startConsoleBackground() {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					if !common.ConsoleWriters.Begin() {
-						return
-					}
-					defer common.ConsoleWriters.Done()
 					common.SysLog(fmt.Sprintf("InitChannelCache panic: %v, retrying once", r))
 					// Retry once
 					_, _, fixErr := model.FixAbility()

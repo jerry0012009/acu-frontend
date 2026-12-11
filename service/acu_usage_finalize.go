@@ -12,10 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
-	"gorm.io/gorm"
 )
-
-var ErrACUFinalizeRetry = errors.New("ACU settlement storage is temporarily unavailable")
 
 func validateACUIdentifier(name, value string) error {
 	value = strings.TrimSpace(value)
@@ -345,18 +342,13 @@ func FinalizeACUUsage(request dto.ACUUsageFinalizeRequest, payloadHash string) (
 	if err != nil {
 		if errors.Is(err, model.ErrACUInsufficientWallet) || errors.Is(err, model.ErrACUInsufficientToken) {
 			if logErr := model.RecordACUUnsettledUsage(chargeInput); logErr != nil {
-				if !errors.Is(logErr, gorm.ErrRecordNotFound) {
-					return dto.ACUUsageFinalizeResponse{}, errors.Join(ErrACUFinalizeRetry, err, logErr)
-				}
 				return dto.ACUUsageFinalizeResponse{}, fmt.Errorf("%w; failed to record validated usage snapshot: %v", err, logErr)
 			}
-		} else if !errors.Is(err, model.ErrACUFinalizeRejected) && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return dto.ACUUsageFinalizeResponse{}, errors.Join(ErrACUFinalizeRetry, err)
 		}
 		return dto.ACUUsageFinalizeResponse{}, err
 	}
 	if err := model.CompleteACUUsage(record); err != nil {
-		return dto.ACUUsageFinalizeResponse{}, errors.Join(ErrACUFinalizeRetry, err)
+		return dto.ACUUsageFinalizeResponse{}, err
 	}
 	return dto.ACUUsageFinalizeResponse{Status: "acknowledged", AlreadyProcessed: alreadyProcessed}, nil
 }

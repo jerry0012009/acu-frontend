@@ -1,7 +1,6 @@
 package model
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -20,7 +19,6 @@ const (
 var (
 	ErrACUInsufficientWallet = errors.New("ACU wallet balance is insufficient")
 	ErrACUInsufficientToken  = errors.New("ACU token quota is insufficient")
-	ErrACUFinalizeRejected   = errors.New("ACU finalization rejected")
 )
 
 type ACUUsageFinalize struct {
@@ -120,8 +118,8 @@ func sameACUFinalizePayload(record *ACUUsageFinalize, input ACUUsageChargeInput)
 // ApplyACUUsageCharge atomically claims the idempotency key and charges the
 // invited Alpha user's wallet/token exactly once. Log finalization is separate
 // because LOG_DB may be configured independently.
-func acuSettlementTransaction(ctx context.Context, settle func(*gorm.DB) error) error {
-	db := DB.WithContext(ctx)
+func acuSettlementTransaction(settle func(*gorm.DB) error) error {
+	db := DB
 	if prepared, ok := db.Statement.ConnPool.(*gorm.PreparedStmtDB); ok {
 		db = db.WithContext(db.Statement.Context)
 		db.Statement.ConnPool = prepared.ConnPool
@@ -137,23 +135,23 @@ func ApplyACUUsageCharge(input ACUUsageChargeInput) (*ACUUsageFinalize, bool, er
 		return nil, false, err
 	}
 	if source == ACUMemSource && input.LogicalRequestId != input.LogId {
-		return nil, false, fmt.Errorf("%w: acu-mem finalize logical request ID must match the verified call ID", ErrACUFinalizeRejected)
+		return nil, false, errors.New("acu-mem finalize logical request ID must match the verified call ID")
 	}
 	if source == ACUMemSource {
 		judgeCost, judgeCostErr := decimal.NewFromString(input.JudgeCostUsd)
 		judgeCash, judgeCashErr := decimal.NewFromString(input.JudgeCashCostCny)
 		if judgeCostErr != nil || judgeCashErr != nil || !judgeCost.IsZero() || !judgeCash.IsZero() || input.JudgeInputTokens != 0 || input.JudgeOutputTokens != 0 {
-			return nil, false, fmt.Errorf("%w: acu-mem finalize cannot include Judge usage or cost", ErrACUFinalizeRejected)
+			return nil, false, errors.New("acu-mem finalize cannot include Judge usage or cost")
 		}
 	}
 	var result ACUUsageFinalize
 	alreadyProcessed := false
-	err = acuSettlementTransaction(context.Background(), func(tx *gorm.DB) error {
+	err = acuSettlementTransaction(func(tx *gorm.DB) error {
 		var existing ACUUsageFinalize
 		err := tx.Where("report_idempotency_key = ?", input.ReportIdempotencyKey).First(&existing).Error
 		if err == nil {
 			if !sameACUFinalizePayload(&existing, input) {
-				return fmt.Errorf("%w: ACU finalize idempotency key payload mismatch", ErrACUFinalizeRejected)
+				return errors.New("ACU finalize idempotency key payload mismatch")
 			}
 			result = existing
 			alreadyProcessed = true
@@ -212,24 +210,16 @@ func ApplyACUUsageCharge(input ACUUsageChargeInput) (*ACUUsageFinalize, bool, er
 			return created.Error
 		}
 		if created.RowsAffected == 0 {
-			reportErr := tx.Where("report_idempotency_key = ?", input.ReportIdempotencyKey).First(&existing).Error
-			if reportErr == nil {
+			if err := tx.Where("report_idempotency_key = ?", input.ReportIdempotencyKey).First(&existing).Error; err == nil {
 				if !sameACUFinalizePayload(&existing, input) {
-					return fmt.Errorf("%w: ACU finalize idempotency key payload mismatch", ErrACUFinalizeRejected)
+					return errors.New("ACU finalize idempotency key payload mismatch")
 				}
 				result = existing
 				alreadyProcessed = true
 				return nil
 			}
-			if !errors.Is(reportErr, gorm.ErrRecordNotFound) {
-				return reportErr
-			}
-			logicalErr := tx.Where("logical_request_id = ?", input.LogicalRequestId).First(&existing).Error
-			if logicalErr == nil {
-				return fmt.Errorf("%w: ACU logical request already finalized with a different report", ErrACUFinalizeRejected)
-			}
-			if !errors.Is(logicalErr, gorm.ErrRecordNotFound) {
-				return logicalErr
+			if err := tx.Where("logical_request_id = ?", input.LogicalRequestId).First(&existing).Error; err == nil {
+				return errors.New("ACU logical request already finalized with a different report")
 			}
 			return errors.New("ACU finalize idempotency claim failed")
 		}
@@ -251,14 +241,14 @@ func ApplyACUUsageCharge(input ACUUsageChargeInput) (*ACUUsageFinalize, bool, er
 
 func debitACUWalletAndToken(tx *gorm.DB, userID, tokenID, quota int, now int64) error {
 	if quota < 0 || quota > common.MaxQuota {
-		return fmt.Errorf("%w: ACU charge quota is out of range", ErrACUFinalizeRejected)
+		return errors.New("ACU charge quota is out of range")
 	}
 	var user User
 	if err := lockForUpdate(tx).Where("id = ?", userID).First(&user).Error; err != nil {
 		return err
 	}
 	if user.Status != common.UserStatusEnabled {
-		return fmt.Errorf("%w: ACU user is disabled", ErrACUFinalizeRejected)
+		return errors.New("ACU user is disabled")
 	}
 	if user.Quota < quota {
 		return ErrACUInsufficientWallet
@@ -282,7 +272,7 @@ func debitACUWalletAndToken(tx *gorm.DB, userID, tokenID, quota int, now int64) 
 		return err
 	}
 	if token.Status != common.TokenStatusEnabled {
-		return fmt.Errorf("%w: ACU token is disabled", ErrACUFinalizeRejected)
+		return errors.New("ACU token is disabled")
 	}
 	tokenUpdates := map[string]interface{}{
 		"used_quota":    gorm.Expr("used_quota + ?", quota),
@@ -335,30 +325,25 @@ func CompleteACUUsage(record *ACUUsageFinalize) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	return acuSettlementTransaction(ctx, func(tx *gorm.DB) error {
-		if DB != LOG_DB && tx.Dialector.Name() == "sqlite" {
-			if err := tx.Model(&ACUUsageFinalize{}).Where("id = ?", record.Id).UpdateColumn("status", gorm.Expr("status")).Error; err != nil {
+	if DB == LOG_DB {
+		return acuSettlementTransaction(func(tx *gorm.DB) error {
+			var locked ACUUsageFinalize
+			if err := lockForUpdate(tx).First(&locked, record.Id).Error; err != nil {
 				return err
 			}
-		}
-		var locked ACUUsageFinalize
-		if err := lockForUpdate(tx).First(&locked, record.Id).Error; err != nil {
-			return err
-		}
-		if locked.Status == ACUFinalizeStatusFinalized {
-			return nil
-		}
-		logDB := LOG_DB.WithContext(ctx)
-		if DB == LOG_DB {
-			logDB = tx
-		}
-		if err := finalizeACUConsumeLog(tx, logDB, &locked, source); err != nil {
-			return err
-		}
-		return markACUUsageFinalized(tx, locked.Id)
-	})
+			if locked.Status == ACUFinalizeStatusFinalized {
+				return nil
+			}
+			if err := finalizeACUConsumeLog(tx, tx, &locked, source); err != nil {
+				return err
+			}
+			return markACUUsageFinalized(tx, locked.Id)
+		})
+	}
+	if err := finalizeACUConsumeLog(DB, LOG_DB, record, source); err != nil {
+		return err
+	}
+	return markACUUsageFinalized(DB, record.Id)
 }
 
 func finalizeACUConsumeLog(db, logDB *gorm.DB, record *ACUUsageFinalize, source string) error {
@@ -473,7 +458,7 @@ func finalizeACUConsumeLog(db, logDB *gorm.DB, record *ACUUsageFinalize, source 
 	if updated.Error != nil {
 		return updated.Error
 	}
-	if logDB.Dialector.Name() == "postgres" && updated.RowsAffected != 1 {
+	if db == logDB && common.UsingMainDatabase(common.DatabaseTypePostgreSQL) && updated.RowsAffected != 1 {
 		return errors.New("ACU consumption log disappeared during finalization")
 	}
 	return nil

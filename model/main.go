@@ -234,8 +234,7 @@ func InitDB() (err error) {
 }
 
 func InitLogDB() (err error) {
-	logDSN := os.Getenv("LOG_SQL_DSN")
-	if logDSN == "" || (common.UsingMainDatabase(common.DatabaseTypeSQLite) && strings.HasPrefix(logDSN, "local")) {
+	if os.Getenv("LOG_SQL_DSN") == "" {
 		LOG_DB = DB
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		initCol()
