@@ -12,11 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestConsoleAdmissionRejectsMaintenanceConfiguration(t *testing.T) {
-	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
-	require.EqualError(t, InitDB(), "Console user ID maintenance is disabled in this build")
-}
-
 func TestConsoleAdmissionDurableRegistrationProtectsMixedVersions(t *testing.T) {
 	dsn := os.Getenv("TEST_CONSOLE_ADMISSION_POSTGRES_DSN")
 	if dsn == "" {
@@ -53,7 +48,14 @@ func TestConsoleAdmissionDurableRegistrationProtectsMixedVersions(t *testing.T) 
 	require.True(t, held)
 	writerID, err := registerConsoleIDWriter(db, true)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&ConsoleIDWriterDrain{})) })
+	t.Cleanup(func() {
+		cleanupDB, cleanupErr := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+		require.NoError(t, cleanupErr)
+		require.NoError(t, cleanupDB.Migrator().DropTable(&ConsoleIDWriterDrain{}))
+		cleanupPool, cleanupErr := cleanupDB.DB()
+		require.NoError(t, cleanupErr)
+		require.NoError(t, cleanupPool.Close())
+	})
 	peerID, err := registerConsoleIDWriter(db, false)
 	require.NoError(t, err)
 	require.NoError(t, legacy.QueryRowContext(ctx, "SELECT pg_advisory_unlock_shared($1)", consoleIDMigrationAdvisoryKey).Scan(&held))
@@ -74,12 +76,62 @@ func TestConsoleAdmissionDurableRegistrationProtectsMixedVersions(t *testing.T) 
 	var remaining []string
 	require.NoError(t, db.Model(&ConsoleIDWriterDrain{}).Pluck("id", &remaining).Error)
 	assert.Equal(t, []string{peerID}, remaining)
-
+	require.NoError(t, db.Where("id = ?", peerID).Delete(&ConsoleIDWriterDrain{}).Error)
 	require.NoError(t, db.Exec("CREATE TABLE console_user_id_migrations (phase text NOT NULL)").Error)
-	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&ConsoleUserIDMigration{})) })
-	require.NoError(t, db.Exec("INSERT INTO console_user_id_migrations VALUES (?)", ConsoleIDReserved).Error)
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
+	maintenanceID, err := registerConsoleIDWriter(db, false)
+	require.NoError(t, err)
+	assert.Equal(t, consoleIDMaintenanceDrainID, maintenanceID)
+	previousDB, previousWriter, previousMaintenanceConn := DB, consoleIDWriterID, consoleIDMaintenanceConn
+	DB, consoleIDWriterID = db, maintenanceID
+	t.Cleanup(func() {
+		DB, consoleIDWriterID, consoleIDMaintenanceConn = previousDB, previousWriter, previousMaintenanceConn
+	})
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "false")
 	_, err = registerConsoleIDWriter(db, false)
+	require.EqualError(t, err, "Console writer admission is held by another process")
+	require.NoError(t, ConfirmConsoleIDWriterDrain(ctx))
+	var maintenanceRows []string
+	require.NoError(t, db.Model(&ConsoleIDWriterDrain{}).Where("id = ?", consoleIDMaintenanceDrainID).Pluck("id", &maintenanceRows).Error)
+	assert.Empty(t, maintenanceRows)
+
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "true")
+	maintenanceID, err = registerConsoleIDWriter(db, false)
+	require.NoError(t, err)
+	consoleIDWriterID = maintenanceID
+	var maintenancePID int
+	require.NoError(t, consoleIDMaintenanceConn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&maintenancePID))
+	var terminated bool
+	require.NoError(t, legacy.QueryRowContext(ctx, "SELECT pg_terminate_backend($1)", maintenancePID).Scan(&terminated))
+	assert.True(t, terminated)
+	require.NoError(t, consoleIDMaintenanceConn.Close())
+	consoleIDMaintenanceConn = nil
+	t.Setenv("CONSOLE_USER_ID_MAINTENANCE", "false")
+	restartedDB, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	restartedPool, err := restartedDB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, restartedPool.Close()) })
+	t.Cleanup(func() {
+		cleanupDB, cleanupErr := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+		require.NoError(t, cleanupErr)
+		require.NoError(t, cleanupDB.Migrator().DropTable(&ConsoleUserIDMigration{}))
+		cleanupPool, cleanupErr := cleanupDB.DB()
+		require.NoError(t, cleanupErr)
+		require.NoError(t, cleanupPool.Close())
+	})
+	_, err = registerConsoleIDWriter(restartedDB, false)
+	require.EqualError(t, err, "Console maintenance is active")
+	require.NoError(t, restartedDB.Where("id = ?", consoleIDMaintenanceDrainID).Delete(&ConsoleIDWriterDrain{}).Error)
+	consoleIDWriterID = ""
+
+	restoredWriterID, err := registerConsoleIDWriter(restartedDB, false)
+	require.NoError(t, err)
+	require.NoError(t, restartedDB.Where("id = ?", restoredWriterID).Delete(&ConsoleIDWriterDrain{}).Error)
+
+	require.NoError(t, restartedDB.Exec("INSERT INTO console_user_id_migrations VALUES (?)", ConsoleIDReserved).Error)
+	_, err = registerConsoleIDWriter(restartedDB, false)
 	require.EqualError(t, err, "an incomplete user ID migration prevents normal Console startup")
-	require.NoError(t, db.Model(&ConsoleIDWriterDrain{}).Pluck("id", &remaining).Error)
-	assert.Equal(t, []string{peerID}, remaining)
+	require.NoError(t, restartedDB.Model(&ConsoleIDWriterDrain{}).Pluck("id", &remaining).Error)
+	assert.Empty(t, remaining)
 }

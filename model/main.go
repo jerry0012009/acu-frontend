@@ -187,9 +187,6 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 }
 
 func InitDB() (err error) {
-	if ConsoleIDMaintenanceMode() {
-		return errors.New("Console user ID maintenance is disabled in this build")
-	}
 	db, dbType, err := chooseDB("SQL_DSN", false)
 	if err == nil {
 		common.SetMainDatabaseType(dbType)
