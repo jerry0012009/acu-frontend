@@ -48,7 +48,7 @@ func ConsoleUserIDMigrationState(ctx context.Context, oldID, newID int) (Console
 }
 
 func ConsoleIDMigrationAllowsCallback(ctx context.Context, userID string) (bool, error) {
-	if !ConsoleIDMaintenanceMode() {
+	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		return true, nil
 	}
 	id, err := strconv.Atoi(userID)
@@ -102,6 +102,13 @@ func preflightConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, err
 	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return "unsupported_storage", nil
 	}
+	var transactionalSequence bool
+	if err := tx.Raw("SELECT current_setting('server_version_num')::integer >= 100000").Scan(&transactionalSequence).Error; err != nil {
+		return "", err
+	}
+	if !transactionalSequence {
+		return "unsupported_storage", nil
+	}
 	return inspectConsoleUserIDMigration(tx, oldID, newID)
 }
 
@@ -116,7 +123,14 @@ func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error
 	}
 	var highWater int64
 	if tx.Dialector.Name() == "postgres" {
-		if err := tx.Raw("SELECT last_value FROM users_id_seq").Scan(&highWater).Error; err != nil {
+		var sequence string
+		if err := tx.Raw("SELECT pg_get_serial_sequence('users', 'id')").Scan(&sequence).Error; err != nil {
+			return "", err
+		}
+		if sequence == "" {
+			return "unsupported_storage", nil
+		}
+		if err := tx.Raw("SELECT last_value FROM " + sequence).Scan(&highWater).Error; err != nil {
 			return "", err
 		}
 		var hasUserFK bool
