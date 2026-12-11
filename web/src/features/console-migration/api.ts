@@ -22,6 +22,28 @@ export const migrationUsersSchema = z.strictObject({
 export type MigrationUsers = z.infer<typeof migrationUsersSchema>
 export type MigrationUser = MigrationUsers['users'][number]
 
+type MigrationTarget = {
+  source_user_id: number
+  target_user_id: number
+  username: string
+  password: string
+  mode: string
+  balance: string
+}
+
+export function importMigrationAccounts(
+  rawPackage: string,
+  targets: MigrationTarget[]
+) {
+  return consoleMigrationRequest<
+    { source_user_id: number; target_user_id: number }[]
+  >(
+    'user',
+    'import',
+    `{"package":${rawPackage},"targets":${JSON.stringify(targets)}}`
+  )
+}
+
 export function parseMigrationUserIds(value: string): number[] {
   const parts = value.trim().split(/[\s,，]+/)
   const ids = parts.map(Number)

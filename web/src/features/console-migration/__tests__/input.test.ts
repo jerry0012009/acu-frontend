@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { migrationUsersSchema, parseMigrationUserIds } from '../api'
+import { api } from '@/lib/api'
+
+import {
+  importMigrationAccounts,
+  migrationUsersSchema,
+  parseMigrationUserIds,
+} from '../api'
 
 describe('migration selections', () => {
   test('accepts unique positive user IDs with either comma convention', () => {
@@ -33,6 +39,41 @@ describe('migration selections', () => {
         }).success,
         false
       )
+    }
+  })
+
+  test('sends account file members unchanged for server validation', async () => {
+    const priorAdapter = api.defaults.adapter
+    const raw =
+      '{"version":1,"source":"00000000000000000000000000000001","quota_per_unit":500000,"users":[{"id":4,"id":5,"quota":25,"quota":0,"enabled":false}]}'
+    const target = {
+      source_user_id: 5,
+      target_user_id: 12,
+      username: '',
+      password: '',
+      mode: 'merge',
+      balance: 'add',
+    }
+    api.defaults.adapter = async (config) => {
+      assert.equal(config.url, '/api/user/migration/import')
+      assert.equal(
+        config.data,
+        `{"package":${raw},"targets":[{"source_user_id":5,"target_user_id":12,"username":"","password":"","mode":"merge","balance":"add"}]}`
+      )
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: { success: false, code: 'migration_invalid' },
+      }
+    }
+    try {
+      await assert.rejects(importMigrationAccounts(raw, [target]), {
+        message: 'migration_invalid',
+      })
+    } finally {
+      api.defaults.adapter = priorAdapter
     }
   })
 })

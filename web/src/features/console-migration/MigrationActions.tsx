@@ -19,6 +19,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   consoleMigrationRequest,
   downloadMigrationPackage,
+  importMigrationAccounts,
   migrationUsersSchema,
   parseMigrationUserIds,
   type MigrationUsers,
@@ -62,17 +63,21 @@ function MigrationDialog(props: {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const prefix = useId()
-  const [users, setUsers] = useState<MigrationUsers>()
+  const [accounts, setAccounts] = useState<{
+    preview: MigrationUsers
+    raw: string
+  }>()
   const [file, setFile] = useState<File>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<string>()
   const exporting = props.action === 'export'
   const history = props.kind === 'log'
+  const users = accounts?.preview
 
   async function loadFile(selected?: File) {
     setError('')
-    setUsers(undefined)
+    setAccounts(undefined)
     setFile(undefined)
     if (!selected) return
     if (selected.size > 8 * 1024 * 1024) {
@@ -85,10 +90,9 @@ function MigrationDialog(props: {
     }
     setPending(true)
     try {
-      const parsed = migrationUsersSchema.parse(
-        JSON.parse(await selected.text())
-      )
-      setUsers(parsed)
+      const raw = await selected.text()
+      const preview = migrationUsersSchema.parse(JSON.parse(raw))
+      setAccounts({ preview, raw })
     } catch {
       setError('migration_invalid')
     } finally {
@@ -127,8 +131,8 @@ function MigrationDialog(props: {
         )
         void queryClient.invalidateQueries({ queryKey: ['logs'] })
         void queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-      } else if (users) {
-        const targets = users.users.map((user) => {
+      } else if (accounts) {
+        const targets = accounts.preview.users.map((user) => {
           const mode = String(form.get(`mode-${user.id}`))
           const create = mode === 'create'
           return {
@@ -140,10 +144,8 @@ function MigrationDialog(props: {
             balance: create ? 'copy' : String(form.get(`balance-${user.id}`)),
           }
         })
-        const mappings = await consoleMigrationRequest<
-          { source_user_id: number; target_user_id: number }[]
-        >('user', 'import', { package: users, targets })
-        setUsers(undefined)
+        const mappings = await importMigrationAccounts(accounts.raw, targets)
+        setAccounts(undefined)
         setResult(
           mappings
             .map(
