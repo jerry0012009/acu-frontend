@@ -187,6 +187,9 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 }
 
 func InitDB() (err error) {
+	if ConsoleIDMaintenanceMode() {
+		return errors.New("Console user ID maintenance is disabled in this build")
+	}
 	db, dbType, err := chooseDB("SQL_DSN", false)
 	if err == nil {
 		common.SetMainDatabaseType(dbType)
@@ -211,11 +214,15 @@ func InitDB() (err error) {
 		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
 		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
-		if err := acquireConsoleIDMigrationAdmission(sqlDB); err != nil {
-			return err
+		autoMigrate := common.IsMasterNode && os.Getenv("SKIP_AUTO_MIGRATE") != "true"
+		if dbType == common.DatabaseTypePostgreSQL {
+			consoleIDWriterID, err = registerConsoleIDWriter(db, autoMigrate)
+			if err != nil {
+				return err
+			}
 		}
 
-		if !common.IsMasterNode || os.Getenv("SKIP_AUTO_MIGRATE") == "true" {
+		if !autoMigrate {
 			if os.Getenv("SKIP_AUTO_MIGRATE") == "true" && os.Getenv("ACU_MEM_SERVICE_KEY") != "" {
 				return verifyACUMemLedger(db)
 			}
