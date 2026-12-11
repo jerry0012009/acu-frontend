@@ -32,7 +32,6 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	var readers sync.WaitGroup
 	var usageLock sync.Mutex
 
-	usage := &dto.RealtimeUsage{}
 	localUsage := &dto.RealtimeUsage{}
 	sumUsage := &dto.RealtimeUsage{}
 
@@ -127,22 +126,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					defer usageLock.Unlock()
 					if realtimeEvent.Type == dto.RealtimeEventTypeResponseDone {
 						realtimeUsage := realtimeEvent.Response.Usage
-						if realtimeUsage != nil {
-							usage.TotalTokens += realtimeUsage.TotalTokens
-							usage.InputTokens += realtimeUsage.InputTokens
-							usage.OutputTokens += realtimeUsage.OutputTokens
-							usage.InputTokenDetails.AudioTokens += realtimeUsage.InputTokenDetails.AudioTokens
-							usage.InputTokenDetails.CachedTokens += realtimeUsage.InputTokenDetails.CachedTokens
-							usage.InputTokenDetails.TextTokens += realtimeUsage.InputTokenDetails.TextTokens
-							usage.OutputTokenDetails.AudioTokens += realtimeUsage.OutputTokenDetails.AudioTokens
-							usage.OutputTokenDetails.TextTokens += realtimeUsage.OutputTokenDetails.TextTokens
-							err := preConsumeUsage(c, info, usage, sumUsage)
-							usage = &dto.RealtimeUsage{}
-							localUsage = &dto.RealtimeUsage{}
-							if err != nil {
-								return fmt.Errorf("error consume usage: %w", err)
-							}
-						} else {
+						if realtimeUsage == nil {
 							textToken, audioToken, err := service.CountTokenRealtime(info, *realtimeEvent, info.UpstreamModelName)
 							if err != nil {
 								return fmt.Errorf("error counting text token: %w", err)
@@ -153,15 +137,15 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 							localUsage.InputTokens += textToken + audioToken
 							localUsage.InputTokenDetails.TextTokens += textToken
 							localUsage.InputTokenDetails.AudioTokens += audioToken
-							err = preConsumeUsage(c, info, localUsage, sumUsage)
-							localUsage = &dto.RealtimeUsage{}
-							if err != nil {
-								return fmt.Errorf("error consume usage: %w", err)
-							}
+							realtimeUsage = localUsage
 						}
-						logger.LogInfo(c, fmt.Sprintf("realtime streaming sumUsage: %v", sumUsage))
-						logger.LogInfo(c, fmt.Sprintf("realtime streaming localUsage: %v", localUsage))
-						logger.LogInfo(c, fmt.Sprintf("realtime streaming localUsage: %v", localUsage))
+						localUsage = &dto.RealtimeUsage{}
+						updated := *sumUsage
+						addRealtimeUsage(&updated, realtimeUsage)
+						if err := service.ReserveRealtimeQuota(info, &updated); err != nil {
+							return fmt.Errorf("reserve Realtime usage: %w", err)
+						}
+						*sumUsage = updated
 
 					} else if realtimeEvent.Type == dto.RealtimeEventTypeSessionUpdated || realtimeEvent.Type == dto.RealtimeEventTypeSessionCreated {
 						realtimeSession := realtimeEvent.Session
@@ -209,24 +193,12 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	_ = targetConn.Close()
 	readers.Wait()
 
-	if usage.TotalTokens != 0 {
-		_ = preConsumeUsage(c, info, usage, sumUsage)
-	}
-
-	if localUsage.TotalTokens != 0 {
-		_ = preConsumeUsage(c, info, localUsage, sumUsage)
-	}
-
-	// check usage total tokens, if 0, use local usage
+	addRealtimeUsage(sumUsage, localUsage)
 
 	return nil, sumUsage
 }
 
-func preConsumeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.RealtimeUsage, totalUsage *dto.RealtimeUsage) error {
-	if usage == nil || totalUsage == nil {
-		return fmt.Errorf("invalid usage pointer")
-	}
-
+func addRealtimeUsage(totalUsage, usage *dto.RealtimeUsage) {
 	totalUsage.TotalTokens += usage.TotalTokens
 	totalUsage.InputTokens += usage.InputTokens
 	totalUsage.OutputTokens += usage.OutputTokens
@@ -235,7 +207,4 @@ func preConsumeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.R
 	totalUsage.InputTokenDetails.AudioTokens += usage.InputTokenDetails.AudioTokens
 	totalUsage.OutputTokenDetails.TextTokens += usage.OutputTokenDetails.TextTokens
 	totalUsage.OutputTokenDetails.AudioTokens += usage.OutputTokenDetails.AudioTokens
-	// clear usage
-	err := service.PreWssConsumeQuota(ctx, info, usage)
-	return err
 }

@@ -137,7 +137,7 @@ var billingDrainFailed atomic.Bool
 func DrainBillingRefunds() error {
 	billingRefunds.Wait()
 	if billingDrainFailed.Load() {
-		return errors.New("a billing settlement or refund was unconfirmed")
+		return errors.New("a billing settlement, consumption log, or refund was unconfirmed")
 	}
 	return nil
 }
@@ -228,7 +228,8 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
-				common.SysLog(fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
+				billingDrainFailed.Store(true)
+				logger.LogError(c, fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
 			}
 			s.tokenConsumed = 0
@@ -277,13 +278,15 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
 		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
-			common.SysLog("error rolling back wallet funding reserve: " + err.Error())
+			billingDrainFailed.Store(true)
+			common.SysLog(fmt.Sprintf("wallet reserve rollback unconfirmed (request_id=%s user_id=%d quota=%d): %v", s.relayInfo.RequestId, funding.userId, delta, err))
 		} else {
 			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
-			common.SysLog("error rolling back subscription funding reserve: " + err.Error())
+			billingDrainFailed.Store(true)
+			common.SysLog(fmt.Sprintf("subscription reserve rollback unconfirmed (request_id=%s user_id=%d quota=%d): %v", s.relayInfo.RequestId, s.relayInfo.UserId, delta, err))
 		}
 	}
 }
