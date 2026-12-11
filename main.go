@@ -71,8 +71,9 @@ func main() {
 	if common.DebugEnabled {
 		common.SysLog("running in debug mode")
 	}
-	if err := model.StartConsoleIDAdmission(); err != nil {
-		common.FatalLog("failed to start Console writer admission: " + err.Error())
+	writerID, err := model.RegisterConsoleIDWriter()
+	if err != nil {
+		common.FatalLog("failed to register Console database writer: " + err.Error())
 		return
 	}
 
@@ -86,7 +87,7 @@ func main() {
 	if !model.ConsoleIDMaintenanceMode() {
 		startConsoleBackground()
 	}
-	serveConsole(startTime)
+	serveConsole(startTime, writerID)
 }
 
 func startConsoleBackground() {
@@ -187,7 +188,7 @@ func startConsoleBackground() {
 	}
 }
 
-func serveConsole(startTime time.Time) {
+func serveConsole(startTime time.Time, writerID string) {
 	// Initialize HTTP server
 	server := gin.New()
 	if err := configureTrustedProxies(server); err != nil {
@@ -229,13 +230,6 @@ func serveConsole(startTime time.Time) {
 		Addr: ":" + port,
 		Handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 			if !common.ConsoleWriters.Begin() {
-				if common.ConsoleWriters.Fenced() {
-					response.Header().Set("X-Console-Storage", model.ConsoleIDAdmissionStorage())
-					response.Header().Set("Cache-Control", "no-store")
-					response.Header().Set("Retry-After", "1")
-					http.Error(response, "Console writer admission unavailable", http.StatusServiceUnavailable)
-					return
-				}
 				http.Error(response, "Console shutting down", http.StatusServiceUnavailable)
 				return
 			}
@@ -270,8 +264,8 @@ func serveConsole(startTime time.Time) {
 			drained <- err
 			return
 		}
-		service.StopSystemTaskRunner()
 		common.ConsoleWriters.Wait()
+		service.StopSystemTaskRunner()
 		serverDrained := service.DrainBillingRefunds()
 		if common.BatchUpdateEnabled {
 			model.FlushBatchUpdates()
@@ -288,7 +282,7 @@ func serveConsole(startTime time.Time) {
 	}
 	if serverDrained == nil {
 		confirmed := make(chan error, 1)
-		go func() { confirmed <- model.ConfirmConsoleIDWriterDrain(ctx) }()
+		go func() { confirmed <- model.ConfirmConsoleIDWriterDrain(ctx, writerID) }()
 		select {
 		case serverDrained = <-confirmed:
 		case <-ctx.Done():

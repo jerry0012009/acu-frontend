@@ -3,14 +3,11 @@ package common
 import (
 	"sync"
 	"time"
-
-	"github.com/bytedance/gopkg/util/gopool"
 )
 
 type ConsoleWriterWork struct {
 	mu       sync.Mutex
 	stopping bool
-	fenced   bool
 	active   sync.WaitGroup
 }
 
@@ -19,31 +16,11 @@ var ConsoleWriters ConsoleWriterWork
 func (work *ConsoleWriterWork) Begin() bool {
 	work.mu.Lock()
 	defer work.mu.Unlock()
-	if work.stopping || work.fenced {
+	if work.stopping {
 		return false
 	}
 	work.active.Add(1)
 	return true
-}
-
-func (work *ConsoleWriterWork) SetFenced(fenced bool) {
-	work.mu.Lock()
-	defer work.mu.Unlock()
-	work.fenced = fenced
-}
-
-func (work *ConsoleWriterWork) Fenced() bool {
-	work.mu.Lock()
-	defer work.mu.Unlock()
-	return work.fenced
-}
-
-func (work *ConsoleWriterWork) Continue(run func()) {
-	work.active.Add(1)
-	gopool.Go(func() {
-		defer work.Done()
-		run()
-	})
 }
 
 func (work *ConsoleWriterWork) Done() {
@@ -66,14 +43,7 @@ func (work *ConsoleWriterWork) RunPeriodic(interval time.Duration, immediately b
 			time.Sleep(interval)
 		}
 		if !work.Begin() {
-			work.mu.Lock()
-			stopping := work.stopping
-			work.mu.Unlock()
-			if stopping {
-				return
-			}
-			immediately = false
-			continue
+			return
 		}
 		func() {
 			defer work.Done()

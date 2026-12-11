@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 )
 
@@ -174,14 +175,9 @@ func finishAdminAudit(c *gin.Context, writer *auditResponseWriter) {
 		auditInfo["params"] = routeParams
 	}
 
-	record := func() {
+	gopool.Go(func() {
 		model.RecordOperationAuditLog(operatorId, content, ip, action, opParams, adminInfo, auditInfo)
-	}
-	if model.ConsoleIDMaintenanceMode() {
-		record()
-		return
-	}
-	common.ConsoleWriters.Continue(record)
+	})
 }
 
 func auditAuthMethod(c *gin.Context) string {
