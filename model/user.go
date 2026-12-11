@@ -849,7 +849,7 @@ func (user *User) Edit(updatePassword bool) error {
 		return err
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		return user.EditWithTx(tx, updatePassword)
+		return user.EditWithTx(tx, updatePassword, nil)
 	}); err != nil {
 		return err
 	}
@@ -863,7 +863,7 @@ func (user *User) Edit(updatePassword bool) error {
 	return nil
 }
 
-func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
+func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool, createdAt *int64) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.Password2Hash(user.Password)
@@ -882,9 +882,16 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	if updatePassword {
 		updates["password"] = newUser.Password
 	}
+	if createdAt != nil {
+		updates["created_at"] = *createdAt
+	}
 
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	query := tx
+	if createdAt != nil {
+		query = lockForUpdate(tx)
+	}
+	if err = query.First(&current, user.Id).Error; err != nil {
 		return err
 	}
 	if newUser.Username != current.Username {
@@ -906,8 +913,18 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 			return err
 		}
 	}
+	previousAccount := current
 	if err = tx.Model(&current).Updates(updates).Error; err != nil {
 		return err
+	}
+	if createdAt != nil && previousAccount.CreatedAt != *createdAt {
+		updatedAccount := previousAccount
+		updatedAccount.CreatedAt = *createdAt
+		if err := tx.Model(&ConsoleMigrationAccount{}).
+			Where("target_user_id = ? AND target_account = ?", previousAccount.Id, migrationAccountFingerprint(previousAccount)).
+			UpdateColumn("target_account", migrationAccountFingerprint(updatedAccount)).Error; err != nil {
+			return err
+		}
 	}
 	return tx.First(user, user.Id).Error
 }

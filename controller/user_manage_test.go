@@ -159,3 +159,111 @@ func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
 	assert.EqualValues(t, 1, unchanged.AuthVersion)
 	assert.Equal(t, common.UserStatusEnabled, unchanged.Status)
 }
+
+func TestUpdateUserCreatedAt(t *testing.T) {
+	const originalTimestamp = int64(1700000047)
+	const changedTimestamp = int64(1600000023)
+	for _, test := range []struct {
+		name      string
+		role      int
+		dateField string
+		wantOK    bool
+		wantDate  int64
+	}{
+		{"Root sets Unix seconds", common.RoleRootUser, `,"created_at":1600000023`, true, changedTimestamp},
+		{"Root omits date", common.RoleRootUser, "", true, originalTimestamp},
+		{"Admin omits date", common.RoleAdminUser, "", true, originalTimestamp},
+		{"Admin cannot set date", common.RoleAdminUser, `,"created_at":1600000023`, false, originalTimestamp},
+		{"Root cannot submit null", common.RoleRootUser, `,"created_at":null`, false, originalTimestamp},
+		{"Root cannot submit a date string", common.RoleRootUser, `,"created_at":"2020-09-13T12:27:03"`, false, originalTimestamp},
+		{"Root cannot submit milliseconds", common.RoleRootUser, `,"created_at":1600000023000`, false, originalTimestamp},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := setupManageUserTestDB(t)
+			require.NoError(t, db.AutoMigrate(&model.ConsoleMigrationAccount{}))
+			t.Setenv("SKIP_AUTO_MIGRATE", "true")
+			require.NoError(t, authz.Init(db))
+			user := model.User{
+				Username: "synthetic-user", Password: "existing-password", DisplayName: "Before",
+				Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default",
+				CreatedAt: originalTimestamp, Quota: 900, UsedQuota: 100, RequestCount: 3,
+			}
+			require.NoError(t, db.Create(&user).Error)
+
+			body := fmt.Sprintf(`{"id":%d,"username":"synthetic-user","display_name":"After","group":"default","quota":1,"used_quota":2,"request_count":9%s}`, user.Id, test.dateField)
+			assert.Equal(t, test.wantOK, updateUserTestRequest(t, test.role, body))
+
+			var stored model.User
+			require.NoError(t, db.First(&stored, user.Id).Error)
+			user.CreatedAt = test.wantDate
+			if test.wantOK {
+				user.DisplayName = "After"
+			}
+			assert.Equal(t, user, stored)
+		})
+	}
+}
+
+func TestUpdateUserCreatedAtPreservesImportedAccount(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ConsoleMigrationIdentity{}, &model.ConsoleMigrationAccount{}))
+	t.Setenv("SKIP_AUTO_MIGRATE", "true")
+	require.NoError(t, authz.Init(db))
+	user := model.User{
+		Id: 9, Username: "import-target", Password: "existing-password", DisplayName: "Target",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default",
+		CreatedAt: 1700000047, Quota: 900, AffCode: "import-target-aff",
+	}
+	require.NoError(t, db.Create(&user).Error)
+	pack := model.ConsoleMigrationUsers{
+		ConsoleMigrationHeader: model.ConsoleMigrationHeader{
+			Version: model.ConsoleMigrationVersion, Source: "12400000000000000000000000000000", QuotaPerUnit: common.QuotaPerUnit,
+		},
+		Users: []model.ConsoleMigrationUser{{ID: 6, Quota: 150, Enabled: true}},
+	}
+	targets := []model.ConsoleMigrationUserTarget{{SourceUserID: 6, TargetUserID: user.Id, Mode: "merge", Balance: "add"}}
+	imported, err := model.ImportConsoleMigrationUsers(t.Context(), pack, targets)
+	require.NoError(t, err)
+	require.Len(t, imported, 1)
+
+	staleMapping := imported[0]
+	staleMapping.SourceUserID = 7
+	staleMapping.TargetAccount = strings.Repeat("a", 64)
+	require.NoError(t, db.Create(&staleMapping).Error)
+
+	require.True(t, updateUserTestRequest(t, common.RoleRootUser,
+		`{"id":9,"username":"import-target","display_name":"Target","group":"default","created_at":1600000023}`))
+
+	retried, err := model.ImportConsoleMigrationUsers(t.Context(), pack, targets)
+	require.NoError(t, err)
+	require.Len(t, retried, 1)
+	assert.NotEqual(t, imported[0].TargetAccount, retried[0].TargetAccount)
+	imported[0].TargetAccount = retried[0].TargetAccount
+	assert.Equal(t, imported, retried)
+	var storedMapping model.ConsoleMigrationAccount
+	require.NoError(t, db.Where("source = ? AND source_user_id = ?", staleMapping.Source, staleMapping.SourceUserID).Take(&storedMapping).Error)
+	assert.Equal(t, staleMapping, storedMapping)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 1050, user.Quota)
+}
+
+func updateUserTestRequest(t *testing.T, role int, body string) bool {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPut, "/api/user/", strings.NewReader(body))
+	ctx.Set("id", 9999)
+	ctx.Set("role", role)
+	UpdateUser(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var result struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+	if !result.Success {
+		t.Log(result.Message)
+	}
+	return result.Success
+}

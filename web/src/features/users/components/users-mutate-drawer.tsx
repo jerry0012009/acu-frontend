@@ -139,6 +139,7 @@ export function UsersMutateDrawer({
   const currentQuotaRaw = form.watch('quota_dollars') || 0
   const selectedRole = form.watch('role')
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
+  const canEditCreatedAt = isUpdate && currentUser?.role === ROLE.SUPER_ADMIN
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
 
   const onSubmit = async (data: UserFormValues) => {
@@ -157,8 +158,12 @@ export function UsersMutateDrawer({
 
     setIsSubmitting(true)
     try {
+      const formData =
+        canEditCreatedAt && form.getFieldState('created_at').isDirty
+          ? data
+          : { ...data, created_at: undefined }
       const payload = transformFormDataToPayload(
-        data,
+        formData,
         currentRow?.id,
         permissionCatalog
       )
@@ -332,6 +337,21 @@ export function UsersMutateDrawer({
                     </FormItem>
                   )}
                 />
+                {canEditCreatedAt && (
+                  <FormField
+                    control={form.control}
+                    name='created_at'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Created At')}</FormLabel>
+                        <FormControl>
+                          <Input {...field} type='datetime-local' step={1} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
               </SideDrawerSection>
 
               {/* Group & Quota Settings (Update only) */}
