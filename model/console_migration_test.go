@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,50 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func TestConsoleMigrationRejectsAmbiguousAccountSnapshots(t *testing.T) {
+	for _, input := range []string{
+		`{"id":2,"enabled":false}`,
+		`{"id":2,"quota":0}`,
+		`{"id":2,"quota":null,"enabled":false}`,
+		`{"id":2,"quota":0,"QuOtA":7,"enabled":false}`,
+	} {
+		var user ConsoleMigrationUser
+		assert.Error(t, common.DecodeStrictJson(strings.NewReader(input), &user))
+	}
+	var user ConsoleMigrationUser
+	require.NoError(t, common.DecodeStrictJson(strings.NewReader(`{"id":2,"quota":0,"enabled":false}`), &user))
+	assert.Equal(t, ConsoleMigrationUser{ID: 2}, user)
+}
+
+func TestConsoleMigrationRejectsCrossAccountPaymentReference(t *testing.T) {
+	instance := newMigrationTestInstance(t, true)
+	instance.activate(t)
+	history := ConsoleMigrationHistory{ConsoleMigrationHeader{1, strings.Repeat("a", 32), 500000}, []ConsoleMigrationHistoryEvent{
+		{ID: 10, UserID: 2, At: 1700000000, Kind: consoleMigrationTopUp, Order: &ConsoleMigrationOrderFields{Amount: 1, Money: 2.5}},
+		{ID: 11, UserID: 3, At: 1700000000, Kind: consoleMigrationOrder, Order: &ConsoleMigrationOrderFields{TopUpID: 10, Money: 2.5}},
+	}}
+	_, err := ImportConsoleMigrationHistory(context.Background(), history)
+	require.ErrorIs(t, err, ErrConsoleMigrationInvalid)
+}
+
+func TestConsoleMigrationRenameRejectsAnotherUsersLoginEmail(t *testing.T) {
+	instance := newMigrationTestInstance(t, false)
+	instance.activate(t)
+	hash, err := common.Password2Hash("LocalPassword!2329")
+	require.NoError(t, err)
+	require.NoError(t, DB.Create(&[]User{
+		{Id: 2, Username: "fixture-rename", AffCode: "fixture-source", Password: hash, Status: common.UserStatusEnabled},
+		{Id: 3, Username: "fixture-email", AffCode: "fixture-email", Email: "login@example.test", Password: hash, Status: common.UserStatusEnabled},
+	}).Error)
+	user := User{Id: 2, Username: "Login@example.test"}
+	assert.ErrorIs(t, user.Edit(false), ErrEmailAlreadyTaken)
+	for id, name := range map[int]string{2: "fixture-rename", 3: "login@example.test"} {
+		login := User{Username: name, Password: "LocalPassword!2329"}
+		require.NoError(t, login.ValidateAndFill())
+		assert.Equal(t, id, login.Id)
+	}
+}
 
 type migrationTestInstance struct {
 	primary *gorm.DB
@@ -82,7 +127,7 @@ func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T
 	require.NoError(t, DB.Create(&ACUUsageFinalize{UserId: 7, TokenId: 12, LogId: "synthetic-request", ReportIdempotencyKey: "synthetic-settlement", LogicalRequestId: "synthetic-logical", ActualModel: "synthetic-acu", Provider: "synthetic", Channel: "local",
 		CreatedAt: old + 20, InputTokens: 17, OutputTokens: 13, CachedInputTokens: 3, FinalQuota: 90, UserChargeCny: "0.08", FinalUserCostUsd: "0.01", Status: ACUFinalizeStatusFinalized, CostBreakdownJson: secret}).Error)
 	require.NoError(t, DB.Create(&TopUp{UserId: 7, Amount: 2, Money: 3.75, TradeNo: secret, PaymentMethod: "stripe", PaymentProvider: "stripe", Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
-	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: 7, TradeNo: secret, ProviderPayload: secret, Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
+	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: 7, Money: 3.75, TradeNo: secret, ProviderPayload: secret, Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
 
 	accounts, err := ExportConsoleMigrationUsers(ctx, []int{7})
 	require.NoError(t, err)
@@ -193,6 +238,10 @@ func TestConsoleMigrationRetriesAfterIndependentLogCommitError(t *testing.T) {
 	selection[0].Balance = "keep"
 	_, err = ImportConsoleMigrationUsers(ctx, accountPkg, selection)
 	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	selection[0].Balance = "add"
+	accountPkg.Users[0].Quota++
+	_, err = ImportConsoleMigrationUsers(ctx, accountPkg, selection)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
 
 	history := ConsoleMigrationHistory{ConsoleMigrationHeader: accountPkg.ConsoleMigrationHeader, Events: []ConsoleMigrationHistoryEvent{
 		{ID: 4, UserID: 2, Kind: consoleMigrationLog, At: 1700000000, Log: &ConsoleMigrationLogFields{Type: LogTypeConsume, Model: "model", Quota: 5}},
@@ -217,4 +266,47 @@ func TestConsoleMigrationRetriesAfterIndependentLogCommitError(t *testing.T) {
 	var target User
 	require.NoError(t, DB.First(&target, 8).Error)
 	assert.Equal(t, 20, target.Quota)
+}
+
+func TestConsoleMigrationRetainsHistoryOutsideLiveUsage(t *testing.T) {
+	ctx := context.Background()
+	instance := newMigrationTestInstance(t, true)
+	instance.activate(t)
+	now := time.Now().Truncate(time.Second)
+	require.NoError(t, DB.Create(&User{Id: 8, Username: "target", AffCode: "target-aff", Quota: 50}).Error)
+	header := ConsoleMigrationHeader{1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 500000}
+	_, err := ImportConsoleMigrationUsers(ctx, ConsoleMigrationUsers{header, []ConsoleMigrationUser{{ID: 2, Enabled: true}}},
+		[]ConsoleMigrationUserTarget{{SourceUserID: 2, TargetUserID: 8, Mode: "merge", Balance: "keep"}})
+	require.NoError(t, err)
+	const model = "synthetic-media"
+	require.NoError(t, LOG_DB.Create(&Log{CreatedAt: now.Unix(), UserId: 8, Username: "target", Type: LogTypeConsume, ModelName: model,
+		ChannelId: 7, Quota: 30, PromptTokens: 2, CompletionTokens: 3, RequestId: "live"}).Error)
+	require.NoError(t, DB.Create(&ACUUsageFinalize{UserId: 8, ReportIdempotencyKey: "live", LogicalRequestId: "live", Channel: "7", ActualModel: model,
+		Status: ACUFinalizeStatusFinalized, FinalQuota: 30, UserChargeCny: "1.25", CreatedAt: now.Unix(), CostBreakdownJson: "{}"}).Error)
+	history := ConsoleMigrationHistory{header, []ConsoleMigrationHistoryEvent{
+		{ID: 1, UserID: 2, Kind: consoleMigrationLog, At: now.Unix(), Log: &ConsoleMigrationLogFields{Type: LogTypeConsume, Model: model, Input: 20, Output: 30, Quota: 300}},
+		{ID: 2, UserID: 2, Kind: consoleMigrationLog, At: now.Unix(), Log: &ConsoleMigrationLogFields{Type: LogTypeRefund, Model: model, Quota: 90}},
+		{ID: 3, UserID: 2, Kind: consoleMigrationACU, At: now.Unix(), ACU: &ConsoleMigrationACUFields{Model: model, Channel: "7", Input: 20, Output: 30, Quota: 400, UserChargeCNY: "2.50", UserCostUSD: "0.15"}},
+	}}
+	count, err := ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+	charges, err := ACUSupplierChargesInRange(ctx, now.Add(-time.Minute), now.Add(time.Minute), true)
+	require.NoError(t, err)
+	require.Len(t, charges, 1)
+	assert.Equal(t, "1.25", charges[0].ChargeCny)
+	media, err := acuMediaEconomicsForModels(ctx, now.Add(-time.Minute), now.Add(time.Minute), map[string]string{model: "image"})
+	require.NoError(t, err)
+	require.Len(t, media, 1)
+	assert.Equal(t, 7, media[0].ChannelID)
+	assert.EqualValues(t, 30, media[0].Quota)
+	stat, err := SumUsedQuota(LogTypeConsume, now.Unix()-3600, now.Unix()+60, model, "target", "", 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, 730, stat.Quota)
+	assert.Equal(t, 1, stat.Rpm)
+	assert.Equal(t, 5, stat.Tpm)
+	refunds, total, err := GetUserLogs(8, LogTypeRefund, 0, 0, model, "", 0, 10, "", "", "")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	assert.Equal(t, 90, refunds[0].Quota)
 }

@@ -76,6 +76,7 @@ func acuMediaEconomicsForModels(ctx context.Context, since, until time.Time, mod
 		Select("model_name, channel_id, type, quota, other").
 		Where("created_at >= ? AND created_at < ? AND type IN ?", since.Unix(), until.Unix(), []int{LogTypeConsume, LogTypeRefund}).
 		Where("model_name IN ?", names).
+		Where("COALESCE(request_id, '') NOT LIKE ?", consoleMigrationPrefix+"%").
 		Where(`(other IS NULL OR other NOT LIKE '%"acu_logical_request_id"%')`).
 		Rows()
 	if err != nil {

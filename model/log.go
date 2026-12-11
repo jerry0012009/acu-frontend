@@ -829,6 +829,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	rpmTpmQuery := tx.Session(&gorm.Session{}).
 		Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").
+		Where("COALESCE(request_id, '') NOT LIKE ?", consoleMigrationPrefix+"%").
 		Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
 	tx = tx.Session(&gorm.Session{})
 	if startTimestamp != 0 {

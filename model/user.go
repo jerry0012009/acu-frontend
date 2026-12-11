@@ -587,6 +587,16 @@ func BindEmailToUser(user *User, email string) error {
 			if err := ensureEmailAvailableWithTx(tx, email, user.Id); err != nil {
 				return err
 			}
+			var nameOwner User
+			if email != "" {
+				err := lockForUpdate(tx).Unscoped().Select("id").Where("LOWER(username) = ? AND id <> ?", email, user.Id).Take(&nameOwner).Error
+				if err == nil {
+					return ErrEmailAlreadyTaken
+				}
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
 			user.Email = email
 			return user.UpdateWithTx(tx, false)
 		})
@@ -894,7 +904,22 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 			return err
 		}
 	}
-	if err = tx.Model(&current).Updates(updates).Error; err != nil {
+	if newUser.Username != current.Username && strings.Contains(newUser.Username, "@") {
+		err = withNormalizedEmailLock(tx, newUser.Username, func(tx *gorm.DB) error {
+			var emailOwner User
+			lookup := lockForUpdate(emailQuery(tx, newUser.Username)).Select("id").Where("id <> ?", user.Id).Take(&emailOwner).Error
+			if lookup == nil {
+				return ErrEmailAlreadyTaken
+			}
+			if !errors.Is(lookup, gorm.ErrRecordNotFound) {
+				return lookup
+			}
+			return tx.Model(&current).Updates(updates).Error
+		})
+	} else {
+		err = tx.Model(&current).Updates(updates).Error
+	}
+	if err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error

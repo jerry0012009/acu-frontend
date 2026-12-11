@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -42,6 +45,7 @@ type ConsoleMigrationAccount struct {
 	Mode          string `json:"-" gorm:"type:varchar(8);not null"`
 	Balance       string `json:"-" gorm:"type:varchar(8);not null"`
 	TargetAccount string `json:"-" gorm:"type:char(64);not null"`
+	Snapshot      string `json:"-" gorm:"type:text"`
 }
 
 type ConsoleMigrationEvent struct {
@@ -65,6 +69,23 @@ type ConsoleMigrationUser struct {
 	Username string `json:"username,omitempty"`
 	Quota    int    `json:"quota"`
 	Enabled  bool   `json:"enabled"`
+}
+
+func (user *ConsoleMigrationUser) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		ID       int    `json:"id"`
+		Username string `json:"username"`
+		Quota    *int   `json:"quota"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := common.DecodeStrictJson(bytes.NewReader(data), &fields); err != nil {
+		return err
+	}
+	if fields.Quota == nil || fields.Enabled == nil {
+		return ErrConsoleMigrationInvalid
+	}
+	*user = ConsoleMigrationUser{ID: fields.ID, Username: fields.Username, Quota: *fields.Quota, Enabled: *fields.Enabled}
+	return nil
 }
 
 type ConsoleMigrationUsers struct {
@@ -178,18 +199,38 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 		return nil, err
 	}
 	seen := make(map[int]bool, len(targets))
-	explicit := false
+	explicit := make(map[int]bool)
+	names := make(map[string]bool)
+	prepared := make(map[int]User)
+	snapshots := make(map[int]string)
 	for _, target := range targets {
 		if _, exists := users[target.SourceUserID]; !exists || seen[target.SourceUserID] || target.TargetUserID < 0 || target.TargetUserID > math.MaxInt32 {
 			return nil, ErrConsoleMigrationInvalid
 		}
 		seen[target.SourceUserID] = true
+		sourceUser := users[target.SourceUserID]
 		switch target.Mode {
 		case "create":
-			if target.TargetUserID == 1 || target.Balance != "copy" || !migrationIdentifier(target.Username, 80) {
+			name := strings.ToLower(target.Username)
+			if target.TargetUserID == 1 || target.TargetUserID == math.MaxInt32 || target.Balance != "copy" || !migrationIdentifier(target.Username, 80) ||
+				names[name] || (target.TargetUserID != 0 && explicit[target.TargetUserID]) || target.Password == "" || (sourceUser.Enabled && !common.PasswordLoginEnabled) {
 				return nil, ErrConsoleMigrationInvalid
 			}
-			explicit = explicit || target.TargetUserID > 0
+			names[name] = true
+			explicit[target.TargetUserID] = true
+			user := User{Id: target.TargetUserID, Username: target.Username, DisplayName: target.Username, Password: target.Password,
+				Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", Quota: sourceUser.Quota, AffCode: common.GetRandomString(16)}
+			if !sourceUser.Enabled {
+				user.Status = common.UserStatusDisabled
+			}
+			if err := common.Validate.Struct(&user); err != nil {
+				return nil, ErrConsoleMigrationInvalid
+			}
+			var err error
+			if user.Password, err = common.Password2Hash(user.Password); err != nil {
+				return nil, err
+			}
+			prepared[sourceUser.ID] = user
 		case "merge":
 			if target.TargetUserID <= 1 || target.Username != "" || target.Password != "" || (target.Balance != "keep" && target.Balance != "add") {
 				return nil, ErrConsoleMigrationInvalid
@@ -197,21 +238,30 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 		default:
 			return nil, ErrConsoleMigrationInvalid
 		}
+		snapshot, err := common.Marshal(struct {
+			Quota    int    `json:"quota"`
+			Enabled  bool   `json:"enabled"`
+			Username string `json:"requested_username,omitempty"`
+			UserID   int    `json:"requested_user_id"`
+		}{sourceUser.Quota, sourceUser.Enabled, target.Username, target.TargetUserID})
+		if err != nil {
+			return nil, err
+		}
+		snapshots[sourceUser.ID] = string(snapshot)
 	}
+	targets = append([]ConsoleMigrationUserTarget(nil), targets...)
+	sort.Slice(targets, func(left, right int) bool { return targets[left].SourceUserID < targets[right].SourceUserID })
 	result := make([]ConsoleMigrationAccount, 0, len(targets))
 	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
-		if explicit && tx.Dialector.Name() == "postgres" {
-			if err := tx.Exec("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
-				return err
-			}
-		}
+		var pending []ConsoleMigrationUserTarget
 		for _, target := range targets {
 			var mapping ConsoleMigrationAccount
 			lookup := tx.Where("source = ? AND source_user_id = ?", pkg.Source, target.SourceUserID)
 			err := lockForUpdate(lookup).Take(&mapping).Error
 			if err == nil {
 				var user User
-				if mapping.Mode != target.Mode || mapping.Balance != target.Balance || (target.TargetUserID != 0 && target.TargetUserID != mapping.TargetUserID) {
+				if mapping.Mode != target.Mode || mapping.Balance != target.Balance || mapping.Snapshot != snapshots[target.SourceUserID] ||
+					(target.TargetUserID != 0 && target.TargetUserID != mapping.TargetUserID) {
 					return ErrConsoleMigrationConflict
 				}
 				if err := lockForUpdate(tx).Select("id", "role", "aff_code", "created_at").First(&user, mapping.TargetUserID).Error; err != nil || !mapping.matches(user) {
@@ -222,6 +272,40 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 			}
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			pending = append(pending, target)
+		}
+		sort.SliceStable(pending, func(left, right int) bool {
+			priority := func(target ConsoleMigrationUserTarget) int {
+				switch {
+				case target.Mode == "merge":
+					return 0
+				case target.TargetUserID != 0:
+					return 1
+				default:
+					return 2
+				}
+			}
+			leftPriority, rightPriority := priority(pending[left]), priority(pending[right])
+			if leftPriority != rightPriority {
+				return leftPriority < rightPriority
+			}
+			return pending[left].TargetUserID < pending[right].TargetUserID
+		})
+		var lowestID, highestID int
+		for _, target := range pending {
+			if target.Mode == "create" && target.TargetUserID > 0 {
+				if lowestID == 0 {
+					lowestID = target.TargetUserID
+				}
+				highestID = target.TargetUserID
+			}
+		}
+		for _, target := range pending {
+			if target.Mode == "create" && target.TargetUserID == lowestID && lowestID != 0 {
+				if err := reserveConsoleMigrationUserIDs(tx, lowestID, highestID); err != nil {
+					return err
+				}
 			}
 			sourceUser := users[target.SourceUserID]
 			var user User
@@ -246,26 +330,20 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 					}
 				}
 			} else {
-				if target.Password == "" || (sourceUser.Enabled && !common.PasswordLoginEnabled) {
-					return ErrConsoleMigrationInvalid
-				}
-				user = User{Id: target.TargetUserID, Username: target.Username, DisplayName: target.Username, Password: target.Password,
-					Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", Quota: sourceUser.Quota,
-					AffCode: common.GetRandomString(16)}
-				if !sourceUser.Enabled {
-					user.Status = common.UserStatusDisabled
-				}
-				if err := common.Validate.Struct(&user); err != nil {
-					return ErrConsoleMigrationInvalid
-				}
-				if err := user.prepareForInsert(tx); err != nil {
+				user = prepared[sourceUser.ID]
+				var existing int64
+				if err := tx.Unscoped().Model(&User{}).Where("username = ? OR id = ? OR email = ?", user.Username, user.Id, NormalizeEmail(user.Username)).Count(&existing).Error; err != nil {
 					return err
 				}
-				if err := insertConsoleMigrationUser(tx, &user); err != nil {
+				if existing > 0 {
+					return ErrConsoleMigrationConflict
+				}
+				if err := tx.Create(&user).Error; err != nil {
 					return err
 				}
 			}
-			mapping = ConsoleMigrationAccount{Source: pkg.Source, SourceUserID: sourceUser.ID, TargetUserID: user.Id, Mode: target.Mode, Balance: target.Balance, TargetAccount: migrationAccountFingerprint(user)}
+			mapping := ConsoleMigrationAccount{Source: pkg.Source, SourceUserID: sourceUser.ID, TargetUserID: user.Id, Mode: target.Mode, Balance: target.Balance,
+				TargetAccount: migrationAccountFingerprint(user), Snapshot: snapshots[sourceUser.ID]}
 			if err := tx.Create(&mapping).Error; err != nil {
 				return err
 			}
@@ -284,29 +362,27 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 	return result, nil
 }
 
-func insertConsoleMigrationUser(tx *gorm.DB, user *User) error {
-	var existing int64
-	if err := tx.Unscoped().Model(&User{}).Where("username = ? OR id = ?", user.Username, user.Id).Count(&existing).Error; err != nil {
-		return err
-	}
-	if existing > 0 {
-		return ErrConsoleMigrationConflict
-	}
-	if user.Id == 0 {
-		return tx.Create(user).Error
-	}
+func reserveConsoleMigrationUserIDs(tx *gorm.DB, lowestID, highestID int) error {
 	var sequence int64
 	switch tx.Dialector.Name() {
 	case "postgres":
-		if err := tx.Raw("SELECT nextval(pg_get_serial_sequence('users', 'id'))").Scan(&sequence).Error; err != nil {
+		var name string
+		if err := tx.Raw("SELECT pg_get_serial_sequence('users', 'id')").Scan(&name).Error; err != nil {
 			return err
 		}
-		if int64(user.Id) < sequence {
+		if name == "" {
 			return ErrConsoleMigrationConflict
 		}
-		if err := tx.Exec("SELECT setval(pg_get_serial_sequence('users', 'id'), ?)", user.Id).Error; err != nil {
+		if err := tx.Exec("ALTER SEQUENCE " + name + " CACHE 1").Error; err != nil {
 			return err
 		}
+		if err := tx.Raw("SELECT last_value FROM " + name).Scan(&sequence).Error; err != nil {
+			return err
+		}
+		if int64(lowestID) <= sequence {
+			return ErrConsoleMigrationConflict
+		}
+		return tx.Exec("ALTER SEQUENCE " + name + " RESTART WITH " + strconv.Itoa(highestID+1)).Error
 	case "sqlite":
 		if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM users").Scan(&sequence).Error; err != nil {
 			return err
@@ -318,7 +394,7 @@ func insertConsoleMigrationUser(tx *gorm.DB, user *User) error {
 			}
 			sequence = max(sequence, current)
 		}
-		if int64(user.Id) <= sequence {
+		if int64(lowestID) <= sequence {
 			return ErrConsoleMigrationConflict
 		}
 	case "mysql":
@@ -329,11 +405,11 @@ func insertConsoleMigrationUser(tx *gorm.DB, user *User) error {
 		if err := tx.Raw("SELECT AUTO_INCREMENT FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'users'").Scan(&sequence).Error; err != nil {
 			return err
 		}
-		if int64(user.Id) < sequence || int64(user.Id) <= highest {
+		if int64(lowestID) < sequence || int64(lowestID) <= highest {
 			return ErrConsoleMigrationConflict
 		}
 	}
-	return tx.Create(user).Error
+	return nil
 }
 
 func migrationAccountFingerprint(user User) string {

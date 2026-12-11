@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -212,6 +213,10 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 			Order: &ConsoleMigrationOrderFields{Amount: row.Amount, Money: row.Money, Method: consoleMigrationPaymentLabel(row.PaymentMethod),
 				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime}})
 	}
+	includedTopUps := make(map[int]TopUp, len(topups))
+	for _, row := range topups {
+		includedTopUps[row.Id] = row
+	}
 	var orders []struct {
 		SubscriptionOrder
 		TopUpID int
@@ -224,6 +229,9 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 		return result, err
 	}
 	for _, row := range orders {
+		if topup, exists := includedTopUps[row.TopUpID]; !exists || topup.UserId != row.UserId || topup.Money != row.Money {
+			row.TopUpID = 0
+		}
 		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationOrder, ID: row.Id, UserID: row.UserId, At: row.CreateTime,
 			Order: &ConsoleMigrationOrderFields{Money: row.Money, Method: consoleMigrationPaymentLabel(row.PaymentMethod),
 				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime, TopUpID: row.TopUpID}})
@@ -281,14 +289,27 @@ type consoleMigrationLogWrite struct {
 	log   Log
 }
 
+func claimConsoleMigrationReceipt(tx *gorm.DB, receipt any) (bool, error) {
+	if tx.Dialector.Name() == "mysql" {
+		err := tx.Create(receipt).Error
+		var duplicate *mysql.MySQLError
+		if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	insert := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(receipt)
+	return insert.RowsAffected == 1, insert.Error
+}
+
 func writeConsoleMigrationLogs(tx *gorm.DB, writes []consoleMigrationLogWrite) error {
 	for _, write := range writes {
 		receipt := ConsoleMigrationLogReceipt{Key: write.event.Key, Digest: write.event.Digest, TargetUserID: write.event.TargetUserID}
-		inserted := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&receipt)
-		if inserted.Error != nil {
-			return inserted.Error
+		inserted, err := claimConsoleMigrationReceipt(tx, &receipt)
+		if err != nil {
+			return err
 		}
-		if inserted.RowsAffected != 0 {
+		if inserted {
 			if err := tx.Create(&write.log).Error; err != nil {
 				return err
 			}
@@ -327,6 +348,15 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 		}
 		byKey[key] = event
 	}
+	for _, event := range pkg.Events {
+		if event.Kind != consoleMigrationOrder || event.Order.TopUpID == 0 {
+			continue
+		}
+		topup := byKey[historyKey{consoleMigrationTopUp, event.Order.TopUpID}]
+		if topup.ID == 0 || topup.UserID != event.UserID || topup.Order.Money != event.Order.Money {
+			return 0, ErrConsoleMigrationInvalid
+		}
+	}
 	imported := 0
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		users := make(map[int]User)
@@ -353,11 +383,11 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 			key := consoleMigrationEventKey(pkg.Source, event.Kind, event.ID)
 			record := ConsoleMigrationEvent{Key: key, Source: pkg.Source, SourceUserID: event.UserID, SourceEventID: event.ID,
 				Kind: event.Kind, Digest: fmt.Sprintf("%x", sha256.Sum256(encoded)), TargetUserID: user.Id}
-			inserted := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&record)
-			if inserted.Error != nil {
-				return inserted.Error
+			inserted, err := claimConsoleMigrationReceipt(tx, &record)
+			if err != nil {
+				return err
 			}
-			if inserted.RowsAffected == 0 {
+			if !inserted {
 				var existing ConsoleMigrationEvent
 				if err := lockForUpdate(tx).Take(&existing, &ConsoleMigrationEvent{Key: key}).Error; err != nil {
 					return err

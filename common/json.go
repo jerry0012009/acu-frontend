@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 func Unmarshal(data []byte, v any) error {
@@ -20,7 +21,16 @@ func DecodeJson(reader io.Reader, v any) error {
 }
 
 func DecodeStrictJson(reader io.Reader, v any) error {
-	decoder := json.NewDecoder(reader)
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return err
+	}
+	tokens := json.NewDecoder(bytes.NewReader(data))
+	tokens.UseNumber()
+	if err := validateUniqueJSONFields(tokens); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil {
 		return err
@@ -30,6 +40,40 @@ func DecodeStrictJson(reader io.Reader, v any) error {
 		return errors.New("unexpected data after JSON document")
 	}
 	return nil
+}
+
+func validateUniqueJSONFields(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	fields := make(map[string]struct{})
+	for decoder.More() {
+		if delimiter == '{' {
+			key, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			field, ok := key.(string)
+			if !ok {
+				return errors.New("invalid JSON field")
+			}
+			field = strings.ToLower(field)
+			if _, exists := fields[field]; exists {
+				return errors.New("duplicate JSON field")
+			}
+			fields[field] = struct{}{}
+		}
+		if err := validateUniqueJSONFields(decoder); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
 }
 
 func Marshal(v any) ([]byte, error) {
