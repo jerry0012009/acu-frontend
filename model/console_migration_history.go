@@ -73,13 +73,14 @@ type ConsoleMigrationOrderFields struct {
 }
 
 type ConsoleMigrationHistoryEvent struct {
-	Kind   string                       `json:"kind"`
-	ID     int                          `json:"id"`
-	UserID int                          `json:"user_id"`
-	At     int64                        `json:"at"`
-	Log    *ConsoleMigrationLogFields   `json:"log,omitempty"`
-	ACU    *ConsoleMigrationACUFields   `json:"acu,omitempty"`
-	Order  *ConsoleMigrationOrderFields `json:"order,omitempty"`
+	Kind          string                       `json:"kind"`
+	ID            int                          `json:"id"`
+	UserID        int                          `json:"user_id"`
+	At            int64                        `json:"at"`
+	SourceTokenID int                          `json:"source_token_id,omitempty"`
+	Log           *ConsoleMigrationLogFields   `json:"log,omitempty"`
+	ACU           *ConsoleMigrationACUFields   `json:"acu,omitempty"`
+	Order         *ConsoleMigrationOrderFields `json:"order,omitempty"`
 }
 
 type ConsoleMigrationHistory struct {
@@ -141,7 +142,8 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 			settlementsByLog[logIdentity{row.UserId, row.TokenId, row.LogId}] = fields
 			requestIDs = append(requestIDs, row.LogId)
 		}
-		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationACU, ID: row.Id, UserID: row.UserId, At: row.CreatedAt, ACU: fields})
+		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationACU, ID: row.Id, UserID: row.UserId, At: row.CreatedAt,
+			SourceTokenID: row.TokenId, ACU: fields})
 	}
 	for offset := 0; offset < len(requestIDs); offset += 200 {
 		var matched []Log
@@ -195,6 +197,7 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 			}
 		}
 		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationLog, ID: row.Id, UserID: row.UserId, At: row.CreatedAt,
+			SourceTokenID: row.TokenId,
 			Log: &ConsoleMigrationLogFields{Type: row.Type, Model: row.ModelName, Input: row.PromptTokens, Output: row.CompletionTokens,
 				Quota: row.Quota, Group: row.Group, Duration: row.UseTime, Stream: row.IsStream, UserChargeCNY: charge}})
 	}
@@ -237,7 +240,8 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 }
 
 func (event ConsoleMigrationHistoryEvent) valid() bool {
-	if event.ID <= 0 || event.UserID <= 0 || event.At <= 0 || event.At > common.GetTimestamp()+3600 {
+	if event.ID <= 0 || event.UserID <= 0 || event.At <= 0 || event.At > common.GetTimestamp()+3600 ||
+		event.SourceTokenID < 0 || event.SourceTokenID > math.MaxInt32 {
 		return false
 	}
 	switch event.Kind {
@@ -265,7 +269,7 @@ func (event ConsoleMigrationHistoryEvent) valid() bool {
 			row.Duration >= 0 && row.Duration <= math.MaxInt32 && migrationMoneyPattern.MatchString(row.UserChargeCNY) && migrationMoneyPattern.MatchString(row.UserCostUSD)
 	case consoleMigrationTopUp, consoleMigrationOrder:
 		row := event.Order
-		return row != nil && event.Log == nil && event.ACU == nil && row.Amount >= 0 && row.Money >= 0 && row.Money <= 1e10 &&
+		return row != nil && event.Log == nil && event.ACU == nil && event.SourceTokenID == 0 && row.Amount >= 0 && row.Money >= 0 && row.Money <= 1e10 &&
 			row.CompletedAt >= 0 && row.CompletedAt <= common.GetTimestamp()+3600 && row.TopUpID >= 0 &&
 			row.Provider == consoleMigrationPaymentLabel(row.Provider) && row.Method == consoleMigrationPaymentLabel(row.Method)
 	}
@@ -390,6 +394,12 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 
 func (event ConsoleMigrationHistoryEvent) restore(tx *gorm.DB, source string, user User, key string) (*Log, error) {
 	requestID := consoleMigrationPrefix + key[:64-len(consoleMigrationPrefix)]
+	tokenLabel := ""
+	if event.SourceTokenID != 0 {
+		tokenLabel = fmt.Sprintf("Historical Key %s:%d", source, event.SourceTokenID)
+	} else if event.Kind == consoleMigrationACU || (event.Log != nil && event.Log.Type == LogTypeConsume) {
+		tokenLabel = "Historical call"
+	}
 	switch event.Kind {
 	case consoleMigrationLog:
 		row := event.Log
@@ -412,7 +422,7 @@ func (event ConsoleMigrationHistoryEvent) restore(tx *gorm.DB, source string, us
 		if row.Type == LogTypeLogin {
 			content = "Successful login (imported)"
 		}
-		return &Log{UserId: user.Id, Username: user.Username, Type: row.Type, CreatedAt: event.At, ModelName: row.Model, Quota: row.Quota,
+		return &Log{UserId: user.Id, Username: user.Username, TokenName: tokenLabel, Type: row.Type, CreatedAt: event.At, ModelName: row.Model, Quota: row.Quota,
 			PromptTokens: row.Input, CompletionTokens: row.Output, Group: row.Group, UseTime: row.Duration, IsStream: row.Stream,
 			RequestId: requestID, Content: content, Other: common.MapToJsonStr(other)}, nil
 	case consoleMigrationACU:
@@ -431,7 +441,7 @@ func (event ConsoleMigrationHistoryEvent) restore(tx *gorm.DB, source string, us
 		}
 		other := common.MapToJsonStr(map[string]any{"migration_history": true, "source_log_id": row.LogID, "acu_billing_status": ACUFinalizeStatusFinalized,
 			"user_charge_cny": row.UserChargeCNY, "cached_input_tokens": row.Cached, "reasoning_tokens": row.Reasoning})
-		return &Log{UserId: user.Id, Username: user.Username, Type: LogTypeConsume, CreatedAt: loggedAt, ModelName: row.Model,
+		return &Log{UserId: user.Id, Username: user.Username, TokenName: tokenLabel, Type: LogTypeConsume, CreatedAt: loggedAt, ModelName: row.Model,
 			Quota: row.Quota, PromptTokens: int(row.Input), CompletionTokens: int(row.Output), Group: "acu-auto", UseTime: row.Duration,
 			IsStream: row.Stream, RequestId: requestID, Other: other}, nil
 	case consoleMigrationTopUp:

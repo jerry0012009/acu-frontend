@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -69,15 +70,16 @@ func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T
 	old := time.Now().AddDate(0, 0, -45).Truncate(time.Hour).Unix()
 	const secret = "fixture-secret-do-not-export"
 	require.NoError(t, DB.Create(&User{Id: 7, Username: "source-user", Password: secret, AffCode: "source-aff", Quota: 1000}).Error)
+	require.NoError(t, DB.Create(&[]Token{{Id: 11, UserId: 7, Key: secret, Name: secret}, {Id: 12, UserId: 7, Key: secret + "-acu", Name: secret}}).Error)
 	require.NoError(t, LOG_DB.Create(&[]Log{
-		{Id: 10, UserId: 7, CreatedAt: old + 10, Type: LogTypeConsume, ModelName: "synthetic-ordinary", PromptTokens: 11, CompletionTokens: 3, Quota: 120, Group: "default", Content: secret, Ip: "192.0.2.4", Other: `{"prompt":"fixture-secret-do-not-export","user_charge_cny":0.1234567890123456789}`},
-		{Id: 11, UserId: 7, CreatedAt: old - 1, Type: LogTypeConsume, ModelName: "synthetic-acu", RequestId: "synthetic-request", Quota: 90, Other: `{"acu_billing_status":"finalized"}`},
+		{Id: 10, UserId: 7, TokenId: 11, TokenName: secret, CreatedAt: old + 10, Type: LogTypeConsume, ModelName: "synthetic-ordinary", PromptTokens: 11, CompletionTokens: 3, Quota: 120, Group: "default", Content: secret, Ip: "192.0.2.4", Other: `{"prompt":"fixture-secret-do-not-export","user_charge_cny":0.1234567890123456789}`},
+		{Id: 11, UserId: 7, TokenId: 12, TokenName: secret, CreatedAt: old - 1, Type: LogTypeConsume, ModelName: "synthetic-acu", RequestId: "synthetic-request", Quota: 90, Other: `{"acu_billing_status":"finalized"}`},
 		{Id: 12, UserId: 7, CreatedAt: old + 30, Type: LogTypeRefund, ModelName: "synthetic-ordinary", Quota: 25, Content: secret},
 		{Id: 13, UserId: 7, CreatedAt: old + 40, Type: LogTypeLogin, Content: secret, Ip: "192.0.2.4"},
 		{Id: 14, UserId: 7, CreatedAt: old + 50, Type: LogTypeTopup, Content: secret},
 		{Id: 15, UserId: 7, CreatedAt: old + 60, Type: LogTypeConsume, ModelName: "synthetic-pending", Other: `{"acu_pending_finalize":true}`},
 	}).Error)
-	require.NoError(t, DB.Create(&ACUUsageFinalize{UserId: 7, LogId: "synthetic-request", ReportIdempotencyKey: "synthetic-settlement", LogicalRequestId: "synthetic-logical", ActualModel: "synthetic-acu", Provider: "synthetic", Channel: "local",
+	require.NoError(t, DB.Create(&ACUUsageFinalize{UserId: 7, TokenId: 12, LogId: "synthetic-request", ReportIdempotencyKey: "synthetic-settlement", LogicalRequestId: "synthetic-logical", ActualModel: "synthetic-acu", Provider: "synthetic", Channel: "local",
 		CreatedAt: old + 20, InputTokens: 17, OutputTokens: 13, CachedInputTokens: 3, FinalQuota: 90, UserChargeCny: "0.08", FinalUserCostUsd: "0.01", Status: ACUFinalizeStatusFinalized, CostBreakdownJson: secret}).Error)
 	require.NoError(t, DB.Create(&TopUp{UserId: 7, Amount: 2, Money: 3.75, TradeNo: secret, PaymentMethod: "stripe", PaymentProvider: "stripe", Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
 	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: 7, TradeNo: secret, ProviderPayload: secret, Status: common.TopUpStatusSuccess, CreateTime: old + 45, CompleteTime: old + 55}).Error)
@@ -98,6 +100,8 @@ func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T
 
 	target.activate(t)
 	require.NoError(t, DB.Create(&User{Id: 7, Username: "source-user", AffCode: "target-aff", Quota: 300}).Error)
+	otherKey := Token{Id: 12, UserId: 7, Key: "fixture-target-only", Name: "Target account key"}
+	require.NoError(t, DB.Create(&otherKey).Error)
 	targets := []ConsoleMigrationUserTarget{{SourceUserID: 7, TargetUserID: 41, Username: "target-user", Password: "LocalPassword!2329", Mode: "create", Balance: "copy"}}
 	first, err := ImportConsoleMigrationUsers(ctx, accounts, targets)
 	require.NoError(t, err)
@@ -140,6 +144,23 @@ func TestConsoleMigrationCreatesUsableAccountAndRestoresHistoryOnce(t *testing.T
 	flow, err := GetFlowQuotaData(old, old+3600, "renamed-target", 0, common.RoleRootUser)
 	require.NoError(t, err)
 	require.Len(t, flow, 2)
+	for _, row := range flow {
+		assert.Zero(t, row.TokenID)
+		assert.Empty(t, row.TokenName)
+	}
+	var tokens []Token
+	require.NoError(t, DB.Find(&tokens).Error)
+	assert.Equal(t, []Token{otherKey}, tokens)
+	for tokenID, modelName := range map[int]string{11: "synthetic-ordinary", 12: "synthetic-acu"} {
+		label := fmt.Sprintf("Historical Key %s:%d", history.Source, tokenID)
+		logs, total, err := GetUserLogs(41, LogTypeConsume, 0, 0, "", label, 0, 10, "", "", "")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, total)
+		require.Len(t, logs, 1)
+		assert.Equal(t, modelName, logs[0].ModelName)
+		assert.Equal(t, label, logs[0].TokenName)
+		assert.Zero(t, logs[0].TokenId)
+	}
 
 	var rows []Log
 	require.NoError(t, LOG_DB.Where("user_id = ?", 41).Order("type, created_at").Find(&rows).Error)
