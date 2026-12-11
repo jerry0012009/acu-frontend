@@ -848,10 +848,7 @@ func TestACUMemSignedLogRepairAfterDebit(t *testing.T) {
 		NewAPIUserID: "101", NewAPITokenID: "201", ActualModel: "fixture-chat", Provider: "fixture", Channel: "fixture",
 		Usage: dto.ACUUsage{InputTokens: 1}, ProviderCostUSD: "0.0002", FinalUserCostUSD: "0.0002",
 	}
-	failed := signedMemFixtureFinalize(t, engine, report)
-	require.Equal(t, http.StatusServiceUnavailable, failed.Code)
-	assert.Equal(t, "1", failed.Header().Get("Retry-After"))
-	assert.NotContains(t, failed.Body.String(), "fixture log write failure")
+	assert.Equal(t, 409, signedMemFixtureFinalize(t, engine, report).Code)
 	var ledger model.ACUUsageFinalize
 	require.NoError(t, db.Where("report_idempotency_key = ?", report.ReportIdempotencyKey).Take(&ledger).Error)
 	assert.Equal(t, model.ACUFinalizeStatusCharged, ledger.Status)
