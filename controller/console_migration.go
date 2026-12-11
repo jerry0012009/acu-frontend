@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -8,8 +9,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
-
-const consoleMigrationBodyLimit = 8 << 20
 
 type consoleMigrationSelection struct {
 	UserIDs []int `json:"user_ids"`
@@ -19,7 +18,7 @@ type consoleMigrationSelection struct {
 
 func bindConsoleMigration(c *gin.Context, input any) bool {
 	c.Header("Cache-Control", "no-store")
-	if err := common.DecodeStrictJson(http.MaxBytesReader(c.Writer, c.Request.Body, consoleMigrationBodyLimit), input); err != nil {
+	if err := common.DecodeStrictJson(http.MaxBytesReader(c.Writer, c.Request.Body, model.ConsoleMigrationMaxBytes), input); err != nil {
 		consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
 		return false
 	}
@@ -72,7 +71,15 @@ func ExportConsoleMigrationHistory(c *gin.Context) {
 		return
 	}
 	result, err := model.ExportConsoleMigrationHistory(c.Request.Context(), input.UserIDs, input.Start, input.End)
-	consoleMigrationResponse(c, result, err)
+	if err != nil {
+		consoleMigrationResponse(c, nil, err)
+		return
+	}
+	encoded, err := common.Marshal(result)
+	if err == nil && len(encoded) > model.ConsoleMigrationMaxBytes {
+		err = model.ErrConsoleMigrationInvalid
+	}
+	consoleMigrationResponse(c, json.RawMessage(encoded), err)
 }
 
 func ImportConsoleMigrationHistory(c *gin.Context) {
