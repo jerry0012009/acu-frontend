@@ -32,6 +32,17 @@ func TestConsoleMigrationRejectsAmbiguousAccountSnapshots(t *testing.T) {
 	assert.Equal(t, ConsoleMigrationUser{ID: 2}, user)
 }
 
+func TestConsoleMigrationRejectsFoldedFieldsAtAnyDepth(t *testing.T) {
+	for _, input := range []string{
+		`{"source":"first","ſource":"second","events":[]}`,
+		`{"source":"first","events":[{"id":2,"ID":4}]}`,
+		`{"source":"first","events":[{"id":2,"order":{"money":1,"MONEY":2}}]}`,
+	} {
+		var history ConsoleMigrationHistory
+		assert.ErrorContains(t, common.DecodeStrictJson(strings.NewReader(input), &history), "duplicate JSON field")
+	}
+}
+
 func TestConsoleMigrationRejectsCrossAccountPaymentReference(t *testing.T) {
 	instance := newMigrationTestInstance(t, true)
 	instance.activate(t)
@@ -41,6 +52,58 @@ func TestConsoleMigrationRejectsCrossAccountPaymentReference(t *testing.T) {
 	}}
 	_, err := ImportConsoleMigrationHistory(context.Background(), history)
 	require.ErrorIs(t, err, ErrConsoleMigrationInvalid)
+	history.Events[1].UserID = 2
+	history.Events[1].Order.Money = 3
+	_, err = ImportConsoleMigrationHistory(context.Background(), history)
+	require.ErrorIs(t, err, ErrConsoleMigrationInvalid)
+	history.Events = history.Events[1:]
+	_, err = ImportConsoleMigrationHistory(context.Background(), history)
+	require.ErrorIs(t, err, ErrConsoleMigrationInvalid)
+}
+
+func TestConsoleMigrationOrderReplayFillsWiderHistoryWindow(t *testing.T) {
+	ctx := context.Background()
+	source := newMigrationTestInstance(t, true)
+	target := newMigrationTestInstance(t, true)
+	source.activate(t)
+	const purchaseAt = 1700000100
+	const settledTrade = "fixture-native-subscription"
+	require.NoError(t, DB.Create(&User{Id: 2, Username: "source-user", Quota: 90, Status: common.UserStatusEnabled}).Error)
+	require.NoError(t, DB.Create(&SubscriptionOrder{UserId: 2, Money: 7.5, CreateTime: purchaseAt, CompleteTime: purchaseAt + 60,
+		TradeNo: settledTrade, PaymentProvider: "stripe", Status: common.TopUpStatusSuccess}).Error)
+	require.NoError(t, DB.Create(&TopUp{UserId: 2, Amount: 1, Money: 7.5, CreateTime: purchaseAt + 60, CompleteTime: purchaseAt + 60,
+		TradeNo: settledTrade, PaymentProvider: "stripe", Status: common.TopUpStatusSuccess}).Error)
+	account, err := ExportConsoleMigrationUsers(ctx, []int{2})
+	require.NoError(t, err)
+	narrow, err := ExportConsoleMigrationHistory(ctx, []int{2}, purchaseAt, purchaseAt+30)
+	require.NoError(t, err)
+	wide, err := ExportConsoleMigrationHistory(ctx, []int{2}, purchaseAt, purchaseAt+120)
+	require.NoError(t, err)
+	require.Len(t, narrow.Events, 1)
+	require.Len(t, wide.Events, 2)
+	assert.Equal(t, narrow.Events[0], wide.Events[1])
+	target.activate(t)
+	require.NoError(t, DB.Create(&User{Id: 9, Username: "target-user", Quota: 40, Role: common.RoleCommonUser}).Error)
+	_, err = ImportConsoleMigrationUsers(ctx, account, []ConsoleMigrationUserTarget{{SourceUserID: 2, TargetUserID: 9, Mode: "merge", Balance: "keep"}})
+	require.NoError(t, err)
+	for index, pkg := range []ConsoleMigrationHistory{narrow, wide, wide} {
+		imported, err := ImportConsoleMigrationHistory(ctx, pkg)
+		require.NoError(t, err)
+		assert.Equal(t, []int{1, 1, 0}[index], imported)
+	}
+	var order SubscriptionOrder
+	require.NoError(t, DB.Where("user_id = ?", 9).Take(&order).Error)
+	topups, total, err := GetUserTopUps(9, &common.PageInfo{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, topups, 1)
+	assert.NotEqual(t, order.TradeNo, topups[0].TradeNo)
+	assert.Equal(t, order.Money, topups[0].Money)
+	assert.ErrorIs(t, CompleteSubscriptionOrder(order.TradeNo, "", "", ""), ErrSubscriptionOrderNotFound)
+	assert.ErrorIs(t, ManualCompleteTopUp(topups[0].TradeNo, ""), ErrTopUpNotFound)
+	var user User
+	require.NoError(t, DB.First(&user, 9).Error)
+	assert.Equal(t, 40, user.Quota)
 }
 
 func TestConsoleMigrationRenameRejectsAnotherUsersLoginEmail(t *testing.T) {

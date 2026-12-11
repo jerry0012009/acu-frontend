@@ -213,28 +213,16 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 			Order: &ConsoleMigrationOrderFields{Amount: row.Amount, Money: row.Money, Method: consoleMigrationPaymentLabel(row.PaymentMethod),
 				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime}})
 	}
-	includedTopUps := make(map[int]TopUp, len(topups))
-	for _, row := range topups {
-		includedTopUps[row.Id] = row
-	}
-	var orders []struct {
-		SubscriptionOrder
-		TopUpID int
-	}
-	if err := db.Table("subscription_orders AS orders").
-		Select("orders.id, orders.user_id, orders.money, orders.create_time, orders.complete_time, orders.payment_method, orders.payment_provider, COALESCE(top_ups.id, 0) AS top_up_id").
-		Joins("LEFT JOIN top_ups ON top_ups.trade_no = orders.trade_no AND top_ups.user_id = orders.user_id").
-		Where("orders.user_id IN ? AND orders.create_time >= ? AND orders.create_time < ? AND orders.status = ? AND orders.trade_no NOT LIKE ?", ids, start, end, common.TopUpStatusSuccess, consoleMigrationPrefix+"%").
-		Order("orders.id").Limit(ConsoleMigrationMaxEvents + 1).Find(&orders).Error; err != nil {
+	var orders []SubscriptionOrder
+	if err := db.Select("id", "user_id", "money", "create_time", "complete_time", "payment_method", "payment_provider").
+		Where("user_id IN ? AND create_time >= ? AND create_time < ? AND status = ? AND trade_no NOT LIKE ?", ids, start, end, common.TopUpStatusSuccess, consoleMigrationPrefix+"%").
+		Order("id").Limit(ConsoleMigrationMaxEvents + 1).Find(&orders).Error; err != nil {
 		return result, err
 	}
 	for _, row := range orders {
-		if topup, exists := includedTopUps[row.TopUpID]; !exists || topup.UserId != row.UserId || topup.Money != row.Money {
-			row.TopUpID = 0
-		}
 		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationOrder, ID: row.Id, UserID: row.UserId, At: row.CreateTime,
 			Order: &ConsoleMigrationOrderFields{Money: row.Money, Method: consoleMigrationPaymentLabel(row.PaymentMethod),
-				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime, TopUpID: row.TopUpID}})
+				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime}})
 	}
 	if len(result.Events) > ConsoleMigrationMaxEvents {
 		return result, ErrConsoleMigrationInvalid
@@ -279,6 +267,7 @@ func (event ConsoleMigrationHistoryEvent) valid() bool {
 		row := event.Order
 		return row != nil && event.Log == nil && event.ACU == nil && event.SourceTokenID == 0 && row.Amount >= 0 && row.Money >= 0 && row.Money <= 1e10 &&
 			row.CompletedAt >= 0 && row.CompletedAt <= common.GetTimestamp()+3600 && row.TopUpID >= 0 &&
+			(event.Kind == consoleMigrationOrder || row.TopUpID == 0) &&
 			row.Provider == consoleMigrationPaymentLabel(row.Provider) && row.Method == consoleMigrationPaymentLabel(row.Method)
 	}
 	return false
@@ -376,6 +365,17 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 				}
 				users[event.UserID] = user
 			}
+			var legacyDigest string
+			if event.Kind == consoleMigrationOrder && event.Order.TopUpID != 0 {
+				encoded, err := common.Marshal(event)
+				if err != nil {
+					return err
+				}
+				legacyDigest = fmt.Sprintf("%x", sha256.Sum256(encoded))
+				order := *event.Order
+				order.TopUpID = 0
+				event.Order = &order
+			}
 			encoded, err := common.Marshal(event)
 			if err != nil {
 				return err
@@ -392,7 +392,7 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 				if err := lockForUpdate(tx).Take(&existing, &ConsoleMigrationEvent{Key: key}).Error; err != nil {
 					return err
 				}
-				if existing.Digest != record.Digest || existing.TargetUserID != user.Id {
+				if (existing.Digest != record.Digest && (legacyDigest == "" || existing.Digest != legacyDigest)) || existing.TargetUserID != user.Id {
 					return ErrConsoleMigrationConflict
 				}
 				continue
@@ -480,11 +480,7 @@ func (event ConsoleMigrationHistoryEvent) restore(tx *gorm.DB, source string, us
 			Status: common.TopUpStatusSuccess, PaymentMethod: row.Method, PaymentProvider: row.Provider, CreateTime: event.At, CompleteTime: row.CompletedAt}).Error
 	case consoleMigrationOrder:
 		row := event.Order
-		tradeNo := consoleMigrationPrefix + key
-		if row.TopUpID > 0 {
-			tradeNo = consoleMigrationPrefix + consoleMigrationEventKey(source, consoleMigrationTopUp, row.TopUpID)
-		}
-		return nil, tx.Create(&SubscriptionOrder{UserId: user.Id, Money: row.Money, TradeNo: tradeNo, Status: common.TopUpStatusSuccess,
+		return nil, tx.Create(&SubscriptionOrder{UserId: user.Id, Money: row.Money, TradeNo: consoleMigrationPrefix + key, Status: common.TopUpStatusSuccess,
 			PaymentMethod: row.Method, PaymentProvider: row.Provider, CreateTime: event.At, CompleteTime: row.CompletedAt}).Error
 	}
 	return nil, ErrConsoleMigrationInvalid

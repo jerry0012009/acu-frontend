@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 )
 
 func Unmarshal(data []byte, v any) error {
@@ -62,7 +63,12 @@ func validateUniqueJSONFields(decoder *json.Decoder) error {
 			if !ok {
 				return errors.New("invalid JSON field")
 			}
-			field = strings.ToLower(field)
+			field = strings.Map(func(character rune) rune {
+				for folded := unicode.SimpleFold(character); folded > character; folded = unicode.SimpleFold(character) {
+					character = folded
+				}
+				return character
+			}, field)
 			if _, exists := fields[field]; exists {
 				return errors.New("duplicate JSON field")
 			}

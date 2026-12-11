@@ -2412,6 +2412,7 @@
     "Invalid JSON in parameter override template": "Недопустимый JSON в шаблоне переопределения параметров",
     "Invalid JSON string.": "Недопустимая строка JSON.",
     "Invalid migration file or selection.": "Недопустимый файл переноса или выбор.",
+    "This PostgreSQL version cannot reserve IDs. Leave the ID blank when creating users.": "Эта версия PostgreSQL не позволяет резервировать ID. При создании пользователей оставьте поле ID пустым.",
     "Invalid model mapping format": "Неверный формат сопоставления моделей",
     "Invalid Passkey registration response": "Неверный ответ на регистрацию Passkey",
     "Invalid Passkey response": "Недопустимый ответ Passkey",

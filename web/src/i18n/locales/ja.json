@@ -2412,6 +2412,7 @@
     "Invalid JSON in parameter override template": "パラメータオーバーライドテンプレートのJSONが無効です",
     "Invalid JSON string.": "無効な JSON 文字列です。",
     "Invalid migration file or selection.": "移行ファイルまたは選択内容が無効です。",
+    "This PostgreSQL version cannot reserve IDs. Leave the ID blank when creating users.": "この PostgreSQL バージョンでは ID を予約できません。ユーザーの作成時は ID を空欄にしてください。",
     "Invalid model mapping format": "無効なモデルマッピング形式",
     "Invalid Passkey registration response": "無効なパスキー登録応答",
     "Invalid Passkey response": "無効なパスキー応答",

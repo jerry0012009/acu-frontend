@@ -2460,6 +2460,7 @@
     "Invalid JSON in parameter override template": "參數覆蓋模板中的 JSON 格式無效",
     "Invalid JSON string.": "無效的 JSON 字串。",
     "Invalid migration file or selection.": "移轉檔案或選擇無效。",
+    "This PostgreSQL version cannot reserve IDs. Leave the ID blank when creating users.": "此 PostgreSQL 版本無法保留 ID。建立使用者時請將 ID 留白。",
     "Invalid model mapping format": "無效的模型映射格式",
     "Invalid Passkey registration response": "無效的 Passkey 註冊回應",
     "Invalid Passkey response": "無效的 Passkey 回應",

@@ -39,6 +39,8 @@ func consoleMigrationResponse(c *gin.Context, data any, err error) {
 		code = "migration_conflict"
 	case errors.Is(err, model.ErrConsoleMigrationUnsupported):
 		code = "migration_log_database"
+	case errors.Is(err, model.ErrConsoleMigrationExplicitID):
+		code = "migration_explicit_id_unsupported"
 	}
 	c.JSON(http.StatusOK, gin.H{"success": false, "code": code})
 }

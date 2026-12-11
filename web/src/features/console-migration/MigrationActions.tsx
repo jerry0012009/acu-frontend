@@ -170,6 +170,10 @@ function MigrationDialog(props: {
     )
   } else if (error === 'migration_log_database') {
     errorText = t('History migration requires a relational log database.')
+  } else if (error === 'migration_explicit_id_unsupported') {
+    errorText = t(
+      'This PostgreSQL version cannot reserve IDs. Leave the ID blank when creating users.'
+    )
   }
 
   return (

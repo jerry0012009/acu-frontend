@@ -587,16 +587,6 @@ func BindEmailToUser(user *User, email string) error {
 			if err := ensureEmailAvailableWithTx(tx, email, user.Id); err != nil {
 				return err
 			}
-			var nameOwner User
-			if email != "" {
-				err := lockForUpdate(tx).Unscoped().Select("id").Where("LOWER(username) = ? AND id <> ?", email, user.Id).Take(&nameOwner).Error
-				if err == nil {
-					return ErrEmailAlreadyTaken
-				}
-				if !errors.Is(err, gorm.ErrRecordNotFound) {
-					return err
-				}
-			}
 			user.Email = email
 			return user.UpdateWithTx(tx, false)
 		})
@@ -897,6 +887,18 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
+	if newUser.Username != current.Username {
+		if strings.Contains(newUser.Username, "@") {
+			return ErrEmailAlreadyTaken
+		}
+		var emailOwners int64
+		if err := tx.Unscoped().Model(&User{}).Where("email = ? AND id <> ?", newUser.Username, user.Id).Count(&emailOwners).Error; err != nil {
+			return err
+		}
+		if emailOwners > 0 {
+			return ErrEmailAlreadyTaken
+		}
+	}
 	authChanged := (updatePassword && current.Password != newUser.Password) || current.Group != newUser.Group
 	if authChanged {
 		newUser.AuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
@@ -904,22 +906,7 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 			return err
 		}
 	}
-	if newUser.Username != current.Username && strings.Contains(newUser.Username, "@") {
-		err = withNormalizedEmailLock(tx, newUser.Username, func(tx *gorm.DB) error {
-			var emailOwner User
-			lookup := lockForUpdate(emailQuery(tx, newUser.Username)).Select("id").Where("id <> ?", user.Id).Take(&emailOwner).Error
-			if lookup == nil {
-				return ErrEmailAlreadyTaken
-			}
-			if !errors.Is(lookup, gorm.ErrRecordNotFound) {
-				return lookup
-			}
-			return tx.Model(&current).Updates(updates).Error
-		})
-	} else {
-		err = tx.Model(&current).Updates(updates).Error
-	}
-	if err != nil {
+	if err = tx.Model(&current).Updates(updates).Error; err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error

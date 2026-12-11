@@ -28,6 +28,7 @@ var (
 	ErrConsoleMigrationInvalid     = errors.New("invalid migration package or selection")
 	ErrConsoleMigrationConflict    = errors.New("migration mapping, target, or historical event conflicts")
 	ErrConsoleMigrationUnsupported = errors.New("this migration requires a relational log database")
+	ErrConsoleMigrationExplicitID  = errors.New("explicit target IDs require PostgreSQL 10 or newer")
 	migrationSourcePattern         = regexp.MustCompile(`^[a-f0-9]{32}$`)
 	migrationIdentifierPattern     = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}_.:/+ -]*$`)
 	migrationSecretPattern         = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}|bearer[ :]|eyJ[a-z0-9_-]{8,}\.|[A-Za-z0-9_-]{40,})`)
@@ -366,6 +367,13 @@ func reserveConsoleMigrationUserIDs(tx *gorm.DB, lowestID, highestID int) error 
 	var sequence int64
 	switch tx.Dialector.Name() {
 	case "postgres":
+		var version int
+		if err := tx.Raw("SELECT current_setting('server_version_num')::integer").Scan(&version).Error; err != nil {
+			return err
+		}
+		if version < 100000 {
+			return ErrConsoleMigrationExplicitID
+		}
 		var name string
 		if err := tx.Raw("SELECT pg_get_serial_sequence('users', 'id')").Scan(&name).Error; err != nil {
 			return err
@@ -373,16 +381,37 @@ func reserveConsoleMigrationUserIDs(tx *gorm.DB, lowestID, highestID int) error 
 		if name == "" {
 			return ErrConsoleMigrationConflict
 		}
-		if err := tx.Exec("ALTER SEQUENCE " + name + " CACHE 1").Error; err != nil {
+		var cacheSize int64
+		if err := tx.Raw("SELECT seqcache FROM pg_sequence WHERE seqrelid = CAST(? AS regclass)", name).Scan(&cacheSize).Error; err != nil {
 			return err
 		}
-		if err := tx.Raw("SELECT last_value FROM " + name).Scan(&sequence).Error; err != nil {
+		var lockTimeout string
+		if err := tx.Raw("SELECT current_setting('lock_timeout')").Scan(&lockTimeout).Error; err != nil {
 			return err
 		}
-		if int64(lowestID) <= sequence {
+		if err := tx.Exec("SET LOCAL lock_timeout = '2s'").Error; err != nil {
+			return err
+		}
+		if cacheSize < 1 {
 			return ErrConsoleMigrationConflict
 		}
-		return tx.Exec("ALTER SEQUENCE " + name + " RESTART WITH " + strconv.Itoa(highestID+1)).Error
+		if err := tx.Exec("ALTER SEQUENCE " + name + " CACHE " + strconv.FormatInt(cacheSize, 10)).Error; err != nil {
+			return err
+		}
+		var state struct {
+			LastValue int64
+			IsCalled  bool
+		}
+		if err := tx.Raw("SELECT last_value, is_called FROM " + name).Scan(&state).Error; err != nil {
+			return err
+		}
+		if int64(lowestID) < state.LastValue || (int64(lowestID) == state.LastValue && state.IsCalled) {
+			return ErrConsoleMigrationConflict
+		}
+		if err := tx.Exec("ALTER SEQUENCE " + name + " RESTART WITH " + strconv.Itoa(highestID+1)).Error; err != nil {
+			return err
+		}
+		return tx.Exec("SELECT set_config('lock_timeout', ?, true)", lockTimeout).Error
 	case "sqlite":
 		if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM users").Scan(&sequence).Error; err != nil {
 			return err

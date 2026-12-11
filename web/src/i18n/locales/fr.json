@@ -2412,6 +2412,7 @@
     "Invalid JSON in parameter override template": "JSON invalide dans le modèle de remplacement de paramètres",
     "Invalid JSON string.": "Chaîne JSON invalide.",
     "Invalid migration file or selection.": "Fichier de migration ou sélection non valide.",
+    "This PostgreSQL version cannot reserve IDs. Leave the ID blank when creating users.": "Cette version de PostgreSQL ne peut pas réserver d’identifiants. Laissez le champ ID vide pour créer un utilisateur.",
     "Invalid model mapping format": "Format de mappage de modèle invalide",
     "Invalid Passkey registration response": "Réponse d'enregistrement de passe-clé invalide",
     "Invalid Passkey response": "Réponse Passkey invalide",

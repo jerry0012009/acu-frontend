@@ -2412,6 +2412,7 @@
     "Invalid JSON in parameter override template": "JSON không hợp lệ trong mẫu ghi đè tham số",
     "Invalid JSON string.": "Chuỗi JSON không hợp lệ.",
     "Invalid migration file or selection.": "Tệp di chuyển hoặc lựa chọn không hợp lệ.",
+    "This PostgreSQL version cannot reserve IDs. Leave the ID blank when creating users.": "Phiên bản PostgreSQL này không thể giữ chỗ ID. Hãy để trống ID khi tạo người dùng.",
     "Invalid model mapping format": "Định dạng ánh xạ mô hình không hợp lệ",
     "Invalid Passkey registration response": "Phản hồi đăng ký Passkey không hợp lệ",
     "Invalid Passkey response": "Phản hồi Passkey không hợp lệ",

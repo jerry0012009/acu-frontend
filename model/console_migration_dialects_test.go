@@ -75,6 +75,109 @@ func TestConsoleMigrationPostgresReservesIDsTransactionally(t *testing.T) {
 		require.NoError(t, tx.First(&user, id).Error)
 		assert.Equal(t, username, user.Username)
 	}
+	require.NoError(t, tx.Exec("ALTER SEQUENCE users_id_seq CACHE 5").Error)
+	for index, requested := range []int{90, 91} {
+		history := ConsoleMigrationUsers{header, []ConsoleMigrationUser{{ID: 10 + index, Enabled: true}}}
+		created, err := ImportConsoleMigrationUsers(ctx, history, []ConsoleMigrationUserTarget{{SourceUserID: 10 + index, TargetUserID: requested,
+			Mode: "create", Balance: "copy", Username: fmt.Sprintf("fixture-cache-%d", requested), Password: "LocalPassword!2329"}})
+		require.NoError(t, err)
+		assert.Equal(t, requested, created[0].TargetUserID)
+	}
+	var cacheSize int
+	require.NoError(t, tx.Raw("SELECT seqcache FROM pg_sequence WHERE seqrelid = 'users_id_seq'::regclass").Scan(&cacheSize).Error)
+	assert.Equal(t, 5, cacheSize)
+	sequenceWriter := tx.Begin()
+	require.NoError(t, sequenceWriter.Error)
+	defer sequenceWriter.Rollback()
+	require.NoError(t, sequenceWriter.Exec("ALTER SEQUENCE users_id_seq CACHE 5").Error)
+	_, err = ImportConsoleMigrationUsers(ctx, ConsoleMigrationUsers{header, []ConsoleMigrationUser{{ID: 20, Enabled: true}}},
+		[]ConsoleMigrationUserTarget{{SourceUserID: 20, TargetUserID: 100, Mode: "create", Balance: "copy", Username: "fixture-seq-lock", Password: "LocalPassword!2329"}})
+	require.ErrorContains(t, err, "55P03")
+}
+
+func TestConsoleMigrationPostgres96KeepsAutomaticIDsAndMerges(t *testing.T) {
+	dsn := os.Getenv("CONSOLE_MIGRATION_TEST_POSTGRES96_DSN")
+	if dsn == "" {
+		t.Skip("set CONSOLE_MIGRATION_TEST_POSTGRES96_DSN to a disposable PostgreSQL 9.6 database")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	migrationTestInstance{db, db}.activate(t)
+	common.SetMainDatabaseType(common.DatabaseTypePostgreSQL)
+	var version int
+	require.NoError(t, DB.Raw("SELECT current_setting('server_version_num')::integer").Scan(&version).Error)
+	require.Less(t, version, 100000)
+	require.NoError(t, DB.AutoMigrate(&User{}, &ConsoleMigrationAccount{}, &ConsoleMigrationIdentity{}))
+	require.NoError(t, DB.Create(&User{Username: "fixture-root", AffCode: "legacy-root"}).Error)
+	require.NoError(t, DB.Create(&User{Username: "fixture-merge", AffCode: "legacy-merge", Quota: 20, Role: common.RoleCommonUser}).Error)
+	pkg := ConsoleMigrationUsers{ConsoleMigrationHeader{1, strings.Repeat("c", 32), 500000}, []ConsoleMigrationUser{{ID: 2, Enabled: true}, {ID: 3, Enabled: true, Quota: 5}}}
+	targets := []ConsoleMigrationUserTarget{
+		{SourceUserID: 2, TargetUserID: 42, Mode: "create", Balance: "copy", Username: "fixture-auto", Password: "LocalPassword!2329"},
+		{SourceUserID: 3, TargetUserID: 2, Mode: "merge", Balance: "add"},
+	}
+	_, err = ImportConsoleMigrationUsers(context.Background(), pkg, targets)
+	require.ErrorIs(t, err, ErrConsoleMigrationExplicitID)
+	var merged User
+	require.NoError(t, DB.First(&merged, 2).Error)
+	assert.Equal(t, 20, merged.Quota)
+	targets[0].TargetUserID = 0
+	_, err = ImportConsoleMigrationUsers(context.Background(), pkg, targets)
+	require.NoError(t, err)
+	var created User
+	require.NoError(t, DB.Where("username = ?", "fixture-auto").Take(&created).Error)
+	assert.Equal(t, 3, created.Id)
+	require.NoError(t, DB.First(&merged, 2).Error)
+	assert.Equal(t, 25, merged.Quota)
+}
+
+func TestConsoleMigrationMySQLEmailBindingAllowsConcurrentWalletUpdate(t *testing.T) {
+	dsn := os.Getenv("CONSOLE_MIGRATION_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("set CONSOLE_MIGRATION_TEST_MYSQL_DSN to a disposable MySQL database")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	migrationTestInstance{db, db}.activate(t)
+	common.SetMainDatabaseType(common.DatabaseTypeMySQL)
+	require.NoError(t, DB.AutoMigrate(&User{}))
+	var isolation string
+	require.NoError(t, DB.Raw("SELECT @@transaction_isolation").Scan(&isolation).Error)
+	require.Equal(t, "REPEATABLE-READ", isolation)
+	binding := User{Username: "fixture-email-binding", AffCode: "email-binding"}
+	wallet := User{Username: "fixture-wallet-update", AffCode: "wallet-update", Quota: 7}
+	require.NoError(t, DB.Create(&binding).Error)
+	require.NoError(t, DB.Create(&wallet).Error)
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	const callback = "fixture:hold-email-write"
+	require.NoError(t, DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if user, ok := tx.Statement.Model.(*User); ok && user.Id == binding.Id {
+			close(entered)
+			<-release
+		}
+	}))
+	defer func() { _ = DB.Callback().Update().Remove(callback) }()
+	go func() { finished <- BindEmailToUser(&binding, "FreshLogin@example.test") }()
+	select {
+	case <-entered:
+	case err := <-finished:
+		t.Fatalf("email binding did not reach its update: %v", err)
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("email binding did not reach its update")
+	}
+	updateContext, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	updateErr := DB.WithContext(updateContext).Model(&User{}).Where("id = ?", wallet.Id).UpdateColumn("quota", 15).Error
+	cancel()
+	close(release)
+	require.NoError(t, <-finished)
+	require.NoError(t, updateErr)
+	require.NoError(t, DB.First(&binding, binding.Id).Error)
+	assert.Equal(t, "freshlogin@example.test", binding.Email)
+	wallet.Username = "FreshLogin@example.test"
+	assert.ErrorIs(t, wallet.Edit(false), ErrEmailAlreadyTaken)
+	wallet.Username = "fixture-wallet-renamed"
+	require.NoError(t, wallet.Edit(false))
+	assert.Equal(t, 15, wallet.Quota)
 }
 
 func TestConsoleMigrationMySQLReceiptReplay(t *testing.T) {
