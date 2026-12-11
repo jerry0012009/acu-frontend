@@ -46,8 +46,15 @@ var indexPage []byte
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--check-user-id-migration-writers" {
-		fmt.Fprintln(os.Stderr, "Console user ID maintenance is disabled in this build")
-		os.Exit(1)
+		_ = godotenv.Load(".env")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := model.CheckConsoleIDWriterConfiguration(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "Console user ID writer checks failed")
+			os.Exit(1)
+		}
+		fmt.Println("CONSOLE_USER_ID_WRITERS_READY_V1")
+		return
 	}
 	startTime := time.Now()
 
