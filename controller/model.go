@@ -328,6 +328,9 @@ func discoverableModels(c *gin.Context, ownerGroups []string, candidates []strin
 	s, _ := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
 	tokenModelLimit, _ := s.(map[string]bool)
 	for _, modelName := range candidates {
+		if modelName == model.ACUMemLocalEmbeddingModel {
+			continue
+		}
 		if _, allowed := tokenModelLimit[modelName]; modelLimitEnable && !allowed {
 			continue
 		}

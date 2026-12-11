@@ -77,6 +77,16 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	const receipts = "/internal/services/acu-mem/v1/model-calls/"
 	body := `{"model":"` + model.ACUMemLocalEmbeddingModel + `","input":"query: 合成查询"}`
 	key := memKey(861)
+	catalog := memServe(engine, memRequest("GET", "/v1/models", memCallerA, "", ""))
+	require.Equal(t, http.StatusOK, catalog.Code)
+	require.NotContains(t, catalog.Body.String(), model.ACUMemLocalEmbeddingModel)
+	for _, publicRoute := range []string{"/v1/embeddings", "/v1/chat/completions"} {
+		public := memRequest("POST", publicRoute, memCallerA, "", body)
+		public.Header.Del("X-ACU-Mem-Service-Key")
+		require.Equal(t, http.StatusNotFound, memServe(engine, public).Code)
+	}
+	wrongIntent := memServe(engine, memRequest("POST", "/internal/services/acu-mem/v1/chat/completions", memCallerA, memKey(860), body))
+	require.Equal(t, http.StatusBadRequest, wrongIntent.Code)
 	for index, caller := range []string{memCallerSecondToken, memCallerB} {
 		response := memServe(engine, memRequest("POST", route, caller, memKey(862+index), body))
 		require.Equal(t, http.StatusForbidden, response.Code)
@@ -86,6 +96,10 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	require.NotEqual(t, http.StatusOK, wrongChannel.Code)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID", strconv.Itoa(channel.Id))
 	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update("quota", 0).Error)
+	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Updates(map[string]any{"remain_quota": 0, "unlimited_quota": false}).Error)
+	exhausted := memServe(engine, memRequest("POST", route, memCallerA, memKey(867), body))
+	require.Equal(t, http.StatusUnauthorized, exhausted.Code)
+	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Updates(map[string]any{"remain_quota": 1, "status": common.TokenStatusEnabled}).Error)
 	response := memServe(engine, memRequest("POST", route, memCallerA, key, body))
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	requestID := response.Header().Get(common.RequestIdKey)
@@ -96,7 +110,7 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	require.Contains(t, consumption.Other, `"billing_source":"acu_mem_local"`)
 	var token model.Token
 	require.NoError(t, db.First(&token, 201).Error)
-	require.Equal(t, memBank, token.RemainQuota)
+	require.Equal(t, 1, token.RemainQuota)
 	var user model.User
 	require.NoError(t, db.First(&user, 101).Error)
 	require.Zero(t, user.Quota)

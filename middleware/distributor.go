@@ -59,7 +59,21 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
-		if ok {
+		if modelRequest.Model == model.ACUMemLocalEmbeddingModel {
+			if !c.GetBool(acuMemServiceAuthenticatedKey) || c.Request.URL.Path != model.ACUMemEmbeddingEndpoint {
+				abortWithOpenAiMessage(c, http.StatusNotFound, "model is unavailable", types.ErrorCodeModelNotFound)
+				return
+			}
+			id := model.ACUMemLocalEmbeddingChannelID()
+			if id > 0 {
+				channel, err = model.GetChannelById(id, true)
+			}
+			if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || channel.Models != model.ACUMemLocalEmbeddingModel ||
+				channel.Type != constant.ChannelTypeOpenAI || !slices.Contains(channel.GetGroups(), common.GetContextKeyString(c, constant.ContextKeyUsingGroup)) {
+				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "service channel is unavailable")
+				return
+			}
+		} else if ok {
 			id, err := strconv.Atoi(channelId.(string))
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
@@ -68,6 +82,10 @@ func Distribute() func(c *gin.Context) {
 			channel, err = model.GetChannelById(id, true)
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
+				return
+			}
+			if model.ACUMemLocalEmbeddingChannel(channel.Id) || slices.Contains(channel.GetModels(), model.ACUMemLocalEmbeddingModel) {
+				abortWithOpenAiMessage(c, http.StatusNotFound, "service channel is unavailable")
 				return
 			}
 			if channel.Status != common.ChannelStatusEnabled {

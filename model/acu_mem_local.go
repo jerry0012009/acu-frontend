@@ -39,6 +39,10 @@ func VerifiedACUMemLocalEmbedding(c *gin.Context) (string, bool) {
 }
 
 func ACUMemLocalEmbeddingChannel(id int) bool {
-	expected, err := strconv.Atoi(os.Getenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID"))
-	return err == nil && expected > 0 && expected == id
+	return id > 0 && id == ACUMemLocalEmbeddingChannelID()
+}
+
+func ACUMemLocalEmbeddingChannelID() int {
+	id, _ := strconv.Atoi(os.Getenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID"))
+	return id
 }
