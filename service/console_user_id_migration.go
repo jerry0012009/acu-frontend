@@ -31,7 +31,7 @@ type ConsoleIDMigrationResult struct {
 }
 
 var consoleIDRouterClient = &http.Client{
-	Timeout: 15 * time.Second,
+	Timeout: 55 * time.Second,
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
