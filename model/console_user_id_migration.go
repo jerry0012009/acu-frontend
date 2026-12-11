@@ -144,6 +144,7 @@ func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error
 		{&ACUMemCall{}, "user_id = ?", []any{oldID}, "external_plugmem"},
 		{&Task{}, "user_id = ? AND (status IS NULL OR status NOT IN ?)", []any{oldID, []string{TaskStatusSuccess, TaskStatusFailure}}, "pending_console_work"},
 		{&Midjourney{}, "user_id = ? AND (status IS NULL OR status NOT IN ?)", []any{oldID, []string{"SUCCESS", "FAILURE"}}, "pending_console_work"},
+		{&ACUUsageFinalize{}, "user_id = ? AND status <> ?", []any{oldID, ACUFinalizeStatusFinalized}, "pending_console_work"},
 		{&TopUp{}, "user_id = ? AND status = ?", []any{oldID, common.TopUpStatusPending}, "pending_console_payments"},
 		{&SubscriptionOrder{}, "user_id = ? AND status = ?", []any{oldID, common.TopUpStatusPending}, "pending_console_payments"},
 	}
@@ -217,7 +218,7 @@ func (operation ConsoleUserIDMigration) MovePrimary(ctx context.Context) error {
 			return ErrConsoleMigrationConflict
 		}
 		if tx.Dialector.Name() == "postgres" {
-			if err := tx.Exec("SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST(?, last_value)) FROM users_id_seq", newID).Error; err != nil {
+			if err := reserveConsoleMigrationUserIDs(tx, newID, newID); err != nil {
 				return err
 			}
 		}

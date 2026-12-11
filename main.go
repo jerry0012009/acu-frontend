@@ -60,6 +60,11 @@ func main() {
 	if common.DebugEnabled {
 		common.SysLog("running in debug mode")
 	}
+	writerID, err := model.RegisterConsoleIDWriter()
+	if err != nil {
+		common.FatalLog("failed to register Console database writer: " + err.Error())
+		return
+	}
 
 	defer func() {
 		err := model.CloseDB()
@@ -71,7 +76,7 @@ func main() {
 	if !model.ConsoleIDMaintenanceMode() {
 		startConsoleBackground()
 	}
-	serveConsole(startTime)
+	serveConsole(startTime, writerID)
 }
 
 func startConsoleBackground() {
@@ -171,7 +176,7 @@ func startConsoleBackground() {
 	}
 }
 
-func serveConsole(startTime time.Time) {
+func serveConsole(startTime time.Time, writerID string) {
 	// Initialize HTTP server
 	server := gin.New()
 	if err := configureTrustedProxies(server); err != nil {
@@ -233,12 +238,24 @@ func serveConsole(startTime time.Time) {
 	shutdownTimeout := time.Duration(common.GetEnvOrDefault("SHUTDOWN_TIMEOUT_SECONDS", 120)) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
+	serverDrained := srv.Shutdown(ctx)
+	if serverDrained != nil {
+		common.SysError(fmt.Sprintf("server forced to shutdown: %v", serverDrained))
+	} else {
+		service.StopSystemTaskRunner()
+		serverDrained = service.DrainBillingRefunds()
+		if common.BatchUpdateEnabled {
+			model.FlushBatchUpdates()
+			serverDrained = errors.Join(serverDrained, model.ConsoleBatchUpdateDrainError())
+		}
 	}
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
-	if common.DataExportEnabled {
-		model.SaveQuotaDataCache()
+	serverDrained = errors.Join(serverDrained, model.SaveQuotaDataCache())
+	if serverDrained == nil {
+		serverDrained = model.ConfirmConsoleIDWriterDrain(writerID)
+	}
+	if serverDrained != nil {
+		common.SysError("Console database writer drain unconfirmed: " + serverDrained.Error())
 	}
 	common.SysLog("server exited")
 }

@@ -105,6 +105,10 @@ type LogCleanupResult struct {
 
 var (
 	systemTaskRunnerOnce sync.Once
+	systemTaskStop       = make(chan struct{})
+	systemTaskStopOnce   sync.Once
+	systemTaskRunner     sync.WaitGroup
+	systemTaskClaims     sync.WaitGroup
 	// systemTaskWakeup signals the runner to check for runnable tasks
 	// immediately instead of waiting for the idle poll. Buffered so a signal
 	// raised while the runner is busy is not lost and is handled on the next loop.
@@ -127,7 +131,9 @@ func StartSystemTaskRunner() {
 		}
 
 		runnerID := fmt.Sprintf("%s-%s", common.NodeName, common.GetRandomString(8))
+		systemTaskRunner.Add(1)
 		gopool.Go(func() {
+			defer systemTaskRunner.Done()
 			logger.LogInfo(context.Background(), fmt.Sprintf("system task runner started: runner=%s idle_interval=%s", runnerID, systemTaskRunnerIdleInterval))
 
 			ticker := time.NewTicker(systemTaskRunnerIdleInterval)
@@ -153,16 +159,28 @@ func StartSystemTaskRunner() {
 				runSystemTaskClaimPass(runnerID)
 			}
 
-			runPass()
 			for {
 				select {
+				case <-systemTaskStop:
+					return
+				default:
+				}
+				runPass()
+				select {
+				case <-systemTaskStop:
+					return
 				case <-ticker.C:
 				case <-systemTaskWakeup:
 				}
-				runPass()
 			}
 		})
 	})
+}
+
+func StopSystemTaskRunner() {
+	systemTaskStopOnce.Do(func() { close(systemTaskStop) })
+	systemTaskRunner.Wait()
+	systemTaskClaims.Wait()
 }
 
 func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
@@ -248,7 +266,9 @@ func runSystemTaskClaimPass(runnerID string) {
 		}
 		dispatchHandler := handler
 		dispatchTask := claimedTask
+		systemTaskClaims.Add(1)
 		gopool.Go(func() {
+			defer systemTaskClaims.Done()
 			runWithLeaseHeartbeat(dispatchTask, runnerID, func(ctx context.Context) {
 				dispatchHandler.Run(ctx, dispatchTask, runnerID)
 			})

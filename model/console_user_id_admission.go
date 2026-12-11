@@ -8,12 +8,34 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/google/uuid"
 )
 
 const consoleIDMigrationAdvisoryKey int64 = 0x41435549444d4947
 
+type ConsoleIDWriterDrain struct {
+	ID        string `gorm:"type:char(36);primaryKey"`
+	NodeName  string `gorm:"type:varchar(128);not null"`
+	StartedAt int64  `gorm:"not null"`
+}
+
 func ConsoleIDMaintenanceMode() bool {
 	return os.Getenv("CONSOLE_USER_ID_MAINTENANCE") == "true"
+}
+
+func RegisterConsoleIDWriter() (string, error) {
+	if ConsoleIDMaintenanceMode() || !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return "", nil
+	}
+	writer := ConsoleIDWriterDrain{ID: uuid.NewString(), NodeName: common.NodeName, StartedAt: common.GetTimestamp()}
+	return writer.ID, DB.Create(&writer).Error
+}
+
+func ConfirmConsoleIDWriterDrain(id string) error {
+	if id == "" {
+		return nil
+	}
+	return DB.Delete(&ConsoleIDWriterDrain{}, "id = ?", id).Error
 }
 
 func acquireConsoleIDMigrationAdmission(pool *sql.DB) error {
@@ -48,7 +70,18 @@ func acquireConsoleIDMigrationAdmission(pool *sql.DB) error {
 		}
 		return errors.New("Console writer admission is held by another process")
 	}
-	if !maintenance {
+	if maintenance {
+		var unconfirmed bool
+		err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_id_writer_drains)").Scan(&unconfirmed)
+		if err != nil || unconfirmed {
+			_, _ = connection.ExecContext(ctx, unlock, consoleIDMigrationAdvisoryKey)
+			_ = connection.Close()
+			if err != nil {
+				return err
+			}
+			return errors.New("Console has unconfirmed writer drains")
+		}
+	} else {
 		var table sql.NullString
 		err = connection.QueryRowContext(ctx, "SELECT to_regclass('console_user_id_migrations')::text").Scan(&table)
 		var active bool
