@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -64,20 +63,25 @@ func localEmbedding(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Em
 		},
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	timing := info.ACUMemEmbeddingTiming
+	started := time.Now()
+	if timing != nil {
+		outbound = outbound.WithContext(timing.Trace(outbound.Context()))
+	}
 	response, err := client.Do(outbound)
+	if timing != nil {
+		timing.ObserveHTTP(time.Since(started))
+	}
 	if err != nil {
 		return failure(http.StatusServiceUnavailable, "local embedding did not complete")
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusGatewayTimeout {
+			return failure(response.StatusCode, "local embedding capacity or deadline exceeded")
+		}
 		return failure(http.StatusServiceUnavailable, "local embedding did not complete")
 	}
-	defer response.Body.Close()
-	result, err := io.ReadAll(io.LimitReader(response.Body, 256*1024+1))
-	if err != nil || len(result) > 256*1024 {
-		return failure(http.StatusBadGateway, "invalid local embedding response")
-	}
-	response.Body = io.NopCloser(bytes.NewReader(result))
 	_, apiErr := openai.OpenaiHandler(c, info, response)
 	return apiErr
 }
