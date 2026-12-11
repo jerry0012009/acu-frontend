@@ -58,6 +58,28 @@ export function parseMigrationUserIds(value: string): number[] {
   return []
 }
 
+export function parseMigrationHistoryRange(
+  startValue: string,
+  endValue: string,
+  now = Date.now()
+): { start: number; end: number } | undefined {
+  const startMilliseconds = Date.parse(startValue)
+  const endMilliseconds = Date.parse(endValue)
+  if (
+    !Number.isFinite(startMilliseconds) ||
+    !Number.isFinite(endMilliseconds)
+  ) {
+    return undefined
+  }
+
+  const start = Math.floor(startMilliseconds / 1000)
+  const end = Math.min(
+    Math.floor(endMilliseconds / 1000),
+    Math.floor(now / 1000)
+  )
+  return start < end ? { start, end } : undefined
+}
+
 export async function consoleMigrationRequest<T>(
   kind: 'user' | 'log',
   action: 'export' | 'import',

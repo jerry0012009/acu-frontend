@@ -6,12 +6,53 @@ import { api } from '@/lib/api'
 import {
   importMigrationAccounts,
   migrationUsersSchema,
+  parseMigrationHistoryRange,
   parseMigrationUserIds,
 } from '../api'
 
 describe('migration selections', () => {
   test('accepts unique positive user IDs with either comma convention', () => {
     assert.deepEqual(parseMigrationUserIds('14, 27，42'), [14, 27, 42])
+  })
+
+  test('clamps a future history export end to the current time', () => {
+    const now = Date.parse('2026-12-11T12:00:00Z')
+
+    assert.deepEqual(
+      parseMigrationHistoryRange(
+        '2026-12-10T00:00:00Z',
+        '2026-12-13T00:00:00Z',
+        now
+      ),
+      {
+        start: Date.parse('2026-12-10T00:00:00Z') / 1000,
+        end: Math.floor(now / 1000),
+      }
+    )
+  })
+
+  test('keeps a past history export end and rejects an empty effective range', () => {
+    const now = Date.parse('2026-12-11T12:00:00Z')
+
+    assert.deepEqual(
+      parseMigrationHistoryRange(
+        '2026-12-10T00:00:00Z',
+        '2026-12-11T00:00:00Z',
+        now
+      ),
+      {
+        start: Date.parse('2026-12-10T00:00:00Z') / 1000,
+        end: Date.parse('2026-12-11T00:00:00Z') / 1000,
+      }
+    )
+    assert.equal(
+      parseMigrationHistoryRange(
+        '2026-12-11T12:00:00Z',
+        '2026-12-13T00:00:00Z',
+        now
+      ),
+      undefined
+    )
   })
 
   test('rejects duplicate, reserved zero and out-of-range user IDs', () => {
