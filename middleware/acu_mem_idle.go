@@ -44,24 +44,6 @@ var (
 	idleSHA256   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-type idlePilotBinding struct {
-	UserID        int    `json:"user_id"`
-	TokenID       int    `json:"token_id"`
-	GraphID       string `json:"graph_id"`
-	TokenQuotaCap int    `json:"token_quota_cap"`
-}
-
-type idlePilotConfig struct {
-	Generation         string                      `json:"generation"`
-	ChatModel          string                      `json:"chat_model"`
-	EmbeddingModel     string                      `json:"embedding_model"`
-	ChatChannelID      int                         `json:"chat_channel_id"`
-	EmbeddingChannelID int                         `json:"embedding_channel_id"`
-	StepQuota          int                         `json:"step_quota"`
-	Bindings           map[string]idlePilotBinding `json:"bindings"`
-	digest             string
-}
-
 type idleOperationScope struct {
 	UserID      string `json:"user_id"`
 	OperationID string `json:"operation_id"`
@@ -78,14 +60,12 @@ type idleMintRequest struct {
 
 type idleGrantClaims struct {
 	idleMintRequest
-	Expires     int64  `json:"expires"`
-	PilotDigest string `json:"pilot_digest"`
-	CallerMAC   string `json:"caller_mac"`
+	Expires   int64  `json:"expires"`
+	CallerMAC string `json:"caller_mac"`
 }
 
 type acuMemIdleScope struct {
 	claims      idleGrantClaims
-	pilot       idlePilotConfig
 	digest      string
 	previousKey string
 }
@@ -102,72 +82,25 @@ func idleMAC(secret, domain string, payload []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func loadIdlePilot() (idlePilotConfig, string, bool) {
-	var pilot idlePilotConfig
-	path, secret := os.Getenv("ACU_MEM_IDLE_PILOT_FILE"), os.Getenv("ACU_MEM_IDLE_GRANT_KEY")
-	if path == "" || len(secret) < 32 || secret == os.Getenv("ACU_MEM_SERVICE_KEY") || secret == os.Getenv("ACU_TRUSTED_IDENTITY_SECRET") {
-		return pilot, "", false
+func idleSigningKey() string {
+	serviceKey := os.Getenv("ACU_MEM_SERVICE_KEY")
+	if len(serviceKey) < 32 || common.CryptoSecret == "" || common.CryptoSecret == serviceKey || common.CryptoSecret == os.Getenv("ACU_TRUSTED_IDENTITY_SECRET") {
+		return ""
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return pilot, "", false
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, idleMaxEnvelopeBytes+1))
-	if err != nil || len(data) > idleMaxEnvelopeBytes || common.Unmarshal(data, &pilot) != nil ||
-		!acuMemCallKeyPattern.MatchString(pilot.Generation) || len(pilot.Bindings) != 2 ||
-		pilot.ChatModel == "" || pilot.ChatModel != os.Getenv("ACU_MEM_CHAT_MODEL") || pilot.EmbeddingModel == "" ||
-		pilot.ChatChannelID <= 0 || pilot.EmbeddingChannelID <= 0 || pilot.ChatChannelID == pilot.EmbeddingChannelID ||
-		pilot.StepQuota <= 0 || pilot.StepQuota > common.MaxQuota {
-		return idlePilotConfig{}, "", false
-	}
-	if pilot.EmbeddingModel == model.ACUMemLocalEmbeddingModel {
-		if !model.ACUMemLocalEmbeddingChannel(pilot.EmbeddingChannelID) {
-			return idlePilotConfig{}, "", false
-		}
-	} else if pilot.EmbeddingModel != os.Getenv("ACU_MEM_EMBEDDING_MODEL") {
-		return idlePilotConfig{}, "", false
-	}
-	frank, wzr := pilot.Bindings["Frank_1998"], pilot.Bindings["wzr0012026"]
-	if frank.UserID == wzr.UserID || frank.TokenID == wzr.TokenID || frank.GraphID == wzr.GraphID {
-		return idlePilotConfig{}, "", false
-	}
-	for _, binding := range []idlePilotBinding{frank, wzr} {
-		if binding.UserID <= 0 || binding.TokenID <= 0 || !idleOpaqueID.MatchString(binding.GraphID) || strings.EqualFold(binding.GraphID, "router") ||
-			binding.TokenQuotaCap < pilot.StepQuota || binding.TokenQuotaCap > common.MaxQuota {
-			return idlePilotConfig{}, "", false
-		}
-	}
-	pilot.digest = idleHash(string(data))
-	return pilot, secret, true
+	return string(idleMAC(common.CryptoSecret, "acu-mem-idle-key-v1", []byte(serviceKey)))
 }
 
-func (pilot idlePilotConfig) callerMAC(secret string, token model.Token, user *model.User, scope idleOperationScope, expires int64, receiptOnly bool) (string, bool) {
-	binding, allowed := pilot.Bindings[user.Username]
-	if !allowed || binding.UserID != user.Id || binding.TokenID != token.Id || binding.GraphID != scope.GraphID ||
-		strconv.Itoa(user.Id) != scope.UserID || user.Id != token.UserId || user.Status != common.UserStatusEnabled ||
-		user.Role != common.RoleCommonUser || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota ||
-		token.ExpiredTime < expires || token.UsedQuota < 0 || token.RemainQuota < 0 ||
-		int64(token.UsedQuota)+int64(token.RemainQuota) > int64(binding.TokenQuotaCap) || len(token.GetIpLimits()) != 0 {
+func idleCallerMAC(secret string, token model.Token, user *model.User, receiptOnly bool) (string, bool) {
+	if user.Id != token.UserId || user.Status != common.UserStatusEnabled ||
+		(token.Status != common.TokenStatusEnabled && !(receiptOnly && token.Status == common.TokenStatusExhausted)) ||
+		(token.ExpiredTime != -1 && token.ExpiredTime <= time.Now().Unix()) || len(token.GetIpLimits()) != 0 {
 		return "", false
 	}
-	if !receiptOnly {
-		if token.RemainQuota < pilot.StepQuota || user.Quota < pilot.StepQuota {
-			return "", false
-		}
-		switch common.NormalizeBillingPreference(user.GetSetting().BillingPreference) {
-		case "subscription_only":
-			return "", false
-		case "subscription_first":
-			if subscribed, err := model.HasActiveUserSubscription(user.Id); err != nil || subscribed {
-				return "", false
-			}
-		}
-		if pilot.EmbeddingModel == model.ACUMemLocalEmbeddingModel && model.ACUMemLocalEmbeddingSocket(user.Id, token.Id) == "" {
-			return "", false
-		}
+	required := max(1, common.PreConsumedQuota)
+	if !receiptOnly && (user.Quota < required || (!token.UnlimitedQuota && token.RemainQuota < required)) {
+		return "", false
 	}
-	token.UsedQuota, token.RemainQuota, token.AccessedTime = 0, 0, 0
+	token.Status, token.UsedQuota, token.RemainQuota, token.AccessedTime = 0, 0, 0, 0
 	data, err := common.Marshal([]any{token, user.AuthVersion, user.Group, user.Setting})
 	if err != nil {
 		return "", false
@@ -201,8 +134,8 @@ func readIdleBody(c *gin.Context, dest any, fields ...string) bool {
 func ACUMemMintIdleGrant(c *gin.Context) {
 	bearer := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 	c.Request.Header.Del("Authorization")
-	pilot, secret, enabled := loadIdlePilot()
-	if !enabled || !idleAccountingReady() || !c.GetBool(acuMemServiceAuthenticatedKey) {
+	secret := idleSigningKey()
+	if secret == "" || !idleAccountingReady() || !c.GetBool(acuMemServiceAuthenticatedKey) {
 		abortWithOpenAiMessage(c, http.StatusNotFound, "idle grants unavailable")
 		return
 	}
@@ -210,14 +143,14 @@ func ACUMemMintIdleGrant(c *gin.Context) {
 	now := time.Now().Unix()
 	if !readIdleBody(c, &input, "user_id", "token_id", "request_id", "operation_id", "graph_id", "payload_sha256", "not_before") ||
 		!acuMemCallKeyPattern.MatchString(input.OperationID) || !idleSHA256.MatchString(input.PayloadSHA) || !idleOpaqueID.MatchString(input.RequestID) ||
-		strings.HasPrefix(strings.ToLower(input.RequestID), model.ACUMemRequestPrefix) ||
+		input.GraphID != "router" || strings.HasPrefix(strings.ToLower(input.RequestID), model.ACUMemRequestPrefix) ||
 		input.NotBefore < now+idleGrantDelay-idleMintTolerance || input.NotBefore > now+idleGrantDelay+idleMintTolerance ||
-		strings.Contains(input.RequestID, strings.TrimPrefix(bearer, "sk-")) || strings.Contains(input.GraphID, strings.TrimPrefix(bearer, "sk-")) {
+		strings.Contains(input.RequestID, strings.TrimPrefix(bearer, "sk-")) {
 		abortWithOpenAiMessage(c, http.StatusBadRequest, "invalid idle grant request")
 		return
 	}
 	token, err := model.ValidateACUMemCallerToken(strings.TrimPrefix(bearer, "sk-"), false)
-	if err != nil || strconv.Itoa(token.Id) != input.TokenID {
+	if err != nil || strconv.Itoa(token.Id) != input.TokenID || strconv.Itoa(token.UserId) != input.UserID {
 		abortWithOpenAiMessage(c, http.StatusUnauthorized, "idle caller denied")
 		return
 	}
@@ -227,9 +160,9 @@ func ACUMemMintIdleGrant(c *gin.Context) {
 		return
 	}
 	expires := input.NotBefore + idleGrantWindow
-	callerMAC, allowed := pilot.callerMAC(secret, *token, user, input.idleOperationScope, expires, false)
+	callerMAC, allowed := idleCallerMAC(secret, *token, user, false)
 	token.Key = ""
-	if !allowed || !authorizeRelayToken(c, token, user.ToBaseUser(), nil) || !idleAllowsModels(c, token, pilot) {
+	if !allowed || !authorizeRelayToken(c, token, user.ToBaseUser(), nil) || !idleAllowsModels(c, token) {
 		if !c.IsAborted() {
 			abortWithOpenAiMessage(c, http.StatusForbidden, "idle caller denied")
 		}
@@ -239,7 +172,7 @@ func ACUMemMintIdleGrant(c *gin.Context) {
 		abortWithOpenAiMessage(c, http.StatusForbidden, "idle origin is unavailable")
 		return
 	}
-	data, err := common.Marshal(idleGrantClaims{idleMintRequest: input, Expires: expires, PilotDigest: pilot.digest, CallerMAC: callerMAC})
+	data, err := common.Marshal(idleGrantClaims{idleMintRequest: input, Expires: expires, CallerMAC: callerMAC})
 	if err != nil {
 		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "idle grant unavailable")
 		return
@@ -249,8 +182,8 @@ func ACUMemMintIdleGrant(c *gin.Context) {
 }
 
 func authenticateACUMemIdle(c *gin.Context, grant string, operations, steps, keys []string, validate bool) bool {
-	pilot, secret, enabled := loadIdlePilot()
-	if !enabled {
+	secret := idleSigningKey()
+	if secret == "" {
 		abortWithOpenAiMessage(c, http.StatusNotFound, "idle grants unavailable")
 		return false
 	}
@@ -267,7 +200,7 @@ func authenticateACUMemIdle(c *gin.Context, grant string, operations, steps, key
 		abortWithOpenAiMessage(c, http.StatusUnauthorized, "invalid idle grant")
 		return false
 	}
-	idle := acuMemIdleScope{claims: claims, pilot: pilot, digest: idleHash(grant)}
+	idle := acuMemIdleScope{claims: claims, digest: idleHash(grant)}
 	if validate {
 		if len(operations)+len(steps)+len(keys) != 0 {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "unexpected idle validation headers")
@@ -309,33 +242,27 @@ func acuMemIdleFromContext(c *gin.Context) (acuMemIdleScope, bool) {
 }
 
 func (idle acuMemIdleScope) currentCaller(c *gin.Context, receiptOnly bool) (*model.Token, *model.User, bool) {
-	pilot, secret, enabled := loadIdlePilot()
+	secret := idleSigningKey()
 	claims := idle.claims
 	now := time.Now().Unix()
-	if !enabled || !idleAccountingReady() ||
-		claims.PilotDigest != pilot.digest || claims.NotBefore > now || claims.Expires <= now ||
+	if secret == "" || !idleAccountingReady() || claims.NotBefore > now || claims.Expires <= now ||
 		claims.Expires-claims.NotBefore != idleGrantWindow || c.Request.Context().Err() != nil {
 		return nil, nil, false
 	}
-	var binding idlePilotBinding
-	for _, candidate := range pilot.Bindings {
-		if strconv.Itoa(candidate.UserID) == claims.UserID && strconv.Itoa(candidate.TokenID) == claims.TokenID {
-			binding = candidate
-			break
-		}
-	}
-	if binding.TokenID == 0 || binding.GraphID != claims.GraphID {
+	userID, userErr := strconv.Atoi(claims.UserID)
+	tokenID, tokenErr := strconv.Atoi(claims.TokenID)
+	if userErr != nil || userID <= 0 || tokenErr != nil || tokenID <= 0 || claims.GraphID != "router" {
 		return nil, nil, false
 	}
-	token, err := model.GetTokenByIds(binding.TokenID, binding.UserID)
+	token, err := model.GetTokenByIds(tokenID, userID)
 	if err != nil {
 		return nil, nil, false
 	}
-	user, err := model.GetUserById(binding.UserID, false)
+	user, err := model.GetUserById(userID, false)
 	if err != nil {
 		return nil, nil, false
 	}
-	mac, allowed := pilot.callerMAC(secret, *token, user, claims.idleOperationScope, claims.Expires, receiptOnly)
+	mac, allowed := idleCallerMAC(secret, *token, user, receiptOnly)
 	token.Key = ""
 	return token, user, allowed && hmac.Equal([]byte(mac), []byte(claims.CallerMAC))
 }
@@ -344,21 +271,27 @@ func idleAccountingReady() bool {
 	return model.ACUMemEmbeddingAccountingAvailable() && !common.DebugEnabled
 }
 
-func idleAllowsModels(c *gin.Context, token *model.Token, pilot idlePilotConfig) bool {
+func idleAllowsModels(c *gin.Context, token *model.Token) bool {
 	if _, invalid := c.Get("acu_routing_policy_error"); invalid {
 		return false
 	}
-	if !token.ModelLimitsEnabled {
-		return true
+	chat, embedding := os.Getenv("ACU_MEM_CHAT_MODEL"), os.Getenv("ACU_MEM_EMBEDDING_MODEL")
+	local := model.ACUMemLocalEmbeddingSocket(token.UserId, token.Id) != ""
+	if chat == "" || (embedding == "" && !local) {
+		return false
 	}
-	limits := token.GetModelLimitsMap()
-	return limits[ratio_setting.FormatMatchingModelName(pilot.ChatModel)] && limits[ratio_setting.FormatMatchingModelName(pilot.EmbeddingModel)]
+	if token.ModelLimitsEnabled {
+		limits := token.GetModelLimitsMap()
+		return limits[ratio_setting.FormatMatchingModelName(chat)] &&
+			((embedding != "" && limits[ratio_setting.FormatMatchingModelName(embedding)]) || (local && limits[model.ACUMemLocalEmbeddingModel]))
+	}
+	return true
 }
 
 func (idle acuMemIdleScope) authorize(c *gin.Context) bool {
 	receiptOnly := c.Request.Method == http.MethodGet
 	token, user, allowed := idle.currentCaller(c, receiptOnly)
-	if !allowed || !authorizeRelayToken(c, token, user.ToBaseUser(), nil) || !idleAllowsModels(c, token, idle.pilot) {
+	if !allowed || !authorizeRelayToken(c, token, user.ToBaseUser(), nil) || (!receiptOnly && !idleAllowsModels(c, token)) {
 		if !c.IsAborted() {
 			abortWithOpenAiMessage(c, http.StatusForbidden, "idle caller denied")
 		}
@@ -385,17 +318,13 @@ func ACUMemValidateIdleGrant(c *gin.Context) {
 		UserID: userID, TokenID: tokenID, Key: scope.OperationID, RequestID: model.ACUMemRequestPrefix + common.NewRequestId(),
 		Endpoint: "/idle-grants/validate", PolicyVersion: model.ACUMemIdleOperationPolicy, PayloadHash: idle.digest, State: model.ACUMemCompleted,
 	}
-	created, err := model.ClaimACUMemIdleCall(c.Request.Context(), &call, idle.limits(c.GetString("username")), "")
+	created, err := model.ClaimACUMemCall(c.Request.Context(), &call)
 	if err == nil && !created {
 		err = idle.operationClaim(c)
 		if err != nil {
 			abortWithOpenAiMessage(c, http.StatusConflict, "idle operation is already bound")
 			return
 		}
-	}
-	if errors.Is(err, model.ErrACUMemIdleBudget) {
-		abortWithOpenAiMessage(c, http.StatusForbidden, "idle grant budget is unavailable")
-		return
 	}
 	if err != nil {
 		abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "idle operation is unavailable")
@@ -415,51 +344,44 @@ func (idle acuMemIdleScope) operationClaim(c *gin.Context) error {
 	return nil
 }
 
-func (idle acuMemIdleScope) validModelBody(chat bool, modelName string, body []byte) bool {
+func validIdleModelBody(chat bool, body []byte) bool {
 	if len(body) > 96*1024 {
 		return false
 	}
 	if !chat {
-		return modelName == idle.pilot.EmbeddingModel
+		return true
 	}
 	maxTokens := gjson.GetBytes(body, "max_tokens")
 	limit, err := strconv.Atoi(maxTokens.Raw)
-	return modelName == idle.pilot.ChatModel && err == nil && limit >= 1 && limit <= 4096 && !gjson.GetBytes(body, "max_completion_tokens").Exists()
+	return err == nil && limit >= 1 && limit <= 4096 && !gjson.GetBytes(body, "max_completion_tokens").Exists()
 }
 
 func (idle acuMemIdleScope) stepDigest(payloadDigest string) string {
 	return idleHash(idle.digest + ":" + payloadDigest)
 }
 
-func (idle acuMemIdleScope) limits(username string) model.ACUMemIdleLimits {
-	binding := idle.pilot.Bindings[username]
-	return model.ACUMemIdleLimits{StepQuota: idle.pilot.StepQuota, TokenQuotaCap: binding.TokenQuotaCap}
-}
-
 func (idle acuMemIdleScope) claimStep(c *gin.Context, call model.ACUMemCall) (bool, error) {
-	channelID := idle.pilot.EmbeddingChannelID
-	if call.Endpoint == model.ACUMemChatEndpoint {
-		channelID = idle.pilot.ChatChannelID
-	}
-	if channelID != call.ChannelID {
-		return false, model.ErrACUMemIdleBudget
-	}
-	_, user, allowed := idle.currentCaller(c, false)
-	if !allowed {
-		return false, model.ErrACUMemIdleBudget
+	if idle.previousKey != "" {
+		previous, err := model.FindACUMemCall(c.Request.Context(), call.UserID, idle.previousKey)
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (previous.TokenID != call.TokenID ||
+			previous.PolicyVersion != model.ACUMemIdleStepPolicy || (previous.State != model.ACUMemPending && previous.State != model.ACUMemCompleted))) {
+			return false, errIdleStepOrder
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 	call.PayloadHash = idle.stepDigest(call.PayloadHash)
 	call.PolicyVersion = model.ACUMemIdleStepPolicy
-	return model.ClaimACUMemIdleCall(c.Request.Context(), &call, idle.limits(user.Username), idle.previousKey)
+	return model.ClaimACUMemCall(c.Request.Context(), &call)
 }
 
-func ACUMemIdleDispatchAllowed(c *gin.Context, estimatedQuota int) bool {
+var errIdleStepOrder = errors.New("acu-mem idle preceding step did not return a result")
+
+func ACUMemIdleDispatchAllowed(c *gin.Context) bool {
 	idle, ok := acuMemIdleFromContext(c)
 	if !ok {
 		return true
-	}
-	if estimatedQuota > idle.pilot.StepQuota {
-		return false
 	}
 	_, _, allowed := idle.currentCaller(c, false)
 	return allowed

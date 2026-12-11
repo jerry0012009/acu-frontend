@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -35,27 +33,20 @@ const (
 	idleOperation  = "00000000-0000-4000-8000-000000000001"
 	idleFirstStep  = "8a71d52b-12f6-4673-9809-8cadb6def60d"
 	idleSecondStep = "9ef544ea-5aad-44a2-b58d-33c251e425b7"
-	idleThirdStep  = "d0451b75-88d4-4159-a1f4-e3a6cc5c36b1"
 	idleReceipt    = middleware.ACUMemIngressPrefix + "/model-calls/" + idleFirstStep
 	idleChatBody   = `{"model":"fixture-chat","messages":[{"role":"user","content":"synthetic"}],"max_tokens":16}`
 	idleEmbedReply = `{"object":"list","data":[{"index":0,"embedding":[0.1,0.2]}],"model":"provider-embedding-actual","usage":{"prompt_tokens":7,"total_tokens":7}}`
 )
 
-func idleFixturePilot(t *testing.T, db *gorm.DB, stepQuota int) (string, string) {
+func idleFixtureOrigin(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "idle-pilot.json")
-	config := fmt.Sprintf(`{"generation":%q,"chat_model":"fixture-chat","embedding_model":"text-embedding-3-small","chat_channel_id":302,"embedding_channel_id":301,"step_quota":%d,"bindings":{"Frank_1998":{"user_id":101,"token_id":201,"graph_id":"pilot-frank","token_quota_cap":%d},"wzr0012026":{"user_id":102,"token_id":202,"graph_id":"pilot-wzr","token_quota_cap":%d}}}`, memKey(881), stepQuota, memBank, memBank)
-	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	t.Setenv("ACU_MEM_IDLE_PILOT_FILE", path)
-	t.Setenv("ACU_MEM_IDLE_GRANT_KEY", idleFixtureKey)
-	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update("username", "Frank_1998").Error)
-	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 102).Update("username", "wzr0012026").Error)
-	require.NoError(t, db.Model(&model.Token{}).Where("id IN ?", []int{201, 202}).Update("expired_time", time.Now().Add(8*time.Hour).Unix()).Error)
+	previousSecret := common.CryptoSecret
+	common.CryptoSecret = idleFixtureKey
+	t.Cleanup(func() { common.CryptoSecret = previousSecret })
 	require.NoError(t, db.Create(&[]model.Log{
 		{UserId: 101, TokenId: 201, Type: model.LogTypeConsume, RequestId: "synthetic-final-request"},
 		{UserId: 102, TokenId: 202, Type: model.LogTypeConsume, RequestId: "synthetic-final-request"},
 	}).Error)
-	return path, config
 }
 
 func idleFixtureScope(user, graph, operation string) string {
@@ -93,7 +84,10 @@ func idleFixtureAt(t *testing.T, grant string, due int64) string {
 	claims["not_before"], claims["expires"] = due, due+900
 	payload, err = common.Marshal(claims)
 	require.NoError(t, err)
-	mac := hmac.New(sha256.New, []byte(idleFixtureKey))
+	key := hmac.New(sha256.New, []byte(idleFixtureKey))
+	_, err = key.Write([]byte("acu-mem-idle-key-v1\x00" + memServiceKey))
+	require.NoError(t, err)
+	mac := hmac.New(sha256.New, key.Sum(nil))
 	_, err = mac.Write(append([]byte("acu-mem-idle-grant-v1\x00"), payload...))
 	require.NoError(t, err)
 	return "ig1." + base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -111,9 +105,9 @@ func idleFixtureRequest(method, path, grant, operation string, step int, key, bo
 
 func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
 	engine, db := setupACUMemRelay(t, "http://127.0.0.1:1")
-	path, config := idleFixturePilot(t, db, 200)
-	scope := idleFixtureScope("101", "pilot-frank", idleOperation)
-	scopeB := idleFixtureScope("102", "pilot-wzr", idleOperation)
+	idleFixtureOrigin(t, db)
+	scope := idleFixtureScope("101", "router", idleOperation)
+	scopeB := idleFixtureScope("102", "router", idleOperation)
 	mintBody := idleFixtureMintBody(scope, "201", time.Now().Add(6*time.Hour).Unix())
 	for _, denied := range []struct {
 		name, body, bearer string
@@ -121,7 +115,7 @@ func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
 	}{
 		{"same user alternate token", mintBody, memCallerSecondToken, 401},
 		{"different account", mintBody, memCallerB, 401},
-		{"other graph", idleFixtureMintBody(scopeB, "201", time.Now().Add(6*time.Hour).Unix()), memCallerA, 403},
+		{"other graph", strings.Replace(mintBody, `"router"`, `"other-graph"`, 1), memCallerA, 400},
 		{"shorter deadline", idleFixtureMintBody(scope, "201", time.Now().Add(5*time.Hour).Unix()), memCallerA, 400},
 		{"bare IDs", mintBody, "", 401},
 		{"unknown origin", strings.Replace(mintBody, "synthetic-final-request", "another-request", 1), memCallerA, 403},
@@ -145,7 +139,7 @@ func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
 	assert.Equal(t, 403, validate(idleFixtureAt(t, grant, due-901), scope).Code)
 	assert.Equal(t, 401, validate(active+"A", scope).Code)
 	assert.Equal(t, 403, validate(active, scopeB).Code)
-	assert.Equal(t, 403, validate(active, strings.Replace(scope, "pilot-frank", "pilot-other", 1)).Code)
+	assert.Equal(t, 403, validate(active, strings.Replace(scope, `"router"`, `"other-graph"`, 1)).Code)
 	assert.Equal(t, 403, validate(active, strings.Replace(scope, fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2), 1)).Code)
 	assert.Equal(t, 403, validate(active, strings.Replace(scope, idleOperation, memKey(2), 1)).Code)
 	assert.Equal(t, 403, memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, active, idleOperation, 1, idleFirstStep, memEmbedding)).Code)
@@ -167,7 +161,8 @@ func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
 	}{
 		{"revoked", "status", common.TokenStatusDisabled, common.TokenStatusEnabled},
 		{"rotated", "key", strings.Repeat("Z", 48), memCallerA},
-		{"out of quota", "remain_quota", 199, memBank},
+		{"expired", "expired_time", due - 1, -1},
+		{"out of quota", "remain_quota", 9, memBank},
 		{"permission edit", "model_limits_enabled", true, false},
 		{"IP restriction", "allow_ips", "127.0.0.1", ""},
 		{"group edit", "group", "unavailable", ""},
@@ -186,17 +181,19 @@ func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
 		value, before int
 	}{
 		{"status", common.UserStatusDisabled, common.UserStatusEnabled},
-		{"quota", 199, memBank},
+		{"quota", 9, memBank},
 		{"auth_version", 2, 1},
 	} {
 		require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update(change.column, change.value).Error)
 		assert.Equal(t, 403, validate(active, scope).Code)
 		require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update(change.column, change.before).Error)
 	}
-	require.NoError(t, os.Remove(path))
+	t.Setenv("ACU_MEM_SERVICE_KEY", "")
 	assert.Equal(t, 404, validate(active, scope).Code)
-	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(config, memKey(881), memKey(882), 1)), 0o600))
-	assert.Equal(t, 403, validate(active, scope).Code)
+	t.Setenv("ACU_MEM_SERVICE_KEY", "synthetic-rotated-private-service-key")
+	rotated := idleFixtureRequest("POST", idleCheckRoute, active, "", 0, "", scope)
+	rotated.Header.Set("X-ACU-Mem-Service-Key", "synthetic-rotated-private-service-key")
+	assert.Equal(t, 401, memServe(engine, rotated).Code)
 	var calls int64
 	require.NoError(t, db.Model(&model.ACUMemCall{}).Where("endpoint IN ?", []string{model.ACUMemChatEndpoint, model.ACUMemEmbeddingEndpoint}).Count(&calls).Error)
 	assert.Zero(t, calls)
@@ -205,7 +202,7 @@ func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
 	assert.Zero(t, charges)
 }
 
-func TestACUMemIdleGrantSettlementReplayAndBudget(t *testing.T) {
+func TestACUMemIdleGrantSettlementReplay(t *testing.T) {
 	var calls atomic.Int32
 	var engine *gin.Engine
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -236,9 +233,9 @@ func TestACUMemIdleGrantSettlementReplayAndBudget(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	fixture, db := setupACUMemRelay(t, upstream.URL)
 	engine = fixture
-	idleFixturePilot(t, db, 400000)
+	idleFixtureOrigin(t, db)
 	due := time.Now().Unix()
-	scopeA, scopeB := idleFixtureScope("101", "pilot-frank", idleOperation), idleFixtureScope("102", "pilot-wzr", idleOperation)
+	scopeA, scopeB := idleFixtureScope("101", "router", idleOperation), idleFixtureScope("102", "router", idleOperation)
 	grantA := idleFixtureAt(t, idleFixtureMint(t, engine, scopeA, memCallerA, "201"), due)
 	grantB := idleFixtureAt(t, idleFixtureMint(t, engine, scopeB, memCallerB, "202"), due)
 	for grant, scope := range map[string]string{grantA: scopeA, grantB: scopeB} {
@@ -274,7 +271,6 @@ func TestACUMemIdleGrantSettlementReplayAndBudget(t *testing.T) {
 	assert.Equal(t, 400, memServe(engine, idleFixtureRequest("POST", idleChatRoute, grantA, idleOperation, 2, idleSecondStep, badBudget)).Code)
 	chat := memServe(engine, idleFixtureRequest("POST", idleChatRoute, grantA, idleOperation, 2, idleSecondStep, idleChatBody))
 	require.Equal(t, 200, chat.Code, chat.Body.String())
-	assert.Equal(t, 403, memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, grantA, idleOperation, 3, idleThirdStep, memEmbedding)).Code)
 	assert.Equal(t, int32(3), calls.Load())
 	var chatLog model.Log
 	require.NoError(t, db.Where("request_id = ?", chat.Header().Get(common.RequestIdKey)).Take(&chatLog).Error)
@@ -291,7 +287,7 @@ func TestACUMemIdleGrantSettlementReplayAndBudget(t *testing.T) {
 	assert.Equal(t, 403, memServe(engine, idleFixtureRequest("GET", idleReceipt, grantA, idleOperation, 1, "", "")).Code)
 }
 
-func TestACUMemIdleConcurrentClaimsRetainUnknownSpend(t *testing.T) {
+func TestACUMemIdleConcurrentClaimsRetainUnknownReceipt(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		calls.Add(1)
@@ -299,49 +295,32 @@ func TestACUMemIdleConcurrentClaimsRetainUnknownSpend(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	engine, db := setupACUMemRelay(t, upstream.URL)
-	idleFixturePilot(t, db, memBank)
+	idleFixtureOrigin(t, db)
 	due := time.Now().Unix()
-	operations := []struct {
-		id, key, grant string
-	}{
-		{id: idleOperation, key: idleFirstStep},
-		{id: memKey(2), key: "32642e48-e021-4500-8a47-2c17b42726aa"},
-	}
-	for index, operation := range operations {
-		scope := idleFixtureScope("101", "pilot-frank", operation.id)
-		grant := idleFixtureAt(t, idleFixtureMint(t, engine, scope, memCallerA, "201"), due)
-		operations[index].grant = grant
-		checked := memServe(engine, idleFixtureRequest("POST", idleCheckRoute, grant, "", 0, "", scope))
-		require.Equal(t, 204, checked.Code, checked.Body.String())
-	}
+	scope := idleFixtureScope("101", "router", idleOperation)
+	grant := idleFixtureAt(t, idleFixtureMint(t, engine, scope, memCallerA, "201"), due)
+	checked := memServe(engine, idleFixtureRequest("POST", idleCheckRoute, grant, "", 0, "", scope))
+	require.Equal(t, 204, checked.Code, checked.Body.String())
 	start := make(chan struct{})
-	finished := make(chan int, len(operations))
-	for _, operation := range operations {
+	finished := make(chan int, 2)
+	for range 2 {
 		go func() {
 			<-start
-			response := memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, operation.grant, operation.id, 1, operation.key, memEmbedding))
+			response := memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, grant, idleOperation, 1, idleFirstStep, memEmbedding))
 			finished <- response.Code
 		}()
 	}
 	close(start)
-	assert.ElementsMatch(t, []int{403, 502}, []int{<-finished, <-finished})
+	assert.ElementsMatch(t, []int{409, 502}, []int{<-finished, <-finished})
 	assert.Equal(t, int32(1), calls.Load())
-	for _, operation := range operations {
-		scope := idleFixtureScope("101", "pilot-frank", operation.id)
-		assert.Equal(t, 403, memServe(engine, idleFixtureRequest("POST", idleCheckRoute, operation.grant, "", 0, "", scope)).Code)
-	}
 	var winner model.ACUMemCall
 	require.NoError(t, db.Where("endpoint = ?", model.ACUMemEmbeddingEndpoint).Take(&winner).Error)
 	assert.Equal(t, model.ACUMemUnknown, winner.State)
-	for _, operation := range operations {
-		if operation.key != winner.Key {
-			continue
-		}
-		replay := memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, operation.grant, operation.id, 1, operation.key, memEmbedding))
-		assert.Equal(t, 409, replay.Code)
-		assert.Contains(t, replay.Body.String(), `"state":"unknown"`)
-		assert.Equal(t, winner.RequestID, replay.Header().Get(common.RequestIdKey))
-	}
+	replay := memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, grant, idleOperation, 1, idleFirstStep, memEmbedding))
+	assert.Equal(t, 409, replay.Code)
+	assert.Contains(t, replay.Body.String(), `"state":"unknown"`)
+	assert.Equal(t, winner.RequestID, replay.Header().Get(common.RequestIdKey))
+	assert.Equal(t, 409, memServe(engine, idleFixtureRequest("POST", idleEmbedRoute, grant, idleOperation, 2, idleSecondStep, memEmbedding)).Code)
 	assert.Equal(t, int32(1), calls.Load())
 	var token model.Token
 	require.NoError(t, db.First(&token, 201).Error)

@@ -159,7 +159,7 @@ func ACUMemValidateCall() gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "unsupported request fields or model")
 			return
 		}
-		if idle, ok := acuMemIdleFromContext(c); ok && !idle.validModelBody(chat, configuredModel, body) {
+		if _, ok := acuMemIdleFromContext(c); ok && !validIdleModelBody(chat, body) {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "request exceeds idle grant model scope")
 			return
 		}
@@ -297,11 +297,7 @@ func ACUMemClaim() gin.HandlerFunc {
 		} else {
 			created, err = model.ClaimACUMemCall(c.Request.Context(), &call)
 		}
-		if errors.Is(err, model.ErrACUMemIdleBudget) {
-			abortWithOpenAiMessage(c, http.StatusForbidden, "idle grant budget is unavailable")
-			return
-		}
-		if errors.Is(err, model.ErrACUMemIdleStepOrder) {
+		if errors.Is(err, errIdleStepOrder) {
 			abortWithOpenAiMessage(c, http.StatusConflict, "preceding idle model step is unavailable")
 			return
 		}

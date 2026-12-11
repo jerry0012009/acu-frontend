@@ -264,7 +264,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
-		if acuMem && !middleware.ACUMemIdleDispatchAllowed(c, priceData.QuotaToPreConsume) {
+		if acuMem && !middleware.ACUMemIdleDispatchAllowed(c) {
 			newAPIError = types.NewErrorWithStatusCode(errors.New("idle caller denied"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 			return
 		}
