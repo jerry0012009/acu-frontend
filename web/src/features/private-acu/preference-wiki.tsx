@@ -61,26 +61,15 @@ export function PreferenceWikiSwitch({ children }: { children: ReactNode }) {
     <section className='min-w-0 space-y-4' aria-label={t('My preferences')}>
       <header className='flex flex-wrap items-center justify-between gap-3'>
         <h2 className='text-lg font-semibold'>{t('My preferences')}</h2>
-        <div
-          className='flex gap-2'
-          role='group'
-          aria-label={t('Preference view')}
+        <Button
+          className='ml-auto'
+          variant='outline'
+          onClick={() => setModern((current) => !current)}
         >
-          <Button
-            variant={modern ? 'outline' : 'default'}
-            aria-pressed={!modern}
-            onClick={() => setModern(false)}
-          >
-            {t('Default view')}
-          </Button>
-          <Button
-            variant={modern ? 'default' : 'outline'}
-            aria-pressed={modern}
-            onClick={() => setModern(true)}
-          >
-            {t('New view')}
-          </Button>
-        </div>
+          {modern
+            ? t('Switch to the original view')
+            : t('Switch to the new view')}
+        </Button>
       </header>
       {modern ? <PreferenceWiki key={userId} userId={userId} /> : children}
     </section>
