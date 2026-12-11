@@ -227,7 +227,13 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 	if len(result.Events) > ConsoleMigrationMaxEvents {
 		return result, ErrConsoleMigrationInvalid
 	}
-	for _, event := range result.Events {
+	sourceIDs, err := consoleMigrationSourceUserIDs(ctx, ids)
+	if err != nil {
+		return result, err
+	}
+	for index := range result.Events {
+		event := &result.Events[index]
+		event.UserID = sourceIDs[event.UserID]
 		if !event.valid() {
 			return result, ErrConsoleMigrationInvalid
 		}

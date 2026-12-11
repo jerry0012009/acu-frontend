@@ -68,6 +68,13 @@ func main() {
 		}
 	}()
 
+	if !model.ConsoleIDMaintenanceMode() {
+		startConsoleBackground()
+	}
+	serveConsole(startTime)
+}
+
+func startConsoleBackground() {
 	if common.RedisEnabled {
 		// for compatibility with old versions
 		common.MemoryCacheEnabled = true
@@ -159,11 +166,12 @@ func main() {
 		common.SysLog("pprof enabled")
 	}
 
-	err = common.StartPyroScope()
-	if err != nil {
+	if err := common.StartPyroScope(); err != nil {
 		common.SysError(fmt.Sprintf("start pyroscope error : %v", err))
 	}
+}
 
+func serveConsole(startTime time.Time) {
 	// Initialize HTTP server
 	server := gin.New()
 	if err := configureTrustedProxies(server); err != nil {
@@ -185,6 +193,9 @@ func main() {
 	server.Use(middleware.Version())
 	server.Use(middleware.I18n())
 	middleware.SetUpLogger(server)
+	if model.ConsoleIDMaintenanceMode() {
+		server.Use(middleware.ConsoleIDMaintenance())
+	}
 	InjectUmamiAnalytics()
 	InjectGoogleAnalytics()
 
@@ -356,7 +367,9 @@ func InitResources() error {
 		// Don't return error, custom OAuth is not critical
 	}
 
-	service.StartAuthArtifactCleanup()
+	if !model.ConsoleIDMaintenanceMode() {
+		service.StartAuthArtifactCleanup()
+	}
 
 	return nil
 }

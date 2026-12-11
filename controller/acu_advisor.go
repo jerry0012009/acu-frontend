@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -259,6 +260,10 @@ func ReceivePrivateACUAdvisorEvent(c *gin.Context) {
 	var input dto.ACUAdvisorNotificationEvent
 	if err := common.DecodeJson(c.Request.Body, &input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid ACU Advisor event"})
+		return
+	}
+	if allowed, err := model.ConsoleIDMigrationAllowsCallback(c.Request.Context(), input.NewAPIUserID); err != nil || !allowed {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Console user ID change in progress"})
 		return
 	}
 	if err := service.ReceivePrivateACUAdvisorEvent(c.Request.Context(), input); err != nil {
