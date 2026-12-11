@@ -46,15 +46,8 @@ var indexPage []byte
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--check-user-id-migration-writers" {
-		_ = godotenv.Load(".env")
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := model.CheckConsoleIDWriterConfiguration(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "Console user ID writer checks failed")
-			os.Exit(1)
-		}
-		fmt.Println("CONSOLE_USER_ID_WRITERS_READY_V1")
-		return
+		fmt.Fprintln(os.Stderr, "Console user ID maintenance is disabled in this build")
+		os.Exit(1)
 	}
 	startTime := time.Now()
 
@@ -71,12 +64,6 @@ func main() {
 	if common.DebugEnabled {
 		common.SysLog("running in debug mode")
 	}
-	writerID, err := model.RegisterConsoleIDWriter()
-	if err != nil {
-		common.FatalLog("failed to register Console database writer: " + err.Error())
-		return
-	}
-
 	defer func() {
 		err := model.CloseDB()
 		if err != nil {
@@ -87,7 +74,7 @@ func main() {
 	if !model.ConsoleIDMaintenanceMode() {
 		startConsoleBackground()
 	}
-	serveConsole(startTime, writerID)
+	serveConsole(startTime)
 }
 
 func startConsoleBackground() {
@@ -188,7 +175,7 @@ func startConsoleBackground() {
 	}
 }
 
-func serveConsole(startTime time.Time, writerID string) {
+func serveConsole(startTime time.Time) {
 	// Initialize HTTP server
 	server := gin.New()
 	if err := configureTrustedProxies(server); err != nil {
@@ -282,7 +269,7 @@ func serveConsole(startTime time.Time, writerID string) {
 	}
 	if serverDrained == nil {
 		confirmed := make(chan error, 1)
-		go func() { confirmed <- model.ConfirmConsoleIDWriterDrain(ctx, writerID) }()
+		go func() { confirmed <- model.ConfirmConsoleIDWriterDrain(ctx) }()
 		select {
 		case serverDrained = <-confirmed:
 		case <-ctx.Done():

@@ -9,6 +9,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const consoleIDMigrationAdvisoryKey int64 = 0x41435549444d4947
@@ -23,93 +25,56 @@ func ConsoleIDMaintenanceMode() bool {
 	return os.Getenv("CONSOLE_USER_ID_MAINTENANCE") == "true"
 }
 
-func RegisterConsoleIDWriter() (string, error) {
-	if ConsoleIDMaintenanceMode() || !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		return "", nil
-	}
-	writer := ConsoleIDWriterDrain{ID: uuid.NewString(), NodeName: common.NodeName, StartedAt: common.GetTimestamp()}
-	return writer.ID, DB.Create(&writer).Error
-}
+var consoleIDWriterID string
 
-func ConfirmConsoleIDWriterDrain(ctx context.Context, id string) error {
-	if id == "" {
+func ConfirmConsoleIDWriterDrain(ctx context.Context) error {
+	if consoleIDWriterID == "" {
 		return nil
 	}
-	return DB.WithContext(ctx).Delete(&ConsoleIDWriterDrain{}, "id = ?", id).Error
+	return DB.WithContext(ctx).Delete(&ConsoleIDWriterDrain{}, "id = ?", consoleIDWriterID).Error
 }
 
-func acquireConsoleIDMigrationAdmission(pool *sql.DB) error {
-	maintenance := ConsoleIDMaintenanceMode()
-	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		if maintenance {
-			return errors.New("user ID maintenance requires PostgreSQL")
-		}
-		return nil
-	}
+func registerConsoleIDWriter(db *gorm.DB, allowBootstrap bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if maxOpen := pool.Stats().MaxOpenConnections; maxOpen > 0 {
-		pool.SetMaxOpenConns(maxOpen + 1)
-	}
-	connection, err := pool.Conn(ctx)
+	writer := ConsoleIDWriterDrain{ID: uuid.NewString(), NodeName: common.NodeName, StartedAt: common.GetTimestamp()}
+	err := db.WithContext(ctx).Session(&gorm.Session{Logger: db.Logger.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
+		var held bool
+		if err := tx.Raw("SELECT pg_try_advisory_xact_lock_shared(?)", consoleIDMigrationAdvisoryKey).Scan(&held).Error; err != nil {
+			return errors.New("Console writer admission query failed")
+		}
+		if !held {
+			return errors.New("Console writer admission is held by another process")
+		}
+		var migrations, drains sql.NullString
+		if err := tx.Raw("SELECT to_regclass('console_user_id_migrations')::text, to_regclass('console_id_writer_drains')::text").Row().Scan(&migrations, &drains); err != nil {
+			return errors.New("Console writer admission tables could not be verified")
+		}
+		if migrations.Valid {
+			var active bool
+			if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN (?, ?, ?))",
+				ConsoleIDReleased, ConsoleIDAborted, ConsoleIDPlanned).Scan(&active).Error; err != nil {
+				return errors.New("Console user ID migration state could not be verified")
+			}
+			if active {
+				return errors.New("an incomplete user ID migration prevents normal Console startup")
+			}
+		}
+		if !drains.Valid {
+			if !allowBootstrap {
+				return errors.New("Console writer drain table is missing")
+			}
+			if err := tx.Migrator().CreateTable(&ConsoleIDWriterDrain{}); err != nil {
+				return errors.New("Console writer drain table could not be initialized")
+			}
+		}
+		if err := tx.Create(&writer).Error; err != nil {
+			return errors.New("Console writer drain could not be registered")
+		}
+		return nil
+	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	statement := "SELECT pg_try_advisory_lock_shared($1)"
-	unlock := "SELECT pg_advisory_unlock_shared($1)"
-	if maintenance {
-		statement = "SELECT pg_try_advisory_lock($1)"
-		unlock = "SELECT pg_advisory_unlock($1)"
-	}
-	var held bool
-	err = connection.QueryRowContext(ctx, statement, consoleIDMigrationAdvisoryKey).Scan(&held)
-	if err != nil || !held {
-		_ = connection.Close()
-		if err != nil {
-			return err
-		}
-		return errors.New("Console writer admission is held by another process")
-	}
-	if maintenance {
-		var unconfirmed bool
-		err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_id_writer_drains)").Scan(&unconfirmed)
-		if err != nil || unconfirmed {
-			_, _ = connection.ExecContext(ctx, unlock, consoleIDMigrationAdvisoryKey)
-			_ = connection.Close()
-			if err != nil {
-				return err
-			}
-			return errors.New("Console has unconfirmed writer drains")
-		}
-	} else {
-		var table sql.NullString
-		err = connection.QueryRowContext(ctx, "SELECT to_regclass('console_user_id_migrations')::text").Scan(&table)
-		var active bool
-		if err == nil && table.Valid {
-			err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN ($1, $2, $3))", ConsoleIDReleased, ConsoleIDAborted, ConsoleIDPlanned).Scan(&active)
-		}
-		if err != nil || active {
-			_, _ = connection.ExecContext(ctx, unlock, consoleIDMigrationAdvisoryKey)
-			_ = connection.Close()
-			if err != nil {
-				return err
-			}
-			return errors.New("an incomplete user ID migration requires maintenance mode")
-		}
-	}
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		defer connection.Close()
-		for range ticker.C {
-			pingContext, cancelPing := context.WithTimeout(context.Background(), time.Second)
-			err := connection.PingContext(pingContext)
-			cancelPing()
-			if err != nil {
-				common.FatalLog("Console user ID writer admission connection lost")
-				return
-			}
-		}
-	}()
-	return nil
+	return writer.ID, nil
 }
