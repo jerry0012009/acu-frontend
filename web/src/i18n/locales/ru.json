@@ -6100,7 +6100,13 @@
     "This account has PlugMem memories that require migration.": "Память PlugMem этой учётной записи требует переноса.",
     "This database configuration does not support user ID changes.": "Эта конфигурация базы данных не поддерживает изменение ID пользователей.",
     "User ID changed.": "ID пользователя изменён.",
-    "Wait for the user’s tasks and bills to settle.": "Дождитесь завершения задач и расчётов пользователя."
+    "Wait for the user’s tasks and bills to settle.": "Дождитесь завершения задач и расчётов пользователя.",
+    "Cancel ID Change": "Отменить смену ID",
+    "Cancellation is pending. Retry to confirm it.": "Отмена ожидает подтверждения. Повторите попытку.",
+    "ID change canceled. The original ID is retained.": "Смена отменена. Исходный ID сохранён.",
+    "Router applied the change. Continue to finish it.": "Router применил изменение. Продолжите, чтобы завершить операцию.",
+    "Complete the writer cutover before changing the ID.": "Завершите переключение служб записи перед сменой ID.",
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Проверьте другой способ входа и удалите этот ключ доступа перед сменой ID."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Переиспользовано из Judge",

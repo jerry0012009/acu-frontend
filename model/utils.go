@@ -35,10 +35,7 @@ func init() {
 
 func InitBatchUpdater() {
 	gopool.Go(func() {
-		for {
-			time.Sleep(time.Duration(common.BatchUpdateInterval) * time.Second)
-			FlushBatchUpdates()
-		}
+		common.ConsoleWriters.RunPeriodic(time.Duration(common.BatchUpdateInterval)*time.Second, false, FlushBatchUpdates)
 	})
 }
 

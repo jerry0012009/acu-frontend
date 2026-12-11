@@ -48,15 +48,31 @@ const i18n = createInstance()
 await i18n.init({ lng: 'en', resources: {} })
 after(() => dom.close())
 
-test('Root can preflight and retry the same ID change after a failed advance', async () => {
+test('Root can retry a failed advance, cancel a waiting ID change, and start a new attempt', async () => {
   const priorAdapter = api.defaults.adapter
   const node = document.createElement('div')
   document.body.append(node)
   const root = createRoot(node)
+  const operationID = '00596bfd-15ef-4b50-aa0f-e9503a052529'
   const statuses = [
+    { phase: 'idle', maintenance: false },
     { phase: 'blocked', maintenance: false, blockers: ['external_plugmem'] },
     { phase: 'eligible', maintenance: true },
     null,
+    {
+      phase: 'draining',
+      maintenance: true,
+      can_abort: true,
+      operation_id: operationID,
+    },
+    {
+      phase: 'abort_pending',
+      maintenance: true,
+      can_abort: true,
+      operation_id: operationID,
+    },
+    { phase: 'aborted', maintenance: true, operation_id: operationID },
+    { phase: 'eligible', maintenance: true },
     { phase: 'released', maintenance: true },
   ]
   const requests: unknown[] = []
@@ -143,19 +159,59 @@ test('Root can preflight and retry the same ID change after a failed advance', a
     await act(async () => {
       execute.click()
     })
+    const abort = dialog.querySelector<HTMLButtonElement>(
+      'button[value="abort"]'
+    )
+    assert.ok(abort)
+    await act(async () => {
+      abort.click()
+    })
+    assert.match(
+      dialog.querySelector('[role="status"]')?.textContent ?? '',
+      /Cancellation is pending/
+    )
+    assert.equal(dialog.querySelector('button[value="execute"]'), null)
+    await act(async () => {
+      abort.click()
+    })
+    assert.match(
+      dialog.querySelector('[role="status"]')?.textContent ?? '',
+      /original ID is retained/
+    )
+    assert.equal(completed, 0)
+    assert.equal(dialog.querySelector('button[value="abort"]'), null)
+    await act(async () => {
+      check.click()
+    })
+    await act(async () => {
+      dialog
+        .querySelector<HTMLButtonElement>('button[value="execute"]')
+        ?.click()
+    })
     assert.match(
       dialog.querySelector('[role="status"]')?.textContent ?? '',
       /User ID changed/
     )
     assert.equal(completed, 1)
     assert.deepEqual(
-      requests,
-      [false, false, true, true].map((execute) => ({
+      requests.slice(1),
+      [
+        'check',
+        'check',
+        'execute',
+        'execute',
+        'abort',
+        'abort',
+        'check',
+        'execute',
+      ].map((action) => ({
         old_user_id: 21,
         new_user_id: 42,
-        execute,
+        execute: action === 'execute',
+        ...(action === 'abort' ? { abort_operation_id: operationID } : {}),
       }))
     )
+    assert.deepEqual(requests[0], { find_active: true })
   } finally {
     await act(async () => root.unmount())
     node.remove()

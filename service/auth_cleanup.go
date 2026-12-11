@@ -16,14 +16,7 @@ func StartAuthArtifactCleanup() {
 	if !common.IsMasterNode {
 		return
 	}
-	go func() {
-		cleanupAuthArtifacts()
-		ticker := time.NewTicker(authArtifactCleanupInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			cleanupAuthArtifacts()
-		}
-	}()
+	go common.ConsoleWriters.RunPeriodic(authArtifactCleanupInterval, true, cleanupAuthArtifacts)
 }
 
 func cleanupAuthArtifacts() {

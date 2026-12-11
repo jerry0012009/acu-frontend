@@ -6098,7 +6098,13 @@
     "This account has PlugMem memories that require migration.": "Ce compte a des mémoires PlugMem à transférer.",
     "This database configuration does not support user ID changes.": "Cette configuration de base de données ne permet pas de modifier les identifiants.",
     "User ID changed.": "Identifiant utilisateur modifié.",
-    "Wait for the user’s tasks and bills to settle.": "Attendez la fin des tâches et le règlement des factures."
+    "Wait for the user’s tasks and bills to settle.": "Attendez la fin des tâches et le règlement des factures.",
+    "Cancel ID Change": "Annuler le changement d’ID",
+    "Cancellation is pending. Retry to confirm it.": "Annulation en attente. Réessayez pour la confirmer.",
+    "ID change canceled. The original ID is retained.": "Changement annulé. L’ID d’origine est conservé.",
+    "Router applied the change. Continue to finish it.": "Router a appliqué le changement. Continuez pour le finaliser.",
+    "Complete the writer cutover before changing the ID.": "Terminez le basculement des services d’écriture avant de changer l’ID.",
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Vérifiez une autre méthode de connexion, puis supprimez cette clé d’accès avant de changer l’ID."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Réutilisé depuis le Judge",

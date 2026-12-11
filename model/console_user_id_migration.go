@@ -10,16 +10,19 @@ import (
 )
 
 const (
-	ConsoleIDReserved = "reserved"
-	ConsoleIDMoved    = "moved"
-	ConsoleIDLogs     = "logs_moved"
-	ConsoleIDReleased = "released"
+	ConsoleIDReserved      = "reserved"
+	ConsoleIDAbortPending  = "abort_pending"
+	ConsoleIDAborted       = "aborted"
+	ConsoleIDRouterApplied = "router_applied"
+	ConsoleIDMoved         = "moved"
+	ConsoleIDLogs          = "logs_moved"
+	ConsoleIDReleased      = "released"
 )
 
 type ConsoleUserIDMigration struct {
 	OperationID string `gorm:"type:char(36);primaryKey" json:"operation_id"`
-	OldUserID   int    `gorm:"uniqueIndex;not null" json:"old_user_id"`
-	NewUserID   int    `gorm:"uniqueIndex;not null" json:"new_user_id"`
+	OldUserID   int    `gorm:"uniqueIndex:idx_console_id_migrations_active_old,where:phase <> 'aborted';not null" json:"old_user_id"`
+	NewUserID   int    `gorm:"uniqueIndex:idx_console_id_migrations_active_new,where:phase <> 'aborted';not null" json:"new_user_id"`
 	ActorID     int    `gorm:"not null" json:"actor_id"`
 	Phase       string `gorm:"type:varchar(16);not null" json:"phase"`
 	CreatedAt   int64  `json:"created_at"`
@@ -43,7 +46,22 @@ var consoleUserReferences = []consoleUserReference{
 
 func ConsoleUserIDMigrationState(ctx context.Context, oldID, newID int) (ConsoleUserIDMigration, error) {
 	var operation ConsoleUserIDMigration
-	err := DB.WithContext(ctx).Where("old_user_id = ? AND new_user_id = ?", oldID, newID).Take(&operation).Error
+	err := DB.WithContext(ctx).Where("old_user_id = ? AND new_user_id = ? AND phase <> ?", oldID, newID, ConsoleIDAborted).Take(&operation).Error
+	return operation, err
+}
+
+func ConsoleUserIDMigrationByOperation(ctx context.Context, operationID string, oldID, newID int) (ConsoleUserIDMigration, error) {
+	var operation ConsoleUserIDMigration
+	err := DB.WithContext(ctx).Where("operation_id = ? AND old_user_id = ? AND new_user_id = ?", operationID, oldID, newID).Take(&operation).Error
+	return operation, err
+}
+
+func ActiveConsoleUserIDMigration(ctx context.Context) (ConsoleUserIDMigration, error) {
+	var operation ConsoleUserIDMigration
+	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return operation, gorm.ErrRecordNotFound
+	}
+	err := DB.WithContext(ctx).Where("phase NOT IN ?", []string{ConsoleIDReleased, ConsoleIDAborted}).Take(&operation).Error
 	return operation, err
 }
 
@@ -57,7 +75,8 @@ func ConsoleIDMigrationAllowsCallback(ctx context.Context, userID string) (bool,
 	}
 	var count int64
 	err = DB.WithContext(ctx).Model(&ConsoleUserIDMigration{}).
-		Where("(old_user_id = ? AND phase <> ?) OR (new_user_id = ? AND phase <> ?)", id, ConsoleIDReserved, id, ConsoleIDReleased).
+		Where("phase <> ? AND ((old_user_id = ? AND phase NOT IN ?) OR (new_user_id = ? AND phase <> ?))",
+			ConsoleIDAborted, id, []string{ConsoleIDReserved, ConsoleIDAbortPending}, id, ConsoleIDReleased).
 		Limit(1).Count(&count).Error
 	return count == 0, err
 }
@@ -99,7 +118,7 @@ func PreflightConsoleUserIDMigration(ctx context.Context, oldID, newID int) (str
 }
 
 func preflightConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error) {
-	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) || !common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
 		return "unsupported_storage", nil
 	}
 	var transactionalSequence bool
@@ -148,19 +167,20 @@ func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error
 	if newID <= oldID || int64(newID) <= highWater || count > 0 {
 		return "target_in_use", nil
 	}
+	if blocker, err := consoleUserIDSettlementBlocker(tx, oldID); err != nil || blocker != "" {
+		return blocker, err
+	}
+	if err := tx.Model(&PasskeyCredential{}).Where("user_id = ?", oldID).Count(&count).Error; err != nil || count != 0 {
+		return "active_passkey", err
+	}
 	checks := []struct {
 		model any
 		query string
 		args  []any
 		code  string
 	}{
-		{&ConsoleUserIDMigration{}, "old_user_id = ? OR new_user_id = ? OR phase <> ?", []any{oldID, newID, ConsoleIDReleased}, "identity_reserved"},
+		{&ConsoleUserIDMigration{}, "phase <> ? AND (old_user_id = ? OR new_user_id = ? OR phase <> ?)", []any{ConsoleIDAborted, oldID, newID, ConsoleIDReleased}, "identity_reserved"},
 		{&ACUMemCall{}, "user_id = ?", []any{oldID}, "external_plugmem"},
-		{&Task{}, "user_id = ? AND (status IS NULL OR status NOT IN ?)", []any{oldID, []string{TaskStatusSuccess, TaskStatusFailure}}, "pending_console_work"},
-		{&Midjourney{}, "user_id = ? AND (status IS NULL OR status NOT IN ?)", []any{oldID, []string{"SUCCESS", "FAILURE"}}, "pending_console_work"},
-		{&ACUUsageFinalize{}, "user_id = ? AND status <> ?", []any{oldID, ACUFinalizeStatusFinalized}, "pending_console_work"},
-		{&TopUp{}, "user_id = ? AND status = ?", []any{oldID, common.TopUpStatusPending}, "pending_console_payments"},
-		{&SubscriptionOrder{}, "user_id = ? AND status = ?", []any{oldID, common.TopUpStatusPending}, "pending_console_payments"},
 	}
 	for _, check := range checks {
 		if err := tx.Unscoped().Model(check.model).Where(check.query, check.args...).Limit(1).Count(&count).Error; err != nil {
@@ -189,8 +209,12 @@ func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error
 	if err := tx.Model(&CasbinRule{}).Where("v0 = ?", "user:"+strconv.Itoa(newID)).Limit(1).Count(&count).Error; err != nil || count != 0 {
 		return "target_in_use", err
 	}
+	logTx := tx
+	if LOG_DB != DB {
+		logTx = LOG_DB.WithContext(tx.Statement.Context)
+	}
 	for _, reference := range []consoleUserReference{{&Log{}, "user_id"}, {&ConsoleMigrationLogReceipt{}, "target_user_id"}} {
-		if err := LOG_DB.WithContext(tx.Statement.Context).Model(reference.model).Where(reference.column+" = ?", newID).Limit(1).Count(&count).Error; err != nil {
+		if err := logTx.Model(reference.model).Where(reference.column+" = ?", newID).Limit(1).Count(&count).Error; err != nil {
 			return "", err
 		}
 		if count != 0 {
@@ -200,7 +224,39 @@ func inspectConsoleUserIDMigration(tx *gorm.DB, oldID, newID int) (string, error
 	return "", nil
 }
 
+func ConsoleUserIDSettlementBlocker(ctx context.Context, oldID int) (string, error) {
+	return consoleUserIDSettlementBlocker(DB.WithContext(ctx), oldID)
+}
+
+func consoleUserIDSettlementBlocker(tx *gorm.DB, oldID int) (string, error) {
+	checks := []struct {
+		model any
+		query string
+		args  []any
+		code  string
+	}{
+		{&Task{}, "user_id = ? AND (status IS NULL OR status NOT IN ? OR billing_pending = ? OR (billing_pending IS NULL AND (quota IS NULL OR quota <> 0)))", []any{oldID, []string{TaskStatusSuccess, TaskStatusFailure}, true}, "pending_console_work"},
+		{&Midjourney{}, "user_id = ? AND (status IS NULL OR status NOT IN ? OR billing_pending = ? OR (billing_pending IS NULL AND (quota IS NULL OR quota <> 0)))", []any{oldID, []string{"SUCCESS", "FAILURE"}, true}, "pending_console_work"},
+		{&ACUUsageFinalize{}, "user_id = ? AND (status IS NULL OR status <> ?)", []any{oldID, ACUFinalizeStatusFinalized}, "pending_console_work"},
+		{&TopUp{}, "user_id = ? AND status = ?", []any{oldID, common.TopUpStatusPending}, "pending_console_payments"},
+		{&SubscriptionOrder{}, "user_id = ? AND status = ?", []any{oldID, common.TopUpStatusPending}, "pending_console_payments"},
+	}
+	for _, check := range checks {
+		var count int64
+		if err := tx.Unscoped().Model(check.model).Where(check.query, check.args...).Limit(1).Count(&count).Error; err != nil {
+			return "", err
+		}
+		if count != 0 {
+			return check.code, nil
+		}
+	}
+	return "", nil
+}
+
 func ReserveConsoleUserIDMigration(ctx context.Context, operation *ConsoleUserIDMigration) (string, error) {
+	if err := verifyConsoleIDWriterFences(ctx, DB, LOG_DB); err != nil {
+		return "writer_cutover_required", nil
+	}
 	var blocker string
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -224,11 +280,11 @@ func (operation ConsoleUserIDMigration) MovePrimary(ctx context.Context) error {
 		if user.Role != common.RoleCommonUser {
 			return ErrConsoleMigrationConflict
 		}
-		var unsettled int64
-		if err := tx.Model(&ACUUsageFinalize{}).Where("user_id = ? AND status <> ?", oldID, ACUFinalizeStatusFinalized).Count(&unsettled).Error; err != nil {
+		blocker, err := consoleUserIDSettlementBlocker(tx, oldID)
+		if err != nil {
 			return err
 		}
-		if unsettled > 0 {
+		if blocker != "" {
 			return ErrConsoleMigrationConflict
 		}
 		if tx.Dialector.Name() == "postgres" {
@@ -260,7 +316,7 @@ func (operation ConsoleUserIDMigration) MovePrimary(ctx context.Context) error {
 		if err := tx.Model(&CasbinRule{}).Where("v0 = ?", "user:"+strconv.Itoa(oldID)).UpdateColumn("v0", "user:"+strconv.Itoa(newID)).Error; err != nil {
 			return err
 		}
-		return operation.advance(tx, ConsoleIDReserved, ConsoleIDMoved)
+		return operation.advance(tx, ConsoleIDRouterApplied, ConsoleIDMoved)
 	})
 }
 
@@ -289,8 +345,28 @@ func (operation ConsoleUserIDMigration) Release(ctx context.Context) error {
 	return operation.advance(DB.WithContext(ctx), ConsoleIDLogs, ConsoleIDReleased)
 }
 
-func (operation ConsoleUserIDMigration) DiscardUnprepared(ctx context.Context) error {
-	return DB.WithContext(ctx).Where("operation_id = ? AND phase = ?", operation.OperationID, ConsoleIDReserved).Delete(&ConsoleUserIDMigration{}).Error
+func (operation *ConsoleUserIDMigration) RecordRouterPhase(ctx context.Context, next string) error {
+	switch next {
+	case ConsoleIDAbortPending:
+		if operation.Phase != ConsoleIDReserved {
+			return ErrConsoleMigrationConflict
+		}
+	case ConsoleIDAborted:
+		if operation.Phase != ConsoleIDAbortPending {
+			return ErrConsoleMigrationConflict
+		}
+	case ConsoleIDRouterApplied:
+		if operation.Phase != ConsoleIDReserved && operation.Phase != ConsoleIDAbortPending {
+			return ErrConsoleMigrationConflict
+		}
+	default:
+		return ErrConsoleMigrationConflict
+	}
+	if err := operation.advance(DB.WithContext(ctx), operation.Phase, next); err != nil {
+		return err
+	}
+	operation.Phase = next
+	return nil
 }
 
 func (operation ConsoleUserIDMigration) advance(tx *gorm.DB, expected, next string) error {

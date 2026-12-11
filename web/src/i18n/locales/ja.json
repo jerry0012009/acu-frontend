@@ -6098,7 +6098,13 @@
     "This account has PlugMem memories that require migration.": "このアカウントのPlugMemメモリを移行する必要があります。",
     "This database configuration does not support user ID changes.": "現在のデータベース構成ではユーザーIDを変更できません。",
     "User ID changed.": "ユーザーIDを変更しました。",
-    "Wait for the user’s tasks and bills to settle.": "ユーザーのタスクと請求の処理が完了するまでお待ちください。"
+    "Wait for the user’s tasks and bills to settle.": "ユーザーのタスクと請求の処理が完了するまでお待ちください。",
+    "Cancel ID Change": "ID 変更を取り消す",
+    "Cancellation is pending. Retry to confirm it.": "取り消しの確認を待っています。もう一度お試しください。",
+    "ID change canceled. The original ID is retained.": "ID の変更を取り消しました。元の ID は維持されます。",
+    "Router applied the change. Continue to finish it.": "Router に変更が反映されました。続行して完了してください。",
+    "Complete the writer cutover before changing the ID.": "ID を変更する前に、データベース書き込みサービスの切り替えを完了してください。",
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "別のログイン方法を確認し、ID を変更する前にこのパスキーを削除してください。"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Judge から再利用",

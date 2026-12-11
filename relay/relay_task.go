@@ -483,7 +483,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		task.PrivateData.ResultURL = taskcommon.BuildProxyURL(task.TaskID)
 	}
 
-	if !snap.Equal(task.Snapshot()) {
+	if !snap.Equal(task.Snapshot()) && task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
 		_, _ = task.UpdateWithStatus(snap.Status)
 	}
 

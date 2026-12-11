@@ -54,6 +54,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 1) 调整资金来源（仅在尚未提交时执行，防止重复调用）
 	if !s.fundingSettled {
 		if err := s.funding.Settle(delta); err != nil {
+			billingDrainFailed.Store(true)
 			return err
 		}
 		s.fundingSettled = true
@@ -67,6 +68,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 			tokenErr = model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, -delta)
 		}
 		if tokenErr != nil {
+			billingDrainFailed.Store(true)
 			// 资金来源已提交，令牌调整失败只能记录日志；标记 settled 防止 Refund 误退资金
 			common.SysLog(fmt.Sprintf("error adjusting token quota after funding settled (userId=%d, tokenId=%d, delta=%d): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
@@ -110,19 +112,19 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		defer billingRefunds.Done()
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
-			billingRefundFailed.Store(true)
+			billingDrainFailed.Store(true)
 			common.SysLog("error refunding billing source: " + err.Error())
 		}
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
-				billingRefundFailed.Store(true)
+				billingDrainFailed.Store(true)
 				common.SysLog("error refunding subscription extra reserved quota: " + err.Error())
 			}
 		}
 		// 2) 退还令牌额度
 		if tokenConsumed > 0 && !isPlayground {
 			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
-				billingRefundFailed.Store(true)
+				billingDrainFailed.Store(true)
 				common.SysLog("error refunding token quota: " + err.Error())
 			}
 		}
@@ -130,12 +132,12 @@ func (s *BillingSession) Refund(c *gin.Context) {
 }
 
 var billingRefunds sync.WaitGroup
-var billingRefundFailed atomic.Bool
+var billingDrainFailed atomic.Bool
 
 func DrainBillingRefunds() error {
 	billingRefunds.Wait()
-	if billingRefundFailed.Load() {
-		return errors.New("an asynchronous billing refund failed")
+	if billingDrainFailed.Load() {
+		return errors.New("a billing settlement or refund was unconfirmed")
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -138,10 +139,17 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			return db, common.DatabaseTypeClickHouse, err
 		}
 		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+			parsed, err := url.Parse(dsn)
+			if err != nil {
+				return nil, "", errors.New("invalid PostgreSQL DSN")
+			}
+			params := parsed.Query()
+			params.Set("acu.console_user_id_writer", "v1")
+			parsed.RawQuery = params.Encode()
 			// Use PostgreSQL
 			common.SysLog("using PostgreSQL as database")
 			db, err := gorm.Open(postgres.New(postgres.Config{
-				DSN:                  dsn,
+				DSN:                  parsed.String(),
 				PreferSimpleProtocol: true, // disables implicit prepared statement usage
 			}), &gorm.Config{
 				PrepareStmt: true, // precompile SQL

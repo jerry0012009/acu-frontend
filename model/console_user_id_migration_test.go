@@ -4,12 +4,53 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestConsoleUserIDPreflightSharesSingleConnectionWithLogs(t *testing.T) {
+	instance := newMigrationTestInstance(t, false)
+	instance.activate(t)
+	require.Same(t, DB, LOG_DB)
+	require.NoError(t, DB.AutoMigrate(&ConsoleUserIDMigration{}, &UserSession{}, &AuthFlow{}, &CasbinRule{}, &ACUMemCall{}))
+	for _, reference := range consoleUserReferences {
+		require.NoError(t, DB.AutoMigrate(reference.model))
+	}
+	pool, err := DB.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	require.NoError(t, DB.Create(&User{Id: 9, Role: common.RoleCommonUser, Username: "fixture", AffCode: "fixture"}).Error)
+	require.NoError(t, DB.Create(&Log{UserId: 50, Type: LogTypeConsume}).Error)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	var blocker string
+	require.NoError(t, DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		blocker, err = inspectConsoleUserIDMigration(tx, 9, 50)
+		return err
+	}))
+	assert.Equal(t, "target_in_use", blocker)
+
+	require.NoError(t, DB.Create(&PasskeyCredential{UserID: 9, CredentialID: "fixture-credential", PublicKey: "fixture-public-key"}).Error)
+	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51)
+	require.NoError(t, err)
+	assert.Equal(t, "active_passkey", blocker)
+	require.NoError(t, DB.Delete(&PasskeyCredential{}, "user_id = ?", 9).Error)
+	pending := true
+	task := Task{UserId: 9, Status: TaskStatusSuccess, Quota: 17, BillingPending: &pending}
+	require.NoError(t, DB.Create(&task).Error)
+	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51)
+	require.NoError(t, err)
+	assert.Equal(t, "pending_console_work", blocker)
+	require.NoError(t, task.ConfirmBilling())
+	blocker, err = inspectConsoleUserIDMigration(DB.WithContext(ctx), 9, 51)
+	require.NoError(t, err)
+	assert.Empty(t, blocker)
+}
 
 func TestConsoleUserIDMovePreservesKeyAndBillingAfterLogRetry(t *testing.T) {
 	ctx := context.Background()
@@ -26,7 +67,7 @@ func TestConsoleUserIDMovePreservesKeyAndBillingAfterLogRetry(t *testing.T) {
 	require.NoError(t, DB.Create(&QuotaData{UserID: 9, Username: user.Username, TokenID: 12, Quota: 17}).Error)
 	require.NoError(t, DB.Create(&ConsoleMigrationAccount{Source: "synthetic", SourceUserID: 3, TargetUserID: 9, TargetAccount: migrationAccountFingerprint(user)}).Error)
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 9, TokenId: 12, ModelName: "fixture", Type: LogTypeConsume, Quota: 17}).Error)
-	operation := ConsoleUserIDMigration{OperationID: "00596bfd-15ef-4b50-aa0f-e9503a052529", OldUserID: 9, NewUserID: 50, ActorID: 1, Phase: ConsoleIDReserved}
+	operation := ConsoleUserIDMigration{OperationID: "00596bfd-15ef-4b50-aa0f-e9503a052529", OldUserID: 9, NewUserID: 50, ActorID: 1, Phase: ConsoleIDRouterApplied}
 	require.NoError(t, DB.Create(&operation).Error)
 	require.NoError(t, operation.MovePrimary(ctx))
 	assert.ErrorIs(t, DB.First(&User{}, 9).Error, gorm.ErrRecordNotFound)

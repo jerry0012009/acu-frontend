@@ -6098,7 +6098,13 @@
     "This account has PlugMem memories that require migration.": "Cần chuyển bộ nhớ PlugMem của tài khoản này.",
     "This database configuration does not support user ID changes.": "Cấu hình cơ sở dữ liệu này không hỗ trợ đổi ID người dùng.",
     "User ID changed.": "Đã đổi ID người dùng.",
-    "Wait for the user’s tasks and bills to settle.": "Chờ xử lý xong tác vụ và hóa đơn của người dùng."
+    "Wait for the user’s tasks and bills to settle.": "Chờ xử lý xong tác vụ và hóa đơn của người dùng.",
+    "Cancel ID Change": "Hủy đổi ID",
+    "Cancellation is pending. Retry to confirm it.": "Đang chờ xác nhận hủy. Hãy thử lại để xác nhận.",
+    "ID change canceled. The original ID is retained.": "Đã hủy thay đổi. ID ban đầu được giữ nguyên.",
+    "Router applied the change. Continue to finish it.": "Router đã áp dụng thay đổi. Hãy tiếp tục để hoàn tất.",
+    "Complete the writer cutover before changing the ID.": "Hoàn tất chuyển đổi dịch vụ ghi cơ sở dữ liệu trước khi đổi ID.",
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Xác minh một cách đăng nhập khác, rồi xóa khóa truy cập này trước khi đổi ID."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Tái sử dụng từ Judge",

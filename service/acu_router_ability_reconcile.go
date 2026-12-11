@@ -25,12 +25,7 @@ func StartACURouterAbilityReconcileTask() {
 			return
 		}
 		gopool.Go(func() {
-			ticker := time.NewTicker(acuAbilityReconcileInterval)
-			defer ticker.Stop()
-			runACURouterAbilityReconcileOnce()
-			for range ticker.C {
-				runACURouterAbilityReconcileOnce()
-			}
+			common.ConsoleWriters.RunPeriodic(acuAbilityReconcileInterval, true, runACURouterAbilityReconcileOnce)
 		})
 	})
 }

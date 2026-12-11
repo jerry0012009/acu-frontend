@@ -42,15 +42,14 @@ type QuotaDataLogParams struct {
 }
 
 func UpdateQuotaData() {
-	for {
+	common.ConsoleWriters.RunPeriodic(time.Duration(common.DataExportInterval)*time.Minute, true, func() {
 		if common.DataExportEnabled {
 			common.SysLog("正在更新数据看板数据...")
 			if err := SaveQuotaDataCache(); err != nil {
 				common.SysError(fmt.Sprintf("failed to persist dashboard usage: %v", err))
 			}
 		}
-		time.Sleep(time.Duration(common.DataExportInterval) * time.Minute)
-	}
+	})
 }
 
 var CacheQuotaData = make(map[string]*QuotaData)

@@ -45,6 +45,17 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--check-user-id-migration-writers" {
+		_ = godotenv.Load(".env")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := model.CheckConsoleIDWriterConfiguration(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "Console user ID writer checks failed")
+			os.Exit(1)
+		}
+		fmt.Println("CONSOLE_USER_ID_WRITERS_READY_V1")
+		return
+	}
 	startTime := time.Now()
 
 	err := InitResources()
@@ -80,6 +91,7 @@ func main() {
 }
 
 func startConsoleBackground() {
+	service.StartAuthArtifactCleanup()
 	if common.RedisEnabled {
 		// for compatibility with old versions
 		common.MemoryCacheEnabled = true
@@ -215,8 +227,15 @@ func serveConsole(startTime time.Time, writerID string) {
 	}
 
 	srv := &http.Server{
-		Addr:    ":" + port,
-		Handler: server,
+		Addr: ":" + port,
+		Handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if !common.ConsoleWriters.Begin() {
+				http.Error(response, "Console shutting down", http.StatusServiceUnavailable)
+				return
+			}
+			defer common.ConsoleWriters.Done()
+			server.ServeHTTP(response, request)
+		}),
 	}
 
 	go func() {
@@ -238,24 +257,41 @@ func serveConsole(startTime time.Time, writerID string) {
 	shutdownTimeout := time.Duration(common.GetEnvOrDefault("SHUTDOWN_TIMEOUT_SECONDS", 120)) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	serverDrained := srv.Shutdown(ctx)
-	if serverDrained != nil {
-		common.SysError(fmt.Sprintf("server forced to shutdown: %v", serverDrained))
-	} else {
+	common.ConsoleWriters.Stop()
+	drained := make(chan error, 1)
+	go func() {
+		if err := srv.Shutdown(ctx); err != nil {
+			drained <- err
+			return
+		}
+		common.ConsoleWriters.Wait()
 		service.StopSystemTaskRunner()
-		serverDrained = service.DrainBillingRefunds()
+		serverDrained := service.DrainBillingRefunds()
 		if common.BatchUpdateEnabled {
 			model.FlushBatchUpdates()
 			serverDrained = errors.Join(serverDrained, model.ConsoleBatchUpdateDrainError())
 		}
+		serverDrained = errors.Join(serverDrained, model.SaveQuotaDataCache(), ctx.Err())
+		drained <- serverDrained
+	}()
+	var serverDrained error
+	select {
+	case serverDrained = <-drained:
+	case <-ctx.Done():
+		serverDrained = ctx.Err()
 	}
-	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
-	serverDrained = errors.Join(serverDrained, model.SaveQuotaDataCache())
 	if serverDrained == nil {
-		serverDrained = model.ConfirmConsoleIDWriterDrain(writerID)
+		confirmed := make(chan error, 1)
+		go func() { confirmed <- model.ConfirmConsoleIDWriterDrain(ctx, writerID) }()
+		select {
+		case serverDrained = <-confirmed:
+		case <-ctx.Done():
+			serverDrained = ctx.Err()
+		}
 	}
 	if serverDrained != nil {
 		common.SysError("Console database writer drain unconfirmed: " + serverDrained.Error())
+		os.Exit(1)
 	}
 	common.SysLog("server exited")
 }
@@ -382,10 +418,6 @@ func InitResources() error {
 	if err != nil {
 		common.SysError("failed to load custom OAuth providers: " + err.Error())
 		// Don't return error, custom OAuth is not critical
-	}
-
-	if !model.ConsoleIDMaintenanceMode() {
-		service.StartAuthArtifactCleanup()
 	}
 
 	return nil

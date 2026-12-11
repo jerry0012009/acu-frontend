@@ -25,6 +25,9 @@ type ConsoleIDMigrationResult struct {
 	Phase       string   `json:"phase"`
 	Blockers    []string `json:"blockers,omitempty"`
 	Maintenance bool     `json:"maintenance"`
+	CanAbort    bool     `json:"can_abort,omitempty"`
+	OldUserID   int      `json:"old_user_id,omitempty"`
+	NewUserID   int      `json:"new_user_id,omitempty"`
 }
 
 var consoleIDRouterClient = &http.Client{
@@ -69,13 +72,15 @@ func requestConsoleIDRouterPhase(ctx context.Context, action string, operation m
 	}
 	defer response.Body.Close()
 	var payload struct {
-		ConsoleIDMigrationResult
-		OldUserID string `json:"old_user_id"`
-		NewUserID string `json:"new_user_id"`
+		OperationID string   `json:"operation_id"`
+		Phase       string   `json:"phase"`
+		Blockers    []string `json:"blockers"`
+		OldUserID   string   `json:"old_user_id"`
+		NewUserID   string   `json:"new_user_id"`
 	}
 	switch response.StatusCode {
 	case http.StatusNotFound:
-		return ConsoleIDMigrationResult{Phase: "missing"}, nil
+		return result, errors.New("Router migration operation or endpoint unavailable")
 	case http.StatusOK, http.StatusConflict:
 		if err := common.DecodeJson(io.LimitReader(response.Body, 4096), &payload); err != nil {
 			return result, err
@@ -92,13 +97,48 @@ func requestConsoleIDRouterPhase(ctx context.Context, action string, operation m
 	if payload.OperationID != tuple.OperationID || payload.OldUserID != tuple.OldUserID || payload.NewUserID != tuple.NewUserID {
 		return result, errors.New("unexpected Router migration identity")
 	}
-	return payload.ConsoleIDMigrationResult, nil
+	return ConsoleIDMigrationResult{OperationID: payload.OperationID, Phase: payload.Phase, Blockers: payload.Blockers}, nil
 }
 
-func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, execute bool) (result ConsoleIDMigrationResult, err error) {
+func FindConsoleUserIDMigration(ctx context.Context) (ConsoleIDMigrationResult, error) {
+	operation, err := model.ActiveConsoleUserIDMigration(ctx)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ConsoleIDMigrationResult{Phase: "idle"}, nil
+	}
+	if err != nil {
+		return ConsoleIDMigrationResult{}, err
+	}
+	return RunConsoleUserIDMigration(ctx, operation.OldUserID, operation.NewUserID, 0, false, "")
+}
+
+func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, execute bool, abortOperationID string) (result ConsoleIDMigrationResult, err error) {
 	maintenance := model.ConsoleIDMaintenanceMode()
-	defer func() { result.Maintenance = maintenance }()
+	if abortOperationID != "" {
+		if !maintenance || execute {
+			return result, model.ErrConsoleMigrationConflict
+		}
+		operation, err := model.ConsoleUserIDMigrationByOperation(ctx, abortOperationID, oldID, newID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return result, model.ErrConsoleMigrationConflict
+		}
+		if err != nil {
+			return result, err
+		}
+		result, err = abortConsoleUserIDMigration(ctx, &operation)
+		result.OperationID = operation.OperationID
+		result.Maintenance = true
+		result.CanAbort = operation.Phase == model.ConsoleIDAbortPending
+		return result, err
+	}
 	operation, err := model.ConsoleUserIDMigrationState(ctx, oldID, newID)
+	defer func() {
+		result.Maintenance = maintenance
+		if operation.Phase != "" {
+			result.OperationID = operation.OperationID
+			result.OldUserID, result.NewUserID = operation.OldUserID, operation.NewUserID
+			result.CanAbort = maintenance && result.Phase != model.ConsoleIDRouterApplied && (operation.Phase == model.ConsoleIDReserved || operation.Phase == model.ConsoleIDAbortPending)
+		}
+	}()
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return result, err
 	}
@@ -124,35 +164,56 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 		}
 	}
 	result = ConsoleIDMigrationResult{OperationID: operation.OperationID, Phase: operation.Phase}
-	if !execute || !maintenance || operation.Phase == model.ConsoleIDReleased {
+	if !execute {
+		if maintenance && operation.Phase == model.ConsoleIDReserved {
+			remote, err := requestConsoleIDRouterPhase(ctx, "status", operation)
+			if err == nil {
+				switch remote.Phase {
+				case "draining", "ready", "blocked":
+					return remote, nil
+				case "applied", "released":
+					result.Phase = model.ConsoleIDRouterApplied
+				}
+			}
+		}
+		return result, nil
+	}
+	if !maintenance || operation.Phase == model.ConsoleIDReleased {
 		return result, nil
 	}
 	switch operation.Phase {
+	case model.ConsoleIDAbortPending:
+		return abortConsoleUserIDMigration(ctx, &operation)
 	case model.ConsoleIDReserved:
 		routerPhase, err := requestConsoleIDRouterPhase(ctx, "prepare", operation)
 		if err != nil {
 			return result, err
 		}
 		if routerPhase.Phase == "blocked" {
-			remoteState, err := requestConsoleIDRouterPhase(ctx, "status", operation)
-			if err != nil {
-				return result, err
-			}
-			if remoteState.Phase == "missing" {
-				if err := operation.DiscardUnprepared(ctx); err != nil {
-					return result, err
-				}
-			}
 			return routerPhase, nil
 		}
 		routerPhase, err = requestConsoleIDRouterPhase(ctx, "status", operation)
 		if err != nil || (routerPhase.Phase != "ready" && routerPhase.Phase != "applied") {
 			return routerPhase, err
 		}
-		routerPhase, err = requestConsoleIDRouterPhase(ctx, "apply", operation)
-		if err != nil || routerPhase.Phase != "applied" {
-			return routerPhase, err
+		if routerPhase.Phase == "ready" {
+			blocker, err := model.ConsoleUserIDSettlementBlocker(ctx, operation.OldUserID)
+			if err != nil {
+				return result, err
+			}
+			if blocker != "" {
+				return ConsoleIDMigrationResult{Phase: "draining", Blockers: []string{blocker}}, nil
+			}
+			routerPhase, err = requestConsoleIDRouterPhase(ctx, "apply", operation)
+			if err != nil || routerPhase.Phase != "applied" {
+				return routerPhase, err
+			}
 		}
+		if err := operation.RecordRouterPhase(ctx, model.ConsoleIDRouterApplied); err != nil {
+			return result, err
+		}
+		fallthrough
+	case model.ConsoleIDRouterApplied:
 		if _, err := model.RevokeAllUserSessions(operation.OldUserID, "user_id_changed"); err != nil {
 			return result, err
 		}
@@ -180,4 +241,31 @@ func RunConsoleUserIDMigration(ctx context.Context, oldID, newID, actorID int, e
 	default:
 		return result, model.ErrConsoleMigrationConflict
 	}
+}
+
+func abortConsoleUserIDMigration(ctx context.Context, operation *model.ConsoleUserIDMigration) (ConsoleIDMigrationResult, error) {
+	if operation.Phase == model.ConsoleIDReserved {
+		if err := operation.RecordRouterPhase(ctx, model.ConsoleIDAbortPending); err != nil {
+			return ConsoleIDMigrationResult{}, err
+		}
+	}
+	if operation.Phase == model.ConsoleIDAbortPending {
+		remote, err := requestConsoleIDRouterPhase(ctx, "abort", *operation)
+		if err != nil {
+			return ConsoleIDMigrationResult{}, err
+		}
+		switch remote.Phase {
+		case "aborted":
+			if err := operation.RecordRouterPhase(ctx, model.ConsoleIDAborted); err != nil {
+				return ConsoleIDMigrationResult{}, err
+			}
+		case "applied", "released":
+			if err := operation.RecordRouterPhase(ctx, model.ConsoleIDRouterApplied); err != nil {
+				return ConsoleIDMigrationResult{}, err
+			}
+		default:
+			return ConsoleIDMigrationResult{Phase: model.ConsoleIDAbortPending, Blockers: remote.Blockers}, nil
+		}
+	}
+	return ConsoleIDMigrationResult{Phase: operation.Phase}, nil
 }

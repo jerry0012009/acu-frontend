@@ -17,9 +17,13 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 interface MigrationStatus {
+  operation_id?: string
+  old_user_id?: number
+  new_user_id?: number
   phase: string
   maintenance: boolean
   blockers?: string[]
+  can_abort?: boolean
 }
 
 export function UserIDMigration(props: { onComplete: () => void }) {
@@ -35,8 +39,9 @@ export function UserIDMigration(props: { onComplete: () => void }) {
   const [pending, setPending] = useState(false)
   const canExecute =
     status?.maintenance &&
-    status.phase !== 'released' &&
-    status.phase !== 'blocked'
+    !['released', 'aborted', 'abort_pending'].includes(status.phase) &&
+    (status.phase !== 'blocked' || Boolean(status.can_abort))
+  const abortOperationID = status?.can_abort ? status.operation_id : undefined
 
   const blockerLabels: Record<string, string> = {
     external_acontext: t(
@@ -55,11 +60,16 @@ export function UserIDMigration(props: { onComplete: () => void }) {
     pending_console_payments: t(
       'Wait for the user’s tasks and bills to settle.'
     ),
+    active_passkey: t(
+      'Verify another sign-in method, then remove this passkey before changing the ID.'
+    ),
+    writer_cutover_required: t(
+      'Complete the writer cutover before changing the ID.'
+    ),
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>, execute: boolean) {
-    event.preventDefault()
-    if (pending || (execute && !canExecute)) return
+  async function openDialog() {
+    setOpen(true)
     setPending(true)
     setFailed(false)
     try {
@@ -68,7 +78,46 @@ export function UserIDMigration(props: { onComplete: () => void }) {
         data: MigrationStatus
       }>(
         '/api/user/id-migration',
-        { old_user_id: Number(oldID), new_user_id: Number(newID), execute },
+        { find_active: true },
+        { skipErrorHandler: true, skipBusinessError: true }
+      )
+      if (!data.success) throw new Error('id migration lookup failed')
+      if (data.data.old_user_id && data.data.new_user_id) {
+        setOldID(String(data.data.old_user_id))
+        setNewID(String(data.data.new_user_id))
+        setStatus(data.data)
+      } else {
+        setStatus(undefined)
+      }
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function submit(
+    event: FormEvent<HTMLFormElement>,
+    action: string | null | undefined
+  ) {
+    event.preventDefault()
+    const execute = action === 'execute'
+    if (pending || (execute && !canExecute)) return
+    if (action === 'abort' && !abortOperationID) return
+    setPending(true)
+    setFailed(false)
+    try {
+      const { data } = await api.post<{
+        success: boolean
+        data: MigrationStatus
+      }>(
+        '/api/user/id-migration',
+        {
+          old_user_id: Number(oldID),
+          new_user_id: Number(newID),
+          execute,
+          abort_operation_id: action === 'abort' ? abortOperationID : undefined,
+        },
         { skipErrorHandler: true, skipBusinessError: true }
       )
       if (!data.success) throw new Error('id migration failed')
@@ -84,7 +133,7 @@ export function UserIDMigration(props: { onComplete: () => void }) {
   if (!root) return null
   return (
     <>
-      <Button size='sm' variant='outline' onClick={() => setOpen(true)}>
+      <Button size='sm' variant='outline' onClick={() => void openDialog()}>
         {t('Change User ID')}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -101,7 +150,7 @@ export function UserIDMigration(props: { onComplete: () => void }) {
             className='space-y-4'
             onSubmit={(event) => {
               const button = (event.nativeEvent as SubmitEvent).submitter
-              void submit(event, button?.getAttribute('value') === 'execute')
+              void submit(event, button?.getAttribute('value'))
             }}
           >
             <Field>
@@ -114,6 +163,10 @@ export function UserIDMigration(props: { onComplete: () => void }) {
                 min={2}
                 max={2147483647}
                 required
+                readOnly={Boolean(
+                  status?.old_user_id &&
+                  !['released', 'aborted'].includes(status.phase)
+                )}
                 disabled={pending}
                 value={oldID}
                 onChange={(event) => {
@@ -133,6 +186,10 @@ export function UserIDMigration(props: { onComplete: () => void }) {
                 min={2}
                 max={2147483646}
                 required
+                readOnly={Boolean(
+                  status?.new_user_id &&
+                  !['released', 'aborted'].includes(status.phase)
+                )}
                 disabled={pending}
                 value={newID}
                 onChange={(event) => {
@@ -160,9 +217,25 @@ export function UserIDMigration(props: { onComplete: () => void }) {
                     {t('Checks passed. Confirm the ID change to continue.')}
                   </p>
                 )}
-                {!['released', 'eligible', 'blocked'].includes(
-                  status.phase
-                ) && (
+                {status.phase === 'aborted' && (
+                  <p>{t('ID change canceled. The original ID is retained.')}</p>
+                )}
+                {status.phase === 'abort_pending' && (
+                  <p>{t('Cancellation is pending. Retry to confirm it.')}</p>
+                )}
+                {status.phase === 'router_applied' && (
+                  <p>
+                    {t('Router applied the change. Continue to finish it.')}
+                  </p>
+                )}
+                {![
+                  'released',
+                  'eligible',
+                  'blocked',
+                  'aborted',
+                  'abort_pending',
+                  'router_applied',
+                ].includes(status.phase) && (
                   <p>
                     {t('The ID change is pending. Retry with the same IDs.')}
                   </p>
@@ -181,6 +254,16 @@ export function UserIDMigration(props: { onComplete: () => void }) {
               <Button type='submit' variant='outline' disabled={pending}>
                 {t('Check IDs')}
               </Button>
+              {abortOperationID && (
+                <Button
+                  type='submit'
+                  value='abort'
+                  variant='outline'
+                  disabled={pending}
+                >
+                  {t('Cancel ID Change')}
+                </Button>
+              )}
               {canExecute && (
                 <Button type='submit' value='execute' disabled={pending}>
                   {t('Change User ID')}

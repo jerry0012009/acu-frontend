@@ -31,11 +31,11 @@ func RegisterConsoleIDWriter() (string, error) {
 	return writer.ID, DB.Create(&writer).Error
 }
 
-func ConfirmConsoleIDWriterDrain(id string) error {
+func ConfirmConsoleIDWriterDrain(ctx context.Context, id string) error {
 	if id == "" {
 		return nil
 	}
-	return DB.Delete(&ConsoleIDWriterDrain{}, "id = ?", id).Error
+	return DB.WithContext(ctx).Delete(&ConsoleIDWriterDrain{}, "id = ?", id).Error
 }
 
 func acquireConsoleIDMigrationAdmission(pool *sql.DB) error {
@@ -86,7 +86,7 @@ func acquireConsoleIDMigrationAdmission(pool *sql.DB) error {
 		err = connection.QueryRowContext(ctx, "SELECT to_regclass('console_user_id_migrations')::text").Scan(&table)
 		var active bool
 		if err == nil && table.Valid {
-			err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase <> $1)", ConsoleIDReleased).Scan(&active)
+			err = connection.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM console_user_id_migrations WHERE phase NOT IN ($1, $2))", ConsoleIDReleased, ConsoleIDAborted).Scan(&active)
 		}
 		if err != nil || active {
 			_, _ = connection.ExecContext(ctx, unlock, consoleIDMigrationAdvisoryKey)

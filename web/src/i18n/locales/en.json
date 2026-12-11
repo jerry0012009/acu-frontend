@@ -6719,7 +6719,13 @@
     "This account has PlugMem memories that require migration.": "This account has PlugMem memories that require migration.",
     "This database configuration does not support user ID changes.": "This database configuration does not support user ID changes.",
     "User ID changed.": "User ID changed.",
-    "Wait for the user’s tasks and bills to settle.": "Wait for the user’s tasks and bills to settle."
+    "Wait for the user’s tasks and bills to settle.": "Wait for the user’s tasks and bills to settle.",
+    "Cancel ID Change": "Cancel ID Change",
+    "Cancellation is pending. Retry to confirm it.": "Cancellation is pending. Retry to confirm it.",
+    "ID change canceled. The original ID is retained.": "ID change canceled. The original ID is retained.",
+    "Router applied the change. Continue to finish it.": "Router applied the change. Continue to finish it.",
+    "Complete the writer cutover before changing the ID.": "Complete the writer cutover before changing the ID.",
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Verify another sign-in method, then remove this passkey before changing the ID."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Reused from Judge",

@@ -6917,7 +6917,13 @@
     "This account has PlugMem memories that require migration.": "此账号的 PlugMem 记忆需要迁移。",
     "This database configuration does not support user ID changes.": "当前数据库配置不支持修改用户 ID。",
     "User ID changed.": "用户 ID 已修改。",
-    "Wait for the user’s tasks and bills to settle.": "请等待用户的任务和账单结算完成。"
+    "Wait for the user’s tasks and bills to settle.": "请等待用户的任务和账单结算完成。",
+    "Cancel ID Change": "取消 ID 修改",
+    "Cancellation is pending. Retry to confirm it.": "正在等待取消确认，请重试。",
+    "ID change canceled. The original ID is retained.": "已取消修改，保留原 ID。",
+    "Router applied the change. Continue to finish it.": "Router 已应用修改，请继续完成操作。",
+    "Complete the writer cutover before changing the ID.": "请先完成数据库写入服务切换，再修改 ID。",
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "请先确认另一种登录方式，再移除此通行密钥，然后修改 ID。"
   },
   "Enter a positive balance conversion": "请输入大于零的余额换算比例",
   "Reused from Judge": "复用自 Judge",
