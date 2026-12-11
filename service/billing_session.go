@@ -1,10 +1,12 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -52,6 +54,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 1) 调整资金来源（仅在尚未提交时执行，防止重复调用）
 	if !s.fundingSettled {
 		if err := s.funding.Settle(delta); err != nil {
+			billingDrainFailed.Store(true)
 			return err
 		}
 		s.fundingSettled = true
@@ -65,6 +68,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 			tokenErr = model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, -delta)
 		}
 		if tokenErr != nil {
+			billingDrainFailed.Store(true)
 			// 资金来源已提交，令牌调整失败只能记录日志；标记 settled 防止 Refund 误退资金
 			common.SysLog(fmt.Sprintf("error adjusting token quota after funding settled (userId=%d, tokenId=%d, delta=%d): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
@@ -103,23 +107,39 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	subscriptionId := s.relayInfo.SubscriptionId
 	funding := s.funding
 
+	billingRefunds.Add(1)
 	gopool.Go(func() {
+		defer billingRefunds.Done()
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
+			billingDrainFailed.Store(true)
 			common.SysLog("error refunding billing source: " + err.Error())
 		}
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
+				billingDrainFailed.Store(true)
 				common.SysLog("error refunding subscription extra reserved quota: " + err.Error())
 			}
 		}
 		// 2) 退还令牌额度
 		if tokenConsumed > 0 && !isPlayground {
 			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
+				billingDrainFailed.Store(true)
 				common.SysLog("error refunding token quota: " + err.Error())
 			}
 		}
 	})
+}
+
+var billingRefunds sync.WaitGroup
+var billingDrainFailed atomic.Bool
+
+func DrainBillingRefunds() error {
+	billingRefunds.Wait()
+	if billingDrainFailed.Load() {
+		return errors.New("a billing settlement, consumption log, or refund was unconfirmed")
+	}
+	return nil
 }
 
 // NeedsRefund 返回是否存在需要退还的预扣状态。
@@ -208,7 +228,8 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
-				common.SysLog(fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
+				billingDrainFailed.Store(true)
+				logger.LogError(c, fmt.Sprintf("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
 			}
 			s.tokenConsumed = 0
@@ -257,13 +278,15 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
 		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
-			common.SysLog("error rolling back wallet funding reserve: " + err.Error())
+			billingDrainFailed.Store(true)
+			common.SysLog(fmt.Sprintf("wallet reserve rollback unconfirmed (request_id=%s user_id=%d quota=%d): %v", s.relayInfo.RequestId, funding.userId, delta, err))
 		} else {
 			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
-			common.SysLog("error rolling back subscription funding reserve: " + err.Error())
+			billingDrainFailed.Store(true)
+			common.SysLog(fmt.Sprintf("subscription reserve rollback unconfirmed (request_id=%s user_id=%d quota=%d): %v", s.relayInfo.RequestId, s.relayInfo.UserId, delta, err))
 		}
 	}
 }

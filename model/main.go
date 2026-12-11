@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -138,10 +139,17 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			return db, common.DatabaseTypeClickHouse, err
 		}
 		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+			parsed, err := url.Parse(dsn)
+			if err != nil {
+				return nil, "", errors.New("invalid PostgreSQL DSN")
+			}
+			params := parsed.Query()
+			params.Set("acu.console_user_id_writer", "v1")
+			parsed.RawQuery = params.Encode()
 			// Use PostgreSQL
 			common.SysLog("using PostgreSQL as database")
 			db, err := gorm.Open(postgres.New(postgres.Config{
-				DSN:                  dsn,
+				DSN:                  parsed.String(),
 				PreferSimpleProtocol: true, // disables implicit prepared statement usage
 			}), &gorm.Config{
 				PrepareStmt: true, // precompile SQL
@@ -203,6 +211,9 @@ func InitDB() (err error) {
 		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
 		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
+		if err := acquireConsoleIDMigrationAdmission(sqlDB); err != nil {
+			return err
+		}
 
 		if !common.IsMasterNode || os.Getenv("SKIP_AUTO_MIGRATE") == "true" {
 			if os.Getenv("SKIP_AUTO_MIGRATE") == "true" && os.Getenv("ACU_MEM_SERVICE_KEY") != "" {
@@ -313,6 +324,8 @@ func migrateDB() error {
 		&ConsoleMigrationAccount{},
 		&ConsoleMigrationEvent{},
 		&ConsoleMigrationLogReceipt{},
+		&ConsoleUserIDMigration{},
+		&ConsoleIDWriterDrain{},
 	)
 	if err != nil {
 		return err
@@ -385,6 +398,8 @@ func migrateDBFast() error {
 		{&ConsoleMigrationAccount{}, "ConsoleMigrationAccount"},
 		{&ConsoleMigrationEvent{}, "ConsoleMigrationEvent"},
 		{&ConsoleMigrationLogReceipt{}, "ConsoleMigrationLogReceipt"},
+		{&ConsoleUserIDMigration{}, "ConsoleUserIDMigration"},
+		{&ConsoleIDWriterDrain{}, "ConsoleIDWriterDrain"},
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
 	errChan := make(chan error, len(migrations))

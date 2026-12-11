@@ -96,6 +96,10 @@ func Login(c *gin.Context) {
 		authProtectionUnavailable(c)
 		return
 	}
+	if model.ConsoleIDMaintenanceMode() && user.Role != common.RoleRootUser {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "console_id_maintenance"})
+		return
+	}
 
 	// 检查是否启用2FA
 	twoFAEnabled, err := model.IsTwoFAEnabled(user.Id)

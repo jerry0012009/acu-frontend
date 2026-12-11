@@ -172,11 +172,15 @@ func ExportConsoleMigrationUsers(ctx context.Context, ids []int) (ConsoleMigrati
 	if len(users) != len(ids) {
 		return result, ErrConsoleMigrationConflict
 	}
+	sourceIDs, err := consoleMigrationSourceUserIDs(ctx, ids)
+	if err != nil {
+		return result, err
+	}
 	for _, user := range users {
 		if !migrationIdentifier(user.Username, 80) {
 			user.Username = ""
 		}
-		result.Users = append(result.Users, ConsoleMigrationUser{ID: user.Id, Username: user.Username, Quota: user.Quota, Enabled: user.Status == common.UserStatusEnabled})
+		result.Users = append(result.Users, ConsoleMigrationUser{ID: sourceIDs[user.Id], Username: user.Username, Quota: user.Quota, Enabled: user.Status == common.UserStatusEnabled})
 	}
 	return result, nil
 }

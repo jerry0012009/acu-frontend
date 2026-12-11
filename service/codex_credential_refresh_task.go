@@ -41,13 +41,7 @@ func StartCodexCredentialAutoRefreshTask() {
 		gopool.Go(func() {
 			logger.LogInfo(context.Background(), fmt.Sprintf("codex credential auto-refresh task started: tick=%s threshold=%s", codexCredentialRefreshTickInterval, codexCredentialRefreshThreshold))
 
-			ticker := time.NewTicker(codexCredentialRefreshTickInterval)
-			defer ticker.Stop()
-
-			runCodexCredentialAutoRefreshOnce()
-			for range ticker.C {
-				runCodexCredentialAutoRefreshOnce()
-			}
+			common.ConsoleWriters.RunPeriodic(codexCredentialRefreshTickInterval, true, runCodexCredentialAutoRefreshOnce)
 		})
 	})
 }

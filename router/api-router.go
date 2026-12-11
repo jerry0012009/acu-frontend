@@ -87,6 +87,7 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.GET("/groups", controller.GetUserGroups)
 			userRoute.POST("/migration/export", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ExportConsoleMigrationUsers)
 			userRoute.POST("/migration/import", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ImportConsoleMigrationUsers)
+			userRoute.POST("/id-migration", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ConsoleUserIDMigration)
 
 			selfRoute := userRoute.Group("/")
 			selfRoute.Use(middleware.UserAuth())

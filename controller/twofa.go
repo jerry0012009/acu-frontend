@@ -451,6 +451,10 @@ func Verify2FALogin(c *gin.Context) {
 		})
 		return
 	}
+	if model.ConsoleIDMaintenanceMode() && user.Role != common.RoleRootUser {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "console_id_maintenance"})
+		return
+	}
 	if user.Status != common.UserStatusEnabled {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,

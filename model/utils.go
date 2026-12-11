@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -22,6 +23,8 @@ const (
 
 var batchUpdateStores []map[int]int
 var batchUpdateLocks []sync.Mutex
+var batchFlushLock sync.Mutex
+var batchFlushFailed atomic.Bool
 
 func init() {
 	for i := 0; i < BatchUpdateTypeCount; i++ {
@@ -32,10 +35,7 @@ func init() {
 
 func InitBatchUpdater() {
 	gopool.Go(func() {
-		for {
-			time.Sleep(time.Duration(common.BatchUpdateInterval) * time.Second)
-			batchUpdate()
-		}
+		common.ConsoleWriters.RunPeriodic(time.Duration(common.BatchUpdateInterval)*time.Second, false, FlushBatchUpdates)
 	})
 }
 
@@ -49,7 +49,9 @@ func addNewRecord(type_ int, id int, value int) {
 	}
 }
 
-func batchUpdate() {
+func FlushBatchUpdates() {
+	batchFlushLock.Lock()
+	defer batchFlushLock.Unlock()
 	// check if there's any data to update
 	hasData := false
 	for i := 0; i < BatchUpdateTypeCount; i++ {
@@ -84,10 +86,13 @@ func batchUpdate() {
 			case BatchUpdateTypeTokenQuota:
 				err := increaseTokenQuota(key, value)
 				if err != nil {
+					batchFlushFailed.Store(true)
 					common.SysLog("failed to batch update token quota: " + err.Error())
 				}
 			case BatchUpdateTypeChannelUsedQuota:
-				updateChannelUsedQuota(key, value)
+				if err := updateChannelUsedQuota(key, value); err != nil {
+					batchFlushFailed.Store(true)
+				}
 			}
 		}
 	}
@@ -107,9 +112,18 @@ func batchUpdate() {
 		userIDs[key] = struct{}{}
 	}
 	for key := range userIDs {
-		updateUserQuotaUsedQuotaAndRequestCount(key, userQuotaStore[key], usedQuotaStore[key], requestCountStore[key])
+		if err := updateUserQuotaUsedQuotaAndRequestCount(key, userQuotaStore[key], usedQuotaStore[key], requestCountStore[key]); err != nil {
+			batchFlushFailed.Store(true)
+		}
 	}
 	common.SysLog("batch update finished")
+}
+
+func ConsoleBatchUpdateDrainError() error {
+	if batchFlushFailed.Load() {
+		return errors.New("a quota batch update failed")
+	}
+	return nil
 }
 
 func RecordExist(err error) (bool, error) {

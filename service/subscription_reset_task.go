@@ -33,13 +33,7 @@ func StartSubscriptionQuotaResetTask() {
 		}
 		gopool.Go(func() {
 			logger.LogInfo(context.Background(), fmt.Sprintf("subscription quota reset task started: tick=%s", subscriptionResetTickInterval))
-			ticker := time.NewTicker(subscriptionResetTickInterval)
-			defer ticker.Stop()
-
-			runSubscriptionQuotaResetOnce()
-			for range ticker.C {
-				runSubscriptionQuotaResetOnce()
-			}
+			common.ConsoleWriters.RunPeriodic(subscriptionResetTickInterval, true, runSubscriptionQuotaResetOnce)
 		})
 	})
 }
