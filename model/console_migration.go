@@ -22,7 +22,7 @@ import (
 
 const ConsoleMigrationVersion = 1
 const ConsoleMigrationMaxUsers = 100
-const ConsoleMigrationMaxEvents = 10000
+const ConsoleMigrationMaxBytes = 8 << 20
 
 var (
 	ErrConsoleMigrationInvalid     = errors.New("invalid migration package or selection")

@@ -44,6 +44,39 @@ func TestConsoleMigrationRejectsFoldedFieldsAtAnyDepth(t *testing.T) {
 	}
 }
 
+func TestConsoleMigrationHistoryOverTenThousandEvents(t *testing.T) {
+	ctx := context.Background()
+	source := newMigrationTestInstance(t, true)
+	target := newMigrationTestInstance(t, true)
+	source.activate(t)
+	const historyAt = 1700000100
+	const eventCount = 10001
+	require.NoError(t, DB.Create(&User{Id: 2, Username: "source-user", Status: common.UserStatusEnabled}).Error)
+	logs := make([]Log, eventCount)
+	for index := range logs {
+		logs[index] = Log{UserId: 2, CreatedAt: historyAt, Type: LogTypeLogin}
+	}
+	require.NoError(t, LOG_DB.CreateInBatches(logs, 100).Error)
+	accounts, err := ExportConsoleMigrationUsers(ctx, []int{2})
+	require.NoError(t, err)
+	history, err := ExportConsoleMigrationHistory(ctx, []int{2}, historyAt, historyAt+1)
+	require.NoError(t, err)
+	require.Len(t, history.Events, eventCount)
+	encoded, err := common.Marshal(history)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(encoded), ConsoleMigrationMaxBytes)
+	target.activate(t)
+	require.NoError(t, DB.Create(&User{Id: 9, Username: "target-user", Quota: 40, Role: common.RoleCommonUser}).Error)
+	_, err = ImportConsoleMigrationUsers(ctx, accounts, []ConsoleMigrationUserTarget{{SourceUserID: 2, TargetUserID: 9, Mode: "merge", Balance: "keep"}})
+	require.NoError(t, err)
+	imported, err := ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	assert.Equal(t, eventCount, imported)
+	var count int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("user_id = ? AND type = ?", 9, LogTypeLogin).Count(&count).Error)
+	assert.EqualValues(t, eventCount, count)
+}
+
 func TestConsoleMigrationRejectsCrossAccountPaymentReference(t *testing.T) {
 	instance := newMigrationTestInstance(t, true)
 	instance.activate(t)

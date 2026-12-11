@@ -124,6 +124,24 @@ func (reference ConsoleMigrationRetailReference) valid() bool {
 		(reference.Source == "" || migrationIdentifier(reference.Source, 128))
 }
 
+func scanConsoleMigrationRows[Row any](query *gorm.DB, visit func(Row) error) error {
+	rows, err := query.Model(new(Row)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row Row
+		if err := query.ScanRows(rows, &row); err != nil {
+			return err
+		}
+		if err := visit(row); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end int64) (ConsoleMigrationHistory, error) {
 	var result ConsoleMigrationHistory
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
@@ -138,25 +156,43 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 	}
 	result.ConsoleMigrationHeader = users.ConsoleMigrationHeader
 	result.Events = make([]ConsoleMigrationHistoryEvent, 0)
-	db := DB.WithContext(ctx)
-	var settlements []ACUUsageFinalize
-	if err := db.Select("id", "user_id", "token_id", "log_id", "created_at", "actual_model", "provider", "channel", "input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens", "final_quota", "user_charge_cny", "final_user_cost_usd").
-		Where("user_id IN ? AND created_at >= ? AND created_at < ? AND status = ? AND report_idempotency_key NOT LIKE ?", ids, start, end, ACUFinalizeStatusFinalized, consoleMigrationPrefix+"%").
-		Order("id").Limit(ConsoleMigrationMaxEvents + 1).Find(&settlements).Error; err != nil {
+	sourceIDs, err := consoleMigrationSourceUserIDs(ctx, ids)
+	if err != nil {
 		return result, err
 	}
-	if len(settlements) > ConsoleMigrationMaxEvents {
-		return result, ErrConsoleMigrationInvalid
+	emptyPackage, err := common.Marshal(result)
+	if err != nil {
+		return result, err
 	}
+	size := len(emptyPackage)
+	addEvent := func(event ConsoleMigrationHistoryEvent) error {
+		event.UserID = sourceIDs[event.UserID]
+		encoded, err := common.Marshal(event)
+		if err != nil {
+			return err
+		}
+		if len(result.Events) > 0 {
+			size++
+		}
+		size += len(encoded)
+		if size > ConsoleMigrationMaxBytes {
+			return ErrConsoleMigrationInvalid
+		}
+		result.Events = append(result.Events, event)
+		return nil
+	}
+	db := DB.WithContext(ctx)
 	type logIdentity struct {
 		userID, tokenID int
 		requestID       string
 	}
-	settlementsByLog := make(map[logIdentity]*ConsoleMigrationACUFields, len(settlements))
-	requestIDs := make([]string, 0, len(settlements))
-	for _, row := range settlements {
+	settlementsByLog := make(map[logIdentity]*ConsoleMigrationACUFields)
+	var requestIDs []string
+	settlements := db.Select("id", "user_id", "token_id", "log_id", "created_at", "actual_model", "provider", "channel", "input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens", "final_quota", "user_charge_cny", "final_user_cost_usd").
+		Where("user_id IN ? AND created_at >= ? AND created_at < ? AND status = ? AND report_idempotency_key NOT LIKE ?", ids, start, end, ACUFinalizeStatusFinalized, consoleMigrationPrefix+"%").Order("id")
+	if err := scanConsoleMigrationRows(settlements, func(row ACUUsageFinalize) error {
 		if !migrationIdentifier(row.ActualModel, 128) {
-			return result, ErrConsoleMigrationInvalid
+			return ErrConsoleMigrationInvalid
 		}
 		if !migrationIdentifier(row.Provider, 128) {
 			row.Provider = ""
@@ -170,20 +206,15 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 			settlementsByLog[logIdentity{row.UserId, row.TokenId, row.LogId}] = fields
 			requestIDs = append(requestIDs, row.LogId)
 		}
-		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationACU, ID: row.Id, UserID: row.UserId, At: row.CreatedAt,
+		return addEvent(ConsoleMigrationHistoryEvent{Kind: consoleMigrationACU, ID: row.Id, UserID: row.UserId, At: row.CreatedAt,
 			SourceTokenID: row.TokenId, ACU: fields})
+	}); err != nil {
+		return result, err
 	}
 	for offset := 0; offset < len(requestIDs); offset += 200 {
-		var matched []Log
-		if err := LOG_DB.WithContext(ctx).Select("id", "user_id", "token_id", "request_id", "created_at", "use_time", "is_stream", "other").
-			Where("request_id IN ? AND type = ? AND user_id IN ?", requestIDs[offset:min(offset+200, len(requestIDs))], LogTypeConsume, ids).
-			Order("id DESC").Limit(ConsoleMigrationMaxEvents + 1).Find(&matched).Error; err != nil {
-			return result, err
-		}
-		if len(matched) > ConsoleMigrationMaxEvents {
-			return result, ErrConsoleMigrationInvalid
-		}
-		for _, log := range matched {
+		matched := LOG_DB.WithContext(ctx).Select("id", "user_id", "token_id", "request_id", "created_at", "use_time", "is_stream", "other").
+			Where("request_id IN ? AND type = ? AND user_id IN ?", requestIDs[offset:min(offset+200, len(requestIDs))], LogTypeConsume, ids).Order("id DESC")
+		if err := scanConsoleMigrationRows(matched, func(log Log) error {
 			if fields := settlementsByLog[logIdentity{log.UserId, log.TokenId, log.RequestId}]; fields != nil && fields.LogID == 0 {
 				fields.LogID, fields.LogAt, fields.Duration, fields.Stream = log.Id, log.CreatedAt, log.UseTime, log.IsStream
 				metadata := accountOverviewMetadata(log.Other)
@@ -200,29 +231,25 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 					}
 				}
 			}
+			return nil
+		}); err != nil {
+			return result, err
 		}
 	}
 	types := []int{LogTypeTopup, LogTypeConsume, LogTypeError, LogTypeRefund, LogTypeLogin}
-	var logs []Log
-	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Select("id", "user_id", "created_at", "type", "model_name", "quota", "prompt_tokens", "completion_tokens", "use_time", "is_stream", "group", "token_id", "request_id", "other").
-		Where("user_id IN ? AND created_at >= ? AND created_at < ? AND type IN ? AND COALESCE(request_id, '') NOT LIKE ?", ids, start, end, types, consoleMigrationPrefix+"%").
-		Order("id").Limit(ConsoleMigrationMaxEvents + 1).Find(&logs).Error; err != nil {
-		return result, err
-	}
-	if len(logs) > ConsoleMigrationMaxEvents {
-		return result, ErrConsoleMigrationInvalid
-	}
-	for _, row := range logs {
+	logs := LOG_DB.WithContext(ctx).Select("id", "user_id", "created_at", "type", "model_name", "quota", "prompt_tokens", "completion_tokens", "use_time", "is_stream", "group", "token_id", "request_id", "other").
+		Where("user_id IN ? AND created_at >= ? AND created_at < ? AND type IN ? AND COALESCE(request_id, '') NOT LIKE ?", ids, start, end, types, consoleMigrationPrefix+"%").Order("id")
+	if err := scanConsoleMigrationRows(logs, func(row Log) error {
 		var other struct {
 			Pending bool   `json:"acu_pending_finalize"`
 			Status  string `json:"acu_billing_status"`
 		}
 		_ = common.UnmarshalJsonStr(row.Other, &other)
 		if row.Type == LogTypeConsume && (other.Pending || other.Status != "" || settlementsByLog[logIdentity{row.UserId, row.TokenId, row.RequestId}] != nil) {
-			continue
+			return nil
 		}
 		if row.ModelName != "" && !migrationIdentifier(row.ModelName, 128) {
-			return result, ErrConsoleMigrationInvalid
+			return ErrConsoleMigrationInvalid
 		}
 		if !migrationIdentifier(row.Group, 64) {
 			row.Group = ""
@@ -230,57 +257,46 @@ func ExportConsoleMigrationHistory(ctx context.Context, ids []int, start, end in
 		charge, estimate := "", ""
 		if amount, exact := logExactUserChargeCNY(row.Other); exact {
 			if amount.Exponent() < -32 || amount.Exponent() > 10 {
-				return result, ErrConsoleMigrationInvalid
+				return ErrConsoleMigrationInvalid
 			}
 			charge = amount.String()
 			if !migrationLogMoneyPattern.MatchString(charge) {
-				return result, ErrConsoleMigrationInvalid
+				return ErrConsoleMigrationInvalid
 			}
 		} else if row.Type == LogTypeConsume {
 			fx, quotaPerUnit := operation_setting.USDExchangeRate, result.QuotaPerUnit
 			if fx <= 0 || math.IsNaN(fx) || math.IsInf(fx, 0) || quotaPerUnit <= 0 || math.IsNaN(quotaPerUnit) || math.IsInf(quotaPerUnit, 0) {
-				return result, ErrConsoleMigrationInvalid
+				return ErrConsoleMigrationInvalid
 			}
 			estimate = decimal.NewFromInt(int64(row.Quota)).Mul(decimal.NewFromFloat(fx)).Div(decimal.NewFromFloat(quotaPerUnit)).String()
 		}
-		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationLog, ID: row.Id, UserID: row.UserId, At: row.CreatedAt,
+		return addEvent(ConsoleMigrationHistoryEvent{Kind: consoleMigrationLog, ID: row.Id, UserID: row.UserId, At: row.CreatedAt,
 			SourceTokenID: row.TokenId,
 			Log: &ConsoleMigrationLogFields{Type: row.Type, Model: row.ModelName, Input: row.PromptTokens, Output: row.CompletionTokens,
 				Quota: row.Quota, Group: row.Group, Duration: row.UseTime, Stream: row.IsStream, UserChargeCNY: charge, EstimatedChargeCNY: estimate,
 				CanonicalModel: migrationCanonicalModel(accountOverviewMetadata(row.Other))}})
-	}
-	var topups []TopUp
-	if err := db.Select("id", "user_id", "amount", "money", "create_time", "complete_time", "payment_method", "payment_provider").
-		Where("user_id IN ? AND create_time >= ? AND create_time < ? AND status = ? AND trade_no NOT LIKE ?", ids, start, end, common.TopUpStatusSuccess, consoleMigrationPrefix+"%").
-		Order("id").Limit(ConsoleMigrationMaxEvents + 1).Find(&topups).Error; err != nil {
+	}); err != nil {
 		return result, err
 	}
-	for _, row := range topups {
-		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationTopUp, ID: row.Id, UserID: row.UserId, At: row.CreateTime,
+	topups := db.Select("id", "user_id", "amount", "money", "create_time", "complete_time", "payment_method", "payment_provider").
+		Where("user_id IN ? AND create_time >= ? AND create_time < ? AND status = ? AND trade_no NOT LIKE ?", ids, start, end, common.TopUpStatusSuccess, consoleMigrationPrefix+"%").Order("id")
+	if err := scanConsoleMigrationRows(topups, func(row TopUp) error {
+		return addEvent(ConsoleMigrationHistoryEvent{Kind: consoleMigrationTopUp, ID: row.Id, UserID: row.UserId, At: row.CreateTime,
 			Order: &ConsoleMigrationOrderFields{Amount: row.Amount, Money: row.Money, Method: consoleMigrationPaymentLabel(row.PaymentMethod),
 				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime}})
-	}
-	var orders []SubscriptionOrder
-	if err := db.Select("id", "user_id", "money", "create_time", "complete_time", "payment_method", "payment_provider").
-		Where("user_id IN ? AND create_time >= ? AND create_time < ? AND status = ? AND trade_no NOT LIKE ?", ids, start, end, common.TopUpStatusSuccess, consoleMigrationPrefix+"%").
-		Order("id").Limit(ConsoleMigrationMaxEvents + 1).Find(&orders).Error; err != nil {
+	}); err != nil {
 		return result, err
 	}
-	for _, row := range orders {
-		result.Events = append(result.Events, ConsoleMigrationHistoryEvent{Kind: consoleMigrationOrder, ID: row.Id, UserID: row.UserId, At: row.CreateTime,
+	orders := db.Select("id", "user_id", "money", "create_time", "complete_time", "payment_method", "payment_provider").
+		Where("user_id IN ? AND create_time >= ? AND create_time < ? AND status = ? AND trade_no NOT LIKE ?", ids, start, end, common.TopUpStatusSuccess, consoleMigrationPrefix+"%").Order("id")
+	if err := scanConsoleMigrationRows(orders, func(row SubscriptionOrder) error {
+		return addEvent(ConsoleMigrationHistoryEvent{Kind: consoleMigrationOrder, ID: row.Id, UserID: row.UserId, At: row.CreateTime,
 			Order: &ConsoleMigrationOrderFields{Money: row.Money, Method: consoleMigrationPaymentLabel(row.PaymentMethod),
 				Provider: consoleMigrationPaymentLabel(row.PaymentProvider), CompletedAt: row.CompleteTime}})
-	}
-	if len(result.Events) > ConsoleMigrationMaxEvents {
-		return result, ErrConsoleMigrationInvalid
-	}
-	sourceIDs, err := consoleMigrationSourceUserIDs(ctx, ids)
-	if err != nil {
+	}); err != nil {
 		return result, err
 	}
-	for index := range result.Events {
-		event := &result.Events[index]
-		event.UserID = sourceIDs[event.UserID]
+	for _, event := range result.Events {
 		if !event.valid() {
 			return result, ErrConsoleMigrationInvalid
 		}
@@ -378,7 +394,7 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 	if err := validateConsoleMigrationSource(ctx, pkg.ConsoleMigrationHeader); err != nil {
 		return 0, err
 	}
-	if len(pkg.Events) > ConsoleMigrationMaxEvents || pkg.Events == nil {
+	if pkg.Events == nil {
 		return 0, ErrConsoleMigrationInvalid
 	}
 	type historyKey struct {
