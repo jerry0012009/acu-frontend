@@ -4,25 +4,43 @@ import { test } from 'node:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
 import { createInstance } from 'i18next'
-import React from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { I18nextProvider } from 'react-i18next'
 
 import zh from '@/i18n/locales/zh.json'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { ACURetailPricing } from '../acu-retail-pricing'
 
-test('retail pricing keeps the new settlement version visible alongside unchanged historical charges and cost suggestions', async () => {
-  const previousReact = Object.getOwnPropertyDescriptor(globalThis, 'React')
-  Object.defineProperty(globalThis, 'React', {
-    configurable: true,
-    value: React,
-  })
+test('retail pricing preserves settlement and historical charges while restricting PDF export to admins', async () => {
   const i18n = createInstance()
   await i18n.init({ lng: 'zh', resources: { zh } })
-  const client = new QueryClient()
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  })
   const dom = new Window()
+  const globals = {
+    React,
+    window: dom,
+    document: dom.document,
+    HTMLElement: dom.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  }
+  const previousGlobals = Object.entries(globals).map(([key, value]) => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    return [key, previous] as const
+  })
+  const root = createRoot(document.body)
+  const previousUser = useAuthStore.getState().auth.user
   try {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'admin',
+      role: ROLE.SUPER_ADMIN,
+    })
     client.setQueryData(['acu-retail-pricing', 'editor'], {
       active: {
         version: 'retail-settlement-fixture',
@@ -62,13 +80,16 @@ test('retail pricing keeps the new settlement version visible alongside unchange
         },
       ],
     })
-    dom.document.body.innerHTML = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <QueryClientProvider client={client}>
-          <ACURetailPricing />
-        </QueryClientProvider>
-      </I18nextProvider>
+    await act(async () =>
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={client}>
+            <ACURetailPricing />
+          </QueryClientProvider>
+        </I18nextProvider>
+      )
     )
+    assert.match(dom.document.body.textContent ?? '', /导出 PDF/)
     const columns = Array.from(
       dom.document.querySelectorAll('thead th'),
       (header) => header.textContent
@@ -93,10 +114,23 @@ test('retail pricing keeps the new settlement version visible alongside unchange
       dom.document.querySelector('dl')?.textContent ?? '',
       /retail-settlement-fixture/
     )
+
+    await act(async () =>
+      useAuthStore.getState().auth.setUser({
+        id: 2,
+        username: 'user',
+        role: ROLE.USER,
+      })
+    )
+    assert.doesNotMatch(dom.document.body.textContent ?? '', /导出 PDF/)
   } finally {
+    await act(async () => root.unmount())
     client.clear()
     await dom.happyDOM.close()
-    if (previousReact) Object.defineProperty(globalThis, 'React', previousReact)
-    else Reflect.deleteProperty(globalThis, 'React')
+    for (const [key, previous] of previousGlobals) {
+      if (previous) Object.defineProperty(globalThis, key, previous)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+    useAuthStore.getState().auth.setUser(previousUser)
   }
 })

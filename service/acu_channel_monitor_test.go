@@ -61,6 +61,26 @@ func TestGetACUChannelMonitorValidatesAndForwardsViewParameters(t *testing.T) {
 	require.Equal(t, "responses", defaults.URL.Query().Get("protocol"))
 }
 
+func TestGetACURetailPricingReportUsesAdminPricingViewAcrossProtocols(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		assert.Equal(t, http.MethodGet, request.Method)
+		assert.Equal(t, "/internal/admin/channel-monitor", request.URL.Path)
+		assert.Equal(t, "pricing", request.URL.Query().Get("view"))
+		assert.Equal(t, "all", request.URL.Query().Get("protocol"))
+		assert.Equal(t, "Bearer test-token", request.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"profiles":[{"canonicalModel":"sample-model"}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", server.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "test-token")
+
+	result, err := GetACURetailPricingReport(context.Background())
+	require.NoError(t, err)
+	profiles, ok := result["profiles"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, profiles, 1)
+}
+
 func TestGetACUChannelMonitorCachesEachProtocolViewSeparately(t *testing.T) {
 	clearACUChannelMonitorCache()
 

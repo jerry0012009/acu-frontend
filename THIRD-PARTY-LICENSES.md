@@ -12,6 +12,10 @@ Authentication image generation additionally uses `github.com/dchest/captcha` v1
 Copyright (c) 2011-2014 Dmitry Chestnykh <dmitry@codingrobots.com>.
 The MIT license text below applies to this component.
 
+The frontend model pricing PDF export uses `jspdf` v4.2.1 (MIT).
+Copyright (c) 2010–2025 James Hall and (c) 2015–2025 yWorks GmbH.
+The MIT license text below applies to this component.
+
 | Area        | Scope       | Ecosystem | Dependency                                            | Version                              | License                                            |
 |-------------|-------------|-----------|-------------------------------------------------------|--------------------------------------|----------------------------------------------------|
 | backend     | production  | Go        | `github.com/Calcium-Ion/go-epay`                      | `v0.0.4`                             | Proprietary/Internal - owned by project maintainer |
