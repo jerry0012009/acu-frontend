@@ -60,7 +60,7 @@ export type MediaCosts = Record<
 
 type ReportPrices = [string, string, string, string]
 
-type RetailPricingReportRow = {
+export type RetailPricingReportRow = {
   modelId: string
   tier: string
   unit: string
@@ -74,6 +74,8 @@ type RetailPricingReport = {
   generatedAt: string
   rows: RetailPricingReportRow[]
 }
+
+export type RetailPricingReportKind = 'full' | 'customer'
 
 const fields = [
   'inputPricePerMillion',
@@ -187,16 +189,22 @@ export function buildRetailPricingReport(
   const rows: RetailPricingReportRow[] = []
   const exportOrder = [
     ...modelOrder,
-    ...Object.keys(mediaCosts).filter((modelId) => !modelOrder.includes(modelId)),
+    ...Object.keys(mediaCosts).filter(
+      (modelId) => !modelOrder.includes(modelId)
+    ),
   ]
   for (const modelId of exportOrder) {
     const configuredModel = pricesByModel.get(modelId)
     const mediaEntries = mediaCosts[modelId] ?? []
     const fallbackMedia = mediaEntries[0]
-    const model = configuredModel ?? (fallbackMedia ? {
-      model_name: modelId,
-      media_pricing: { unit: fallbackMedia.unit, output_cny: 0 },
-    } : undefined)
+    const model =
+      configuredModel ??
+      (fallbackMedia
+        ? {
+            model_name: modelId,
+            media_pricing: { unit: fallbackMedia.unit, output_cny: 0 },
+          }
+        : undefined)
     if (!model) continue
     if (model.media_pricing) {
       const media = model.media_pricing
@@ -351,7 +359,7 @@ function drawFittedText(
   context.fillText(text, x, y)
 }
 
-export async function createRetailPricingPdf(report: RetailPricingReport) {
+async function createFullRetailPricingPdf(report: RetailPricingReport) {
   const { jsPDF } = await import('jspdf')
   const pdf = new jsPDF({
     orientation: 'landscape',
@@ -541,7 +549,227 @@ export async function createRetailPricingPdf(report: RetailPricingReport) {
   return pdf
 }
 
-export async function downloadRetailPricingPdf(report: RetailPricingReport) {
-  const pdf = await createRetailPricingPdf(report)
-  pdf.save('acu-model-pricing.pdf')
+export function relativeRetailPrices(
+  row: RetailPricingReportRow
+): ReportPrices {
+  return row.retail.map((value, index) => {
+    const retail = Number(value)
+    const reference = Number(row.reference[index])
+    return Number.isFinite(retail) &&
+      Number.isFinite(reference) &&
+      reference > 0
+      ? `×${Number((retail / reference).toPrecision(6))}`
+      : '—'
+  }) as ReportPrices
+}
+
+async function createCustomerRetailPricingPdf(report: RetailPricingReport) {
+  const groups = [
+    {
+      label: 'ACU 用户价格',
+      prices: (row: RetailPricingReportRow) => row.retail,
+    },
+    {
+      label: '官方 API 基准（元）',
+      prices: (row: RetailPricingReportRow) => row.reference,
+    },
+    { label: '相对官方倍率', prices: relativeRetailPrices },
+  ]
+  const displayedColumnCount = groups.length * 4
+  const displayedPriceWidth =
+    (pageWidth - margin * 2 - modelWidth) / displayedColumnCount
+  const { jsPDF } = await import('jspdf')
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'pt',
+    format: [pageWidth, pageHeight],
+    compress: true,
+  })
+  pdf.setProperties({
+    title: 'ACU 模型用户价格',
+    author: 'ACU',
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = pageWidth * 2
+  canvas.height = pageHeight * 2
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('PDF canvas is unavailable')
+  context.scale(2, 2)
+  let y = 0
+  let pageNumber = 0
+  const tierCounts = new Map<string, number>()
+  for (const row of report.rows) {
+    tierCounts.set(row.modelId, (tierCounts.get(row.modelId) ?? 0) + 1)
+  }
+  const modelCount = tierCounts.size
+
+  const startPage = () => {
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, pageWidth, pageHeight)
+    context.fillStyle = '#171717'
+    drawFittedText(context, 'ACU 模型用户价格', margin, 38, 420, 24, true)
+    context.textAlign = 'right'
+    drawFittedText(
+      context,
+      `快照 ${report.generatedAt} · ${modelCount} 个精确 ID`,
+      pageWidth - margin,
+      38,
+      500,
+      12
+    )
+    context.textAlign = 'left'
+    context.fillStyle = '#e8e8e8'
+    context.fillRect(margin, 63, pageWidth - margin * 2, 51)
+    context.fillStyle = '#171717'
+    drawFittedText(
+      context,
+      '精确模型 ID / 规格与计价单位',
+      margin + 8,
+      93,
+      modelWidth - 16,
+      13,
+      true
+    )
+    groups.forEach((group, index) => {
+      const left = margin + modelWidth + index * displayedPriceWidth * 4
+      context.fillStyle = index % 2 === 0 ? '#dfdfdf' : '#e8e8e8'
+      context.fillRect(left, 63, displayedPriceWidth * 4, 51)
+      context.fillStyle = '#171717'
+      drawFittedText(
+        context,
+        group.label,
+        left + 8,
+        82,
+        displayedPriceWidth * 4 - 16,
+        14,
+        true
+      )
+      for (const [field, heading] of [
+        '输入',
+        '输出',
+        '缓存读',
+        '缓存写',
+      ].entries()) {
+        drawFittedText(
+          context,
+          heading,
+          left + field * displayedPriceWidth + 4,
+          104,
+          displayedPriceWidth - 8,
+          11
+        )
+      }
+    })
+    y = 114
+    pageNumber += 1
+  }
+  const finishPage = () => {
+    context.fillStyle = '#525252'
+    drawFittedText(
+      context,
+      '用户价格按当前 ACU 标价。倍率 = ACU 用户价 ÷ 官方 API 基准；无官方基准时显示短横。',
+      margin,
+      pageHeight - 21,
+      1050,
+      11
+    )
+    drawFittedText(
+      context,
+      String(pageNumber),
+      pageWidth - 50,
+      pageHeight - 21,
+      25,
+      12
+    )
+    pdf.addImage(
+      canvas.toDataURL('image/png'),
+      'PNG',
+      0,
+      0,
+      pageWidth,
+      pageHeight
+    )
+  }
+
+  startPage()
+  let previousModel = ''
+  let shade = true
+  for (const row of report.rows) {
+    const showModel = previousModel !== row.modelId
+    const groupHeight = 58 + ((tierCounts.get(row.modelId) ?? 1) - 1) * 42
+    if (showModel && y + groupHeight > pageHeight - 45) {
+      finishPage()
+      pdf.addPage([pageWidth, pageHeight], 'landscape')
+      startPage()
+    }
+    const rowHeight = showModel ? 58 : 42
+    if (showModel) shade = !shade
+    if (shade) {
+      context.fillStyle = '#f7f7f7'
+      context.fillRect(margin, y, pageWidth - margin * 2, rowHeight)
+    }
+    context.fillStyle = '#171717'
+    if (showModel) {
+      drawFittedText(
+        context,
+        row.modelId,
+        margin + 8,
+        y + 22,
+        modelWidth - 16,
+        13,
+        true
+      )
+    }
+    context.fillStyle = '#525252'
+    drawFittedText(
+      context,
+      `${row.tier} · ${row.unit}`,
+      margin + 8,
+      y + (showModel ? 43 : 26),
+      modelWidth - 16,
+      11
+    )
+    context.fillStyle = '#171717'
+    const values = groups.flatMap((group) => group.prices(row))
+    values.forEach((value, field) => {
+      const displayed =
+        field >= 4 &&
+        field < displayedColumnCount - 4 &&
+        value.length > 7 &&
+        Number.isFinite(Number(value))
+          ? String(Number(Number(value).toPrecision(5)))
+          : value
+      drawFittedText(
+        context,
+        displayed,
+        margin + modelWidth + field * displayedPriceWidth + 4,
+        y + (showModel ? 34 : 26),
+        displayedPriceWidth - 8,
+        15,
+        true
+      )
+    })
+    context.strokeStyle = '#e5e5e5'
+    context.beginPath()
+    context.moveTo(margin, y + rowHeight)
+    context.lineTo(pageWidth - margin, y + rowHeight)
+    context.stroke()
+    y += rowHeight
+    previousModel = row.modelId
+  }
+  finishPage()
+  return pdf
+}
+
+export async function downloadRetailPricingPdf(
+  report: RetailPricingReport,
+  kind: RetailPricingReportKind = 'full'
+) {
+  const pdf =
+    kind === 'customer'
+      ? await createCustomerRetailPricingPdf(report)
+      : await createFullRetailPricingPdf(report)
+  pdf.save(
+    kind === 'customer' ? 'acu-model-user-pricing.pdf' : 'acu-model-pricing.pdf'
+  )
 }

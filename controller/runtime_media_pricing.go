@@ -25,7 +25,8 @@ func runtimeMediaPrice(item model.Pricing, usable map[string]string, ratios map[
 	image := slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeImageGeneration)
 	// Grok's video adaptor multiplies its configured rate by duration and resolution.
 	video := slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) &&
-		strings.HasPrefix(item.ModelName, "grok-imagine-video")
+		(strings.HasPrefix(item.ModelName, "grok-imagine-video") ||
+			strings.HasPrefix(item.ModelName, "doubao-seedance-"))
 	if item.Payable != nil || (!image && !video) {
 		return nil
 	}
@@ -80,7 +81,11 @@ func runtimeMediaPrice(item model.Pricing, usable map[string]string, ratios map[
 	if outputCNY == nil {
 		return nil
 	}
-	return &runtimeMediaPricing{Unit: unit, OutputCNY: *outputCNY, Official: officialRuntimeMediaReference(item.ModelName, unit)}
+	official := officialRuntimeMediaReference(item.ModelName, unit)
+	if official == nil && strings.HasPrefix(item.ModelName, "doubao-seedance-") {
+		official = seedanceReference(item.ModelName)
+	}
+	return &runtimeMediaPricing{Unit: unit, OutputCNY: *outputCNY, Official: official}
 }
 
 // Only publish rates from a single linear tier. Conditional/request-dependent

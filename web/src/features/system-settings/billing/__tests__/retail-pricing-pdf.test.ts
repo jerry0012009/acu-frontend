@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import {
   buildRetailPricingReport,
+  relativeRetailPrices,
   type RetailPriceModel,
   type RouterPricingProfile,
 } from '../acu-retail-pricing-pdf'
@@ -81,6 +82,12 @@ test('report keeps exact Runtime retail prices and joins the native preferred an
     [retail.model_name]
   )
   assert.equal(report.generatedAt, timestamp)
+  assert.deepEqual(relativeRetailPrices(report.rows[0]), [
+    '×0.0222552',
+    '×0.0166914',
+    '×0.0445104',
+    '×0.0267062',
+  ])
   assert.deepEqual(report.rows, [
     {
       modelId: retail.model_name,
@@ -260,17 +267,11 @@ test('per-call prices stay separate from token prices and average same-unit chan
 })
 
 test('media channel prices add missing video models to the export', () => {
-  const { rows } = buildRetailPricingReport(
-    [],
-    [],
-    timestamp,
-    [],
-    {
-      'doubao-seedance-2.0': [
-        { unit: 'second', costCny: 0.3, referenceCny: 2.022 },
-      ],
-    }
-  )
+  const { rows } = buildRetailPricingReport([], [], timestamp, [], {
+    'doubao-seedance-2.0': [
+      { unit: 'second', costCny: 0.3, referenceCny: 2.022 },
+    ],
+  })
   assert.deepEqual(rows[0], {
     modelId: 'doubao-seedance-2.0',
     tier: '媒体输出',

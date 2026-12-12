@@ -2380,6 +2380,8 @@
     "Expires at": "到期时间",
     "Expires in": "剩余到期时间",
     "Export": "导出",
+    "Full cost report": "完整成本报告",
+    "Customer price report": "用户价格报告",
     "Expose ratio API": "暴露倍率接口",
     "Exposes the pricing/models catalog in the top navigation.": "在顶部导航中显示定价/模型目录。",
     "Expression": "表达式",

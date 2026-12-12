@@ -2192,6 +2192,8 @@
     "Expires at": "Expires at",
     "Expires in": "Expires in",
     "Export": "Export",
+    "Full cost report": "Full cost report",
+    "Customer price report": "Customer price report",
     "Expose ratio API": "Expose ratio API",
     "Exposes the pricing/models catalog in the top navigation.": "Exposes the pricing/models catalog in the top navigation.",
     "Expression": "Expression",
