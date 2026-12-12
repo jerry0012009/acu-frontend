@@ -22,6 +22,26 @@ export const migrationUsersSchema = z.strictObject({
 export type MigrationUsers = z.infer<typeof migrationUsersSchema>
 export type MigrationUser = MigrationUsers['users'][number]
 
+export type MigrationHistoryTarget = {
+  id: number
+  username: string
+  confirmation: string
+}
+
+export async function getMigrationHistoryTarget(id: number) {
+  const { data } = await api.get<{
+    success: boolean
+    code?: string
+    data: MigrationHistoryTarget
+  }>('/api/log/migration/target', {
+    params: { target_user_id: id },
+    skipErrorHandler: true,
+    skipBusinessError: true,
+  })
+  if (!data.success) throw new Error(data.code)
+  return data.data
+}
+
 type MigrationTarget = {
   source_user_id: number
   target_user_id: number
@@ -83,7 +103,8 @@ export function parseMigrationHistoryRange(
 export async function consoleMigrationRequest<T>(
   kind: 'user' | 'log',
   action: 'export' | 'import',
-  payload: unknown
+  payload: unknown,
+  target?: MigrationHistoryTarget
 ): Promise<T> {
   const response = await api.post<{ success: boolean; data: T; code?: string }>(
     `/api/${kind}/migration/${action}`,
@@ -92,6 +113,10 @@ export async function consoleMigrationRequest<T>(
       skipErrorHandler: true,
       skipBusinessError: true,
       headers: { 'Content-Type': 'application/json' },
+      params: target && {
+        target_user_id: target.id,
+        confirmation: target.confirmation,
+      },
     }
   )
   if (!response.data.success) throw new Error(response.data.code)

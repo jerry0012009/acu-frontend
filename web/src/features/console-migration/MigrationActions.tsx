@@ -13,16 +13,19 @@ import {
 } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
   consoleMigrationRequest,
   downloadMigrationPackage,
+  getMigrationHistoryTarget,
   importMigrationAccounts,
   migrationUsersSchema,
   parseMigrationHistoryRange,
   parseMigrationUserIds,
+  type MigrationHistoryTarget,
   type MigrationUsers,
 } from './api'
 import { UserMappingFields } from './UserMappingFields'
@@ -69,12 +72,33 @@ function MigrationDialog(props: {
     raw: string
   }>()
   const [file, setFile] = useState<File>()
+  const [explicitTarget, setExplicitTarget] = useState(false)
+  const [targetId, setTargetId] = useState('')
+  const [target, setTarget] = useState<MigrationHistoryTarget>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<string>()
   const exporting = props.action === 'export'
   const history = props.kind === 'log'
   const users = accounts?.preview
+
+  async function checkTarget() {
+    setError('')
+    setTarget(undefined)
+    const ids = parseMigrationUserIds(targetId)
+    if (ids.length !== 1 || ids[0] <= 1) {
+      setError('migration_invalid')
+      return
+    }
+    setPending(true)
+    try {
+      setTarget(await getMigrationHistoryTarget(ids[0]))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'migration_failed')
+    } finally {
+      setPending(false)
+    }
+  }
 
   async function loadFile(selected?: File) {
     setError('')
@@ -126,16 +150,17 @@ function MigrationDialog(props: {
         downloadMigrationPackage(props.kind, data)
         props.onClose()
       } else if (history && file) {
-        const imported = await consoleMigrationRequest<{ imported: number }>(
-          'log',
-          'import',
-          file
-        )
+        if (explicitTarget && !target) throw new Error('migration_invalid')
+        const imported = await consoleMigrationRequest<{
+          imported: number
+          skipped: number
+        }>('log', 'import', file, explicitTarget ? target : undefined)
         setResult(
-          t('Imported records: {{count}}', { count: imported.imported })
+          `${t('Imported records: {{count}}', { count: imported.imported })} · ${t('Skipped records: {{count}}', { count: imported.skipped })}`
         )
         void queryClient.invalidateQueries({ queryKey: ['logs'] })
         void queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
+        void queryClient.invalidateQueries({ queryKey: ['users'] })
       } else if (accounts) {
         const targets = accounts.preview.users.map((user) => {
           const mode = String(form.get(`mode-${user.id}`))
@@ -249,6 +274,65 @@ function MigrationDialog(props: {
                 </>
               ) : (
                 <>
+                  {history && (
+                    <Field>
+                      <FieldLabel htmlFor={`${prefix}-history-mode`}>
+                        {t('History import mode')}
+                      </FieldLabel>
+                      <NativeSelect
+                        id={`${prefix}-history-mode`}
+                        value={explicitTarget ? 'target' : 'mapped'}
+                        disabled={pending}
+                        onChange={(event) => {
+                          setExplicitTarget(event.target.value === 'target')
+                          setTarget(undefined)
+                          setError('')
+                        }}
+                      >
+                        <NativeSelectOption value='mapped'>
+                          {t('Use existing account mappings')}
+                        </NativeSelectOption>
+                        <NativeSelectOption value='target'>
+                          {t('Import call history into an existing user')}
+                        </NativeSelectOption>
+                      </NativeSelect>
+                    </Field>
+                  )}
+                  {history && explicitTarget && (
+                    <Field>
+                      <FieldLabel htmlFor={`${prefix}-target-id`}>
+                        {t('Target user ID')}
+                      </FieldLabel>
+                      <div className='flex gap-2'>
+                        <Input
+                          id={`${prefix}-target-id`}
+                          type='number'
+                          min={2}
+                          max={2147483647}
+                          value={targetId}
+                          disabled={pending}
+                          onChange={(event) => {
+                            setTargetId(event.target.value)
+                            setTarget(undefined)
+                            setError('')
+                          }}
+                        />
+                        <Button
+                          type='button'
+                          variant='outline'
+                          disabled={!targetId || pending}
+                          onClick={() => void checkTarget()}
+                        >
+                          {t('Check target user')}
+                        </Button>
+                      </div>
+                      {target && (
+                        <p role='status'>
+                          #{target.id} · {target.username}
+                        </p>
+                      )}
+                    </Field>
+                  )}
                   <Field>
                     <FieldLabel htmlFor={`${prefix}-file`}>
                       {t('Migration file')}
@@ -295,7 +379,11 @@ function MigrationDialog(props: {
               </Button>
               <Button
                 type='submit'
-                disabled={pending || (!exporting && !file && !users)}
+                disabled={
+                  pending ||
+                  (!exporting && !file && !users) ||
+                  (!exporting && explicitTarget && !target)
+                }
               >
                 {exporting ? t('Export') : t('Import')}
               </Button>

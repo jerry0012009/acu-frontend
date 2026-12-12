@@ -259,6 +259,9 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 	sort.Slice(targets, func(left, right int) bool { return targets[left].SourceUserID < targets[right].SourceUserID })
 	result := make([]ConsoleMigrationAccount, 0, len(targets))
 	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Select("id").First(&ConsoleMigrationIdentity{}, 1).Error; err != nil {
+			return err
+		}
 		var pending []ConsoleMigrationUserTarget
 		for _, target := range targets {
 			var mapping ConsoleMigrationAccount
@@ -347,6 +350,9 @@ func ImportConsoleMigrationUsers(ctx context.Context, pkg ConsoleMigrationUsers,
 				if err := tx.Create(&user).Error; err != nil {
 					return err
 				}
+			}
+			if err := checkConsoleMigrationHistoryOwner(tx, pkg.Source, sourceUser.ID, user.Id); err != nil {
+				return err
 			}
 			mapping := ConsoleMigrationAccount{Source: pkg.Source, SourceUserID: sourceUser.ID, TargetUserID: user.Id, Mode: target.Mode, Balance: target.Balance,
 				TargetAccount: migrationAccountFingerprint(user), Snapshot: snapshots[sourceUser.ID]}

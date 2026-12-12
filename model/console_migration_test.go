@@ -95,6 +95,94 @@ func TestConsoleMigrationRejectsCrossAccountPaymentReference(t *testing.T) {
 	require.ErrorIs(t, err, ErrConsoleMigrationInvalid)
 }
 
+func TestConsoleMigrationExplicitTargetPreservesWalletAndHistoryOwnership(t *testing.T) {
+	instance := newMigrationTestInstance(t, true)
+	instance.activate(t)
+	ctx := context.Background()
+	require.NoError(t, DB.Create(&[]User{
+		{Id: 525, Username: "history-target", AffCode: "fixture-target", Role: common.RoleCommonUser, Quota: 250, UsedQuota: 30, RequestCount: 4},
+		{Id: 526, Username: "other-target", AffCode: "fixture-other", Role: common.RoleCommonUser, Quota: 900},
+	}).Error)
+	target, err := GetConsoleMigrationHistoryTarget(ctx, 525)
+	require.NoError(t, err)
+	assert.Equal(t, "history-target", target.Username)
+	other, err := GetConsoleMigrationHistoryTarget(ctx, 526)
+	require.NoError(t, err)
+	history := ConsoleMigrationHistory{ConsoleMigrationHeader{1, strings.Repeat("a", 32), 500000}, []ConsoleMigrationHistoryEvent{
+		{Kind: consoleMigrationACU, ID: 11, UserID: 525, At: 1700000100, SourceTokenID: 8, ACU: &ConsoleMigrationACUFields{Model: "fixture", Quota: 70, UserChargeCNY: "0.01", UserCostUSD: "0.01"}},
+		{Kind: consoleMigrationLog, ID: 12, UserID: 525, At: 1700000101, Log: &ConsoleMigrationLogFields{Type: LogTypeConsume, Model: "fixture", Quota: 20}},
+		{Kind: consoleMigrationLog, ID: 13, UserID: 525, At: 1700000102, Log: &ConsoleMigrationLogFields{Type: LogTypeError, Model: "fixture"}},
+	}}
+	_, err = ImportConsoleMigrationHistory(ctx, history)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	for _, expected := range []int{3, 0} {
+		imported, err := ImportConsoleMigrationHistoryToTarget(ctx, history, target)
+		require.NoError(t, err)
+		assert.Equal(t, expected, imported)
+	}
+	_, err = ImportConsoleMigrationHistoryToTarget(ctx, history, other)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	changed := history
+	changed.Events = append([]ConsoleMigrationHistoryEvent(nil), history.Events...)
+	changed.Events[0].UserID = 527
+	changed.Events = changed.Events[:1]
+	_, err = ImportConsoleMigrationHistoryToTarget(ctx, changed, target)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	changed.Events[0].ID = 14
+	_, err = ImportConsoleMigrationHistoryToTarget(ctx, changed, other)
+	require.NoError(t, err)
+	changed.Events[0].UserID = 525
+	changed.Events[0].ID = 15
+	_, err = ImportConsoleMigrationHistoryToTarget(ctx, changed, other)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+
+	var mappings int64
+	require.NoError(t, DB.Model(&ConsoleMigrationAccount{}).Count(&mappings).Error)
+	assert.Zero(t, mappings)
+	var logs []Log
+	require.NoError(t, LOG_DB.Where("user_id = ?", target.ID).Order("id").Find(&logs).Error)
+	require.Len(t, logs, 3)
+	assert.Zero(t, logs[0].TokenId)
+	assert.Equal(t, LogTypeError, logs[2].Type)
+	var user User
+	require.NoError(t, DB.First(&user, target.ID).Error)
+	assert.Equal(t, 250, user.Quota)
+	assert.Equal(t, 120, user.UsedQuota)
+	assert.Equal(t, 6, user.RequestCount)
+
+	accounts := ConsoleMigrationUsers{history.ConsoleMigrationHeader, []ConsoleMigrationUser{{ID: 525, Enabled: true}}}
+	_, err = ImportConsoleMigrationUsers(ctx, accounts, []ConsoleMigrationUserTarget{{SourceUserID: 525, TargetUserID: 526, Mode: "merge", Balance: "keep"}})
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	_, err = ImportConsoleMigrationUsers(ctx, accounts, []ConsoleMigrationUserTarget{{SourceUserID: 525, TargetUserID: 525, Mode: "merge", Balance: "keep"}})
+	require.NoError(t, err)
+	imported, err := ImportConsoleMigrationHistory(ctx, history)
+	require.NoError(t, err)
+	assert.Zero(t, imported)
+}
+
+func TestConsoleMigrationExplicitTargetRejectsStaleConfirmationAndNonCallHistory(t *testing.T) {
+	instance := newMigrationTestInstance(t, true)
+	instance.activate(t)
+	ctx := context.Background()
+	require.NoError(t, DB.Create(&User{Id: 525, Username: "before-rename", Role: common.RoleCommonUser}).Error)
+	target, err := GetConsoleMigrationHistoryTarget(ctx, 525)
+	require.NoError(t, err)
+	history := ConsoleMigrationHistory{ConsoleMigrationHeader{1, strings.Repeat("a", 32), 500000}, []ConsoleMigrationHistoryEvent{
+		{Kind: consoleMigrationLog, ID: 1, UserID: 14, At: 1700000100, Log: &ConsoleMigrationLogFields{Type: LogTypeError}},
+	}}
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 525).UpdateColumn("username", "after-rename").Error)
+	_, err = ImportConsoleMigrationHistoryToTarget(ctx, history, target)
+	require.ErrorIs(t, err, ErrConsoleMigrationConflict)
+	target, err = GetConsoleMigrationHistoryTarget(ctx, 525)
+	require.NoError(t, err)
+	history.Events[0].Log.Type = LogTypeTopup
+	_, err = ImportConsoleMigrationHistoryToTarget(ctx, history, target)
+	require.ErrorIs(t, err, ErrConsoleMigrationInvalid)
+	var count int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
 func TestConsoleMigrationOrderReplayFillsWiderHistoryWindow(t *testing.T) {
 	ctx := context.Background()
 	source := newMigrationTestInstance(t, true)
