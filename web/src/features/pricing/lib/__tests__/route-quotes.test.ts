@@ -20,14 +20,12 @@ const model: PricingModel = {
   payable: {
     input_cny_per_million: 0.2,
     output_cny_per_million: 0.4,
-    status: 'estimated',
     pricing_policy_version: 'test',
   },
   payable_by_protocol: {
     responses: {
       input_cny_per_million: 0.2,
       output_cny_per_million: 0.4,
-      status: 'estimated',
       pricing_policy_version: 'test',
     },
   },
@@ -41,7 +39,6 @@ const corridor = {
       executionProfileId: 'chat-route',
       payableInputPriceCnyPerMillion: 1.25,
       payableOutputPriceCnyPerMillion: 5,
-      effectiveCostStatus: 'estimated',
       routes: [
         {
           executionProfileId: 'chat-route',
@@ -52,7 +49,6 @@ const corridor = {
           payable: {
             inputCnyPerMillion: 1.25,
             outputCnyPerMillion: 5,
-            status: 'estimated',
           },
         },
       ],

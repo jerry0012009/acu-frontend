@@ -22,7 +22,6 @@ test('Gemini-only models retain Gemini quotes and media prices use their actual 
       gemini: {
         input_cny_per_million: 1,
         output_cny_per_million: 2,
-        status: 'verified',
         pricing_policy_version: 'test',
       },
     }),

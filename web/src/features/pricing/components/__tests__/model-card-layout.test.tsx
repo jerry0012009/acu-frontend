@@ -28,7 +28,6 @@ const model: PricingModel = {
   payable: {
     input_cny_per_million: 5.625,
     output_cny_per_million: 28.125,
-    status: 'estimated',
     pricing_policy_version: 'fixture',
   },
   reference: {
@@ -178,7 +177,6 @@ test('embedding cards, table and details show only an input token price', async 
     group_ratio: { default: 2 },
     payable: {
       input_cny_per_million: 2.5275,
-      status: 'verified',
       pricing_policy_version: '',
     },
   }

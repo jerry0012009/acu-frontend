@@ -322,20 +322,19 @@ func GetACURoutingCatalog(ctx context.Context) (dto.ACURoutingCatalog, error) {
 			continue
 		}
 		models = append(models, dto.ACURoutingCatalogModel{
-			ModelID:            stringValue(value, "modelId"),
-			DisplayName:        stringValue(value, "displayName"),
-			Vendor:             stringValue(value, "vendor"),
-			ModelCategory:      stringValue(value, "modelCategory"),
-			CapabilityTier:     stringValue(value, "capabilityTier"),
-			Protocols:          stringSlice(value["protocols"]),
-			VerificationStatus: stringValue(value, "verificationStatus"),
-			AutoRouteEnabled:   autoRouteEnabled,
-			ToolCallSupport:    boolValue(value, "toolCallSupport"),
-			CurveProfile:       stringValue(value, "curveProfile"),
-			ProfileConfidence:  stringValue(value, "profileConfidence"),
-			Curve:              routingCatalogCurve(value["curve"]),
-			ReferencePricing:   routingCatalogReference(value["referencePricing"]),
-			RoutingCandidates:  routingCatalogCandidates(value["routingCandidates"]),
+			ModelID:           stringValue(value, "modelId"),
+			DisplayName:       stringValue(value, "displayName"),
+			Vendor:            stringValue(value, "vendor"),
+			ModelCategory:     stringValue(value, "modelCategory"),
+			CapabilityTier:    stringValue(value, "capabilityTier"),
+			Protocols:         stringSlice(value["protocols"]),
+			AutoRouteEnabled:  autoRouteEnabled,
+			ToolCallSupport:   boolValue(value, "toolCallSupport"),
+			CurveProfile:      stringValue(value, "curveProfile"),
+			ProfileConfidence: stringValue(value, "profileConfidence"),
+			Curve:             routingCatalogCurve(value["curve"]),
+			ReferencePricing:  routingCatalogReference(value["referencePricing"]),
+			RoutingCandidates: routingCatalogCandidates(value["routingCandidates"]),
 		})
 	}
 	seenModels := make(map[string]bool, len(models))
@@ -365,7 +364,7 @@ func GetACURoutingCatalog(ctx context.Context) (dto.ACURoutingCatalog, error) {
 				category = "decision"
 			}
 		}
-		models = append(models, dto.ACURoutingCatalogModel{ModelID: profile.CanonicalModel, ModelCategory: category, Protocols: protocols, VerificationStatus: "discovered", AutoRouteEnabled: false})
+		models = append(models, dto.ACURoutingCatalogModel{ModelID: profile.CanonicalModel, ModelCategory: category, Protocols: protocols, AutoRouteEnabled: false})
 		seenModels[profile.CanonicalModel] = true
 	}
 	profiles := make([]dto.ACURoutingCatalogProfile, 0, len(monitor.Profiles))

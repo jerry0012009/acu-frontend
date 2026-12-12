@@ -344,7 +344,6 @@ export function ACUModelCurves(props: {
                 )
               : undefined,
             referenceObservedAt: model.reference?.observed_at,
-            status: model.payable?.status,
             displayCost: displayedPricingCost(
               model,
               props.displayMode,
@@ -392,7 +391,6 @@ export function ACUModelCurves(props: {
                       )
                     : undefined,
                   referenceObservedAt: baseModel?.reference?.observed_at,
-                  status: 'estimated',
                   displayCost: costs.displayCost,
                   abilityScore: point.estimatedQuality,
                 },
@@ -706,11 +704,6 @@ export function ACUModelCurves(props: {
                         datum.referenceObservedAt || '-',
                     },
                   ]),
-              {
-                key: t('Price status'),
-                value: (datum: PricingCostDatum) =>
-                  datum.status === 'verified' ? t('Verified') : t('Estimated'),
-              },
             ],
           },
         },

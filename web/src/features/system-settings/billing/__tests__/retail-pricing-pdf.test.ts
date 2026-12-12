@@ -87,8 +87,8 @@ test('report keeps exact Runtime retail prices and joins the native preferred an
       tier: '≤272,000 tokens',
       unit: '元/百万 token',
       retail: ['1.2', '4.5', '0.12', '1.8'],
-      preferred: ['0.01', '—', '—', '0'],
-      average: ['0.015', '—', '—', '—'],
+      preferred: ['0.01', '0.05', '0.0005', '0'],
+      average: ['0.01', '0.05', '0.0005', '0'],
       reference: ['53.92', '269.6', '2.696', '67.4'],
     },
     {
@@ -96,8 +96,8 @@ test('report keeps exact Runtime retail prices and joins the native preferred an
       tier: '>272,000 tokens',
       unit: '元/百万 token',
       retail: ['2.4', '8', '—', '—'],
-      preferred: ['0.02', '—', '—', '—'],
-      average: ['0.035', '—', '—', '—'],
+      preferred: ['0.02', '0.1', '0.001', '0.025'],
+      average: ['0.02', '0.1', '0.001', '0.025'],
       reference: ['53.92', '269.6', '2.696', '67.4'],
     },
   ])
@@ -196,8 +196,88 @@ test('report does not present per-token supplier prices as per-image costs', () 
       cost,
     ]),
     [
-      ['元/张', ['—', '0.125', '—', '—'], ['—', '—', '—', '—']],
-      ['元/百万 token', ['1.5', '3', '—', '—'], ['—', '—', '—', '—']],
+      ['元/张', ['—', '0.125', '—', '—'], ['—', '0.125', '—', '—']],
+      ['元/百万 token', ['1.5', '3', '—', '—'], ['1.5', '3', '—', '—']],
     ]
   )
+})
+
+test('preferred estimate and verified peer contribute equally, excluding cooldown and respecting each threshold', () => {
+  const first = {
+    ...preferred,
+    routingEligibility: 'eligible',
+    supplierPricing: undefined,
+    supplierCostFactor: 0.1,
+  }
+  const second = {
+    ...preferred,
+    preferred: false,
+    routingEligibility: 'eligible',
+    supplierPricing: {
+      currency: 'CNY',
+      tiers: [{ tier: 'standard', prices: { inputPricePerMillion: 2 } }],
+    },
+  }
+  const { rows } = buildRetailPricingReport(
+    [first, second, { ...second, routingEligibility: 'cooldown' }],
+    [retail],
+    timestamp,
+    [retail.model_name]
+  )
+  assert.equal(rows[0].preferred[0], '5.392')
+  assert.equal(rows[0].average[0], '3.696')
+  assert.equal(rows[1].average[0], '3.696')
+})
+
+test('no active leader uses estimated configured prices without treating a disabled route as live', () => {
+  const item = {
+    ...preferred,
+    preferred: false,
+    routingEligibility: 'cooldown',
+  }
+  const { rows } = buildRetailPricingReport([item], [retail], timestamp, [
+    retail.model_name,
+  ])
+  assert.equal(rows[1].preferred[0], '0.02')
+  assert.equal(rows[1].average[0], '0.02')
+})
+
+test('per-call prices stay separate from token prices and average same-unit channels only', () => {
+  const model = {
+    model_name: 'test',
+    media_pricing: { unit: 'call', output_cny: 1 },
+  }
+  const { rows } = buildRetailPricingReport([], [model], timestamp, ['test'], {
+    test: [
+      { unit: 'call', costCny: 0.2 },
+      { unit: 'call', costCny: 0.4 },
+      { unit: 'second', costCny: 9 },
+    ],
+  })
+  assert.equal(rows[0].unit, '元/次')
+  assert.equal(rows[0].preferred[1], '0.2')
+  assert.equal(rows[0].average[1], '0.3')
+})
+
+test('media channel prices add missing video models to the export', () => {
+  const { rows } = buildRetailPricingReport(
+    [],
+    [],
+    timestamp,
+    [],
+    {
+      'doubao-seedance-2.0': [
+        { unit: 'second', costCny: 0.3, referenceCny: 2.022 },
+      ],
+    }
+  )
+  assert.deepEqual(rows[0], {
+    modelId: 'doubao-seedance-2.0',
+    tier: '媒体输出',
+    unit: '元/秒',
+    retail: ['—', '—', '—', '—'],
+    preferred: ['—', '0.3', '—', '—'],
+    average: ['—', '0.3', '—', '—'],
+    reference: ['—', '2.022', '—', '—'],
+  })
 })

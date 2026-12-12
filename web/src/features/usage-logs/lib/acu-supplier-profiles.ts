@@ -17,7 +17,6 @@ export type SupplierProfile = {
   lastError: string | null
   recentSuccessRate: number | null
   weight: number
-  costStatus: string | null
   revision: string
   multiplier: number | null
   creditsPerCny: number | null

@@ -244,7 +244,7 @@ test('admin Current Profiles keeps zero global weight and shows unscored profile
   }
 })
 
-test('Current Profiles labels supplier estimates separately from user charges and preserves small nonzero costs', async () => {
+test('Current Profiles shows supplier cash costs without estimate labels and preserves small nonzero costs', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -261,8 +261,8 @@ test('Current Profiles labels supplier estimates separately from user charges an
       )
     )
     const text = host.textContent ?? ''
-    assert.match(text, /Estimated supplier cash cost/)
-    assert.match(text, /not the user retail price/)
+    assert.match(text, /Supplier cash cost/)
+    assert.doesNotMatch(text, /Estimated supplier cash cost|cost estimate/)
     assert.match(text, /¥0\.00000123/)
     assert.doesNotMatch(text, /¥0\.0000(?:\D|$)/)
   } finally {

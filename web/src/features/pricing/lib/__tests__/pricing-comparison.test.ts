@@ -50,20 +50,17 @@ const model = {
   payable: {
     input_cny_per_million: 2,
     output_cny_per_million: 10,
-    status: 'estimated',
     pricing_policy_version: 'acu-retail-v1',
   },
   payable_by_protocol: {
     responses: {
       input_cny_per_million: 1,
       output_cny_per_million: 5,
-      status: 'estimated',
       pricing_policy_version: 'acu-retail-v1',
     },
     messages: {
       input_cny_per_million: 4,
       output_cny_per_million: 20,
-      status: 'verified',
       pricing_policy_version: 'acu-retail-v1',
     },
   },

@@ -16,10 +16,10 @@ test('Chinese pricing copy explains fixed retail and no Judge surcharge', async 
   assert.match(text, /固定零售价/)
   assert.match(text, /不另收费/)
   assert.match(
-    i18n.t('Estimated supplier cash cost ¥{{cost}} per request', {
+    i18n.t('Supplier cash cost ¥{{cost}} per request', {
       cost: '0.12',
     }),
-    /供应商预计现金成本 ¥0\.12\/次/
+    /供应商现金成本 ¥0\.12\/次/
   )
 })
 

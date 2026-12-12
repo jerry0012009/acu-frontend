@@ -7,7 +7,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { getPricing } from '@/features/pricing/api'
-import { isFixedEmbeddingPrice } from '@/features/pricing/lib/model-helpers'
+import {
+  isFixedEmbeddingPrice,
+  isMediaModel,
+} from '@/features/pricing/lib/model-helpers'
 import { formatACUCNY } from '@/features/pricing/lib/price'
 import { relativePricingMultiplier } from '@/features/pricing/lib/pricing-comparison'
 import { useIsAdmin } from '@/hooks/use-admin'
@@ -23,6 +26,7 @@ import {
 import {
   buildRetailPricingReport,
   downloadRetailPricingPdf,
+  type MediaCosts,
   type RetailPriceModel,
   type RouterPricingProfile,
 } from './acu-retail-pricing-pdf'
@@ -93,17 +97,24 @@ export function ACURetailPricing() {
     mutationFn: async (modelOrder: string[]) => {
       const signal = AbortSignal.timeout(40_000)
       const [router, retail] = await Promise.all([
-        pricingData<{ generatedAt: string; profiles: RouterPricingProfile[] }>(
-          '/api/option/acu-retail-pricing-report',
-          signal
-        ),
+        pricingData<{
+          generatedAt: string
+          profiles: RouterPricingProfile[]
+          mediaCosts?: MediaCosts
+        }>('/api/option/acu-retail-pricing-report', signal),
         pricingData<RetailPriceModel[]>('/api/pricing?view=runtime', signal),
       ])
+      const selectedMediaCosts = Object.fromEntries(
+        Object.entries(router.mediaCosts ?? {}).filter(([modelId]) =>
+          modelOrder.includes(modelId)
+        )
+      )
       const report = buildRetailPricingReport(
         router.profiles,
         retail,
         router.generatedAt,
-        modelOrder
+        modelOrder,
+        selectedMediaCosts
       )
       if (!report.rows.length) throw new Error(t('No models found'))
       await downloadRetailPricingPdf(report)
@@ -198,7 +209,10 @@ export function ACURetailPricing() {
     if (!allModels.has(id)) allModels.set(id, null)
   }
   for (const row of published.values()) {
-    if (isFixedEmbeddingPrice(row) && !allModels.has(row.model_name)) {
+    if (
+      (isFixedEmbeddingPrice(row) || isMediaModel(row)) &&
+      !allModels.has(row.model_name)
+    ) {
       allModels.set(row.model_name, null)
     }
   }

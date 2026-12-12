@@ -69,29 +69,28 @@ func TestOverlayACUPricingUsesDynamicAutoAndCatalogPrices(t *testing.T) {
 			Payable: &acuCatalogPayable{
 				InputCNYPerMillion: 0.06, OutputCNYPerMillion: 0.36,
 				CachedInputCNYPerMillion: &cachePayable, CacheWriteCNYPerMillion: &cacheWritePayable,
-				Status: "estimated", PricingPolicyVersion: "acu-retail-v1",
+				PricingPolicyVersion: "acu-retail-v1",
 			},
 			PayableByProtocol: map[string]*acuCatalogPayable{
 				"responses": {InputCNYPerMillion: 0.06, OutputCNYPerMillion: 0.36,
 					CachedInputCNYPerMillion: &cachePayable, CacheWriteCNYPerMillion: &cacheWritePayable,
-					Status: "estimated", PricingPolicyVersion: "acu-retail-v1"},
+					PricingPolicyVersion: "acu-retail-v1"},
 				"messages": {InputCNYPerMillion: 0.12, OutputCNYPerMillion: 0.72,
-					Status: "verified", PricingPolicyVersion: "acu-retail-v1"},
+					PricingPolicyVersion: "acu-retail-v1"},
 			},
 			Reference: &acuCatalogReference{
 				InputCNYPerMillion: 7.2, OutputCNYPerMillion: 43.2,
 				CachedInputCNYPerMillion: &cacheReference, SourceType: "official",
 				SourceName: "Vendor official pricing", ObservedAt: "2026-08-02", OriginalCurrency: "USD",
 			},
-			EffectiveCostStatus: "estimated",
-			CurveProfile:        "efficient_fast",
-			ProfileConfidence:   "low",
-			Curve:               []acuCurvePoint{{DifficultyScore: 0, EstimatedQuality: 0.9, QualityLower: 0.8, QualityUpper: 1}},
-			Protocol:            "Responses",
-			ToolCall:            true,
-			Reasoning:           true,
-			ActiveInAcuAuto:     true,
-			Status:              "healthy",
+			CurveProfile:      "efficient_fast",
+			ProfileConfidence: "low",
+			Curve:             []acuCurvePoint{{DifficultyScore: 0, EstimatedQuality: 0.9, QualityLower: 0.8, QualityUpper: 1}},
+			Protocol:          "Responses",
+			ToolCall:          true,
+			Reasoning:         true,
+			ActiveInAcuAuto:   true,
+			Status:            "healthy",
 		}},
 	}
 
@@ -117,7 +116,6 @@ func TestOverlayACUPricingUsesDynamicAutoAndCatalogPrices(t *testing.T) {
 	require.Equal(t, "acu-retail-v1", got[1].Payable.PricingPolicyVersion)
 	require.Equal(t, "CNY", got[1].PriceCurrency)
 	require.Equal(t, "estimated_user_payable_price", got[1].PriceSemantics)
-	require.Equal(t, "estimated", got[1].Payable.Status)
 	require.Equal(t, "Vendor official pricing", got[1].Reference.SourceName)
 	require.Len(t, got[1].ACUCurve, 1)
 	require.Equal(t, "Value", got[1].ACURole)
@@ -187,7 +185,6 @@ func TestOverlayACUPricingDoesNotInventMissingCachePrice(t *testing.T) {
 				"responses": {
 					InputCNYPerMillion: 1, OutputCNYPerMillion: 2,
 					CachedInputCNYPerMillion: nil,
-					Status:                   "incomplete",
 				},
 			},
 		}},
@@ -198,7 +195,6 @@ func TestOverlayACUPricingDoesNotInventMissingCachePrice(t *testing.T) {
 	require.Nil(t, got[1].Payable.CachedInputCNYPerMillion)
 	require.Nil(t, got[1].CachedPricePerMillion)
 	require.Nil(t, got[1].CacheRatio)
-	require.Equal(t, "incomplete", got[1].Payable.Status)
 }
 
 func TestACUCurveStatusCountsIncludesEmptyCategories(t *testing.T) {
@@ -212,14 +208,6 @@ func TestACUCurveStatusCountsIncludesEmptyCategories(t *testing.T) {
 	require.Equal(t, 1, counts["active_responses"])
 	require.Equal(t, 0, counts["messages_incompatible"])
 	require.Equal(t, 0, counts["preflight_failed"])
-}
-
-func TestACUCurveCostStatusesRemainVisible(t *testing.T) {
-	statuses := sortedCurveStatuses(&acuPricingCatalog{CurveModelStatuses: []acuCurveModelStatus{{
-		ModelID: "gpt-test", EffectiveCostStatuses: []string{"estimated", "verified"},
-	}}})
-
-	require.Equal(t, []string{"estimated", "verified"}, statuses[0].EffectiveCostStatuses)
 }
 
 func TestACUCurveModelIDSetContainsOnlyCatalogCurves(t *testing.T) {

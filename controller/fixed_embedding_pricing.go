@@ -64,7 +64,7 @@ func setFixedEmbeddingPrice(item *model.Pricing, userGroup string, usableGroups 
 	item.InputPricePerMillion = &baseCredits
 	item.PriceCurrency = "USD"
 	item.PriceSemantics = "fixed_input_token_price"
-	item.Payable = &model.PricingPayable{InputCNYPerMillion: minCNY, Status: "verified"}
+	item.Payable = &model.PricingPayable{InputCNYPerMillion: minCNY}
 	if name == "text-embedding-3-small" {
 		fx := operation_setting.USDExchangeRate
 		item.OfficialReference = &model.PricingReference{
