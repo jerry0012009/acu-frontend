@@ -21,9 +21,10 @@ import {
 } from '../constants'
 import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { UserLabelGroupCell } from './user-label-groups'
 import { UserQuotaCell } from './user-quota-cell'
 
-export function useUsersColumns(): ColumnDef<User>[] {
+export function useUsersColumns(labelGroups?: string[]): ColumnDef<User>[] {
   const { t } = useTranslation()
   return [
     {
@@ -138,6 +139,16 @@ export function useUsersColumns(): ColumnDef<User>[] {
       size: 300,
       minSize: 260,
       meta: { mobileOrder: 40 },
+    },
+    {
+      id: 'label_group',
+      header: t('Label group'),
+      cell: ({ row }) => (
+        <UserLabelGroupCell user={row.original} groups={labelGroups} />
+      ),
+      enableSorting: false,
+      size: 176,
+      meta: { mobileOrder: 25 },
     },
     {
       accessorKey: 'group',

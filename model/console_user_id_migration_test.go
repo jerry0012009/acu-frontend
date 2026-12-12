@@ -62,6 +62,9 @@ func TestConsoleUserIDMovePreservesKeyAndBillingAfterLogRetry(t *testing.T) {
 	}
 	user := User{Id: 9, Role: common.RoleCommonUser, Username: "fixture", AffCode: "fixture", Status: common.UserStatusEnabled, Quota: 1234, UsedQuota: 17, AuthVersion: 1}
 	require.NoError(t, DB.Create(&user).Error)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	require.NoError(t, ChangeUserLabelGroup("", "Pilot"))
+	require.NoError(t, AssignUserLabelGroup(user.Id, common.RoleRootUser, "Pilot"))
 	key := Token{Id: 12, UserId: 9, Name: "fixture-key", Key: "synthetic-original-key", Status: common.TokenStatusEnabled, RemainQuota: 350}
 	require.NoError(t, DB.Create(&key).Error)
 	require.NoError(t, DB.Create(&QuotaData{UserID: 9, Username: user.Username, TokenID: 12, Quota: 17}).Error)
@@ -73,6 +76,10 @@ func TestConsoleUserIDMovePreservesKeyAndBillingAfterLogRetry(t *testing.T) {
 	assert.ErrorIs(t, DB.First(&User{}, 9).Error, gorm.ErrRecordNotFound)
 	var moved User
 	require.NoError(t, DB.First(&moved, 50).Error)
+	labels, err := GetUserLabelGroups()
+	require.NoError(t, err)
+	assert.Equal(t, "Pilot", labels.LabelFor(&moved))
+	assert.Empty(t, labels.LabelFor(&user))
 	assert.Equal(t, 1234, moved.Quota)
 	assert.Equal(t, 17, moved.UsedQuota)
 	assert.EqualValues(t, 2, moved.AuthVersion)
