@@ -2,11 +2,36 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
+
+func GetACURetailPricingReport(ctx context.Context) (map[string]interface{}, error) {
+	response, err := acuRouterAdminRequestWithTimeout(
+		ctx,
+		35*time.Second,
+		http.MethodGet,
+		"/internal/admin/channel-monitor?view=pricing&protocol=all",
+		nil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ACU retail pricing report returned HTTP %d", response.StatusCode)
+	}
+	var result map[string]interface{}
+	if err := common.DecodeJson(response.Body, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
 
 func GetACUPublishedPricing(ctx context.Context) (*http.Response, error) {
 	return acuRouterAdminRequestWithTimeout(ctx, 5*time.Second, http.MethodGet, "/internal/admin/execution-profiles/public-pricing", nil)

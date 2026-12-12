@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Download } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -9,6 +10,7 @@ import { getPricing } from '@/features/pricing/api'
 import { isFixedEmbeddingPrice } from '@/features/pricing/lib/model-helpers'
 import { formatACUCNY } from '@/features/pricing/lib/price'
 import { relativePricingMultiplier } from '@/features/pricing/lib/pricing-comparison'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { api } from '@/lib/api'
 
 import {
@@ -18,6 +20,12 @@ import {
   pricingData,
   useRetailCostReports,
 } from './acu-retail-costs'
+import {
+  buildRetailPricingReport,
+  downloadRetailPricingPdf,
+  type RetailPriceModel,
+  type RouterPricingProfile,
+} from './acu-retail-pricing-pdf'
 import { RetailProfileDetails } from './acu-retail-profile-details'
 
 type ModelPrice = {
@@ -47,6 +55,7 @@ type PricingResponse = {
 
 export function ACURetailPricing() {
   const { t } = useTranslation()
+  const isAdmin = useIsAdmin()
   const client = useQueryClient()
   const [days, setDays] = useState(7)
   const [modelFilter, setModelFilter] = useState('')
@@ -80,6 +89,27 @@ export function ACURetailPricing() {
     (catalog.data?.data ?? []).map((row) => [row.model_name, row])
   )
   const detailQuote = published.get(details ?? '')
+  const exportReport = useMutation({
+    mutationFn: async (modelOrder: string[]) => {
+      const signal = AbortSignal.timeout(40_000)
+      const [router, retail] = await Promise.all([
+        pricingData<{ generatedAt: string; profiles: RouterPricingProfile[] }>(
+          '/api/option/acu-retail-pricing-report',
+          signal
+        ),
+        pricingData<RetailPriceModel[]>('/api/pricing?view=runtime', signal),
+      ])
+      const report = buildRetailPricingReport(
+        router.profiles,
+        retail,
+        router.generatedAt,
+        modelOrder
+      )
+      if (!report.rows.length) throw new Error(t('No models found'))
+      await downloadRetailPricingPdf(report)
+    },
+    retry: false,
+  })
   const rowsByModel = useMemo(
     () =>
       groupByModel([
@@ -172,11 +202,29 @@ export function ACURetailPricing() {
       allModels.set(row.model_name, null)
     }
   }
+  const filter = modelFilter.trim().toLowerCase()
+  const visibleModels = [...allModels].filter(([id]) =>
+    id.toLowerCase().includes(filter)
+  )
   return (
     <section className='min-w-0 space-y-4'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <h2 className='text-lg font-semibold'>{t('ACU Model Multipliers')}</h2>
         <div className='flex flex-wrap items-center gap-2'>
+          {isAdmin && (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={exportReport.isPending || !visibleModels.length}
+              aria-busy={exportReport.isPending}
+              onClick={() => {
+                exportReport.mutate(visibleModels.map(([id]) => id))
+              }}
+            >
+              <Download aria-hidden='true' />
+              {t('Export')} PDF
+            </Button>
+          )}
           <Input
             className='w-52'
             aria-label={t('Filter models')}
@@ -198,6 +246,11 @@ export function ACURetailPricing() {
           </select>
         </div>
       </div>
+      {isAdmin && exportReport.isError && (
+        <p role='alert' className='text-destructive text-sm'>
+          {exportReport.error.message}
+        </p>
+      )}
       <dl className='flex flex-wrap gap-x-8 gap-y-2 text-sm'>
         <div>
           <dt className='text-muted-foreground'>{t('Requests')}</dt>
@@ -345,12 +398,7 @@ export function ACURetailPricing() {
             </tr>
           </thead>
           <tbody>
-            {[...allModels].map(([id, model]) => {
-              if (
-                !id.toLowerCase().includes(modelFilter.trim().toLowerCase())
-              ) {
-                return null
-              }
+            {visibleModels.map(([id, model]) => {
               const rows = rowsByModel.get(id) ?? []
               const quote = published.get(id)
               const embedding = quote && isFixedEmbeddingPrice(quote)

@@ -26,6 +26,15 @@ func GetACURetailPricing(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }
 
+func GetACURetailPricingReport(c *gin.Context) {
+	result, err := service.GetACURetailPricingReport(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
 func GetACURetailProbeCost(c *gin.Context) {
 	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
 	if err != nil {
