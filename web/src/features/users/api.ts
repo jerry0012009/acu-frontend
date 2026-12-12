@@ -174,6 +174,32 @@ export async function getGroups(): Promise<ApiResponse<string[]>> {
   return res.data
 }
 
+export async function getUserLabelGroups(): Promise<string[]> {
+  const { data } = await api.get<ApiResponse<string[]>>(
+    '/api/user/label-groups'
+  )
+  if (!data.success) throw new Error(data.message)
+  return data.data ?? []
+}
+
+export async function saveUserLabelGroup(previous: string, name: string) {
+  const { data } = await api.put<ApiResponse>('/api/user/label-groups', {
+    previous,
+    name,
+  })
+  if (!data.success) throw new Error(data.message)
+}
+
+export async function assignUserLabelGroup(userId: number, name: string) {
+  const { data } = await api.put<ApiResponse>(
+    `/api/user/${userId}/label-group`,
+    {
+      name,
+    }
+  )
+  if (!data.success) throw new Error(data.message)
+}
+
 /**
  * Get the permission catalog (resources, actions, and role baselines).
  * Source of truth lives in the backend authz package.

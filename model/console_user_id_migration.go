@@ -318,6 +318,9 @@ func (operation ConsoleUserIDMigration) MovePrimary(ctx context.Context) error {
 		}
 		movedUser := user
 		movedUser.Id = newID
+		if err := moveUserLabelGroup(tx, &user, newID); err != nil {
+			return err
+		}
 		if err := tx.Model(&ConsoleMigrationAccount{}).Where("target_user_id = ? AND target_account = ?", newID, migrationAccountFingerprint(user)).
 			UpdateColumn("target_account", migrationAccountFingerprint(movedUser)).Error; err != nil {
 			return err

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { MigrationActions } from '@/features/console-migration/MigrationActions'
 import { UserIDMigration } from '@/features/console-migration/UserIDMigration'
 
+import { UserLabelGroupsDialog } from './user-label-groups'
 import { useUsers } from './users-provider'
 
 export function UsersPrimaryButtons() {
@@ -18,6 +19,7 @@ export function UsersPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap gap-2'>
+      <UserLabelGroupsDialog />
       <MigrationActions kind='user' />
       <UserIDMigration onComplete={triggerRefresh} />
       <Button size='sm' onClick={handleCreate}>
