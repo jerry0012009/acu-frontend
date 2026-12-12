@@ -22,7 +22,7 @@ func TestACUChannelMonitorIsUserReadableWhileManagementRemainsRestricted(t *test
 	previousOptions := common.OptionMap
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.ACUGpttesticuHistory{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.ACUGpttesticuHistory{}, &model.Channel{}))
 	model.DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	common.RedisEnabled = false

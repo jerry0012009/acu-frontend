@@ -16,7 +16,6 @@ const profile: SupplierProfile = {
   lastError: null,
   recentSuccessRate: null,
   weight: 100,
-  costStatus: 'estimated',
   revision: 'test',
   multiplier: 0.5,
   creditsPerCny: 1,

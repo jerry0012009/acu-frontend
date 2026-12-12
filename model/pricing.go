@@ -57,7 +57,6 @@ type Pricing struct {
 	PricingDescription              string                     `json:"pricing_description,omitempty"`
 	PriceCurrency                   string                     `json:"price_currency,omitempty"`
 	PriceSemantics                  string                     `json:"price_semantics,omitempty"`
-	ACUEffectiveCostStatus          string                     `json:"acu_effective_cost_status,omitempty"`
 	ACUCurveProfile                 string                     `json:"acu_curve_profile,omitempty"`
 	ACUProfileConfidence            string                     `json:"acu_profile_confidence,omitempty"`
 	ACUCurve                        []ACUPricingCurvePoint     `json:"acu_curve,omitempty"`
@@ -72,7 +71,6 @@ type PricingPayable struct {
 	OutputCNYPerMillion      *float64                  `json:"output_cny_per_million,omitempty"`
 	CachedInputCNYPerMillion *float64                  `json:"cached_input_cny_per_million,omitempty"`
 	CacheWriteCNYPerMillion  *float64                  `json:"cache_write_cny_per_million,omitempty"`
-	Status                   string                    `json:"status"`
 	PricingPolicyVersion     string                    `json:"pricing_policy_version"`
 }
 

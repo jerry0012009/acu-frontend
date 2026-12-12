@@ -32,6 +32,14 @@ func GetACURetailPricingReport(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	var channels []model.Channel
+	err = model.DB.WithContext(c.Request.Context()).Select("id", "name", "models", "base_url", "priority").
+		Where("status = ?", common.ChannelStatusEnabled).Order("priority DESC, id ASC").Find(&channels).Error
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	result["mediaCosts"] = reportMediaCosts(channels)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }
 

@@ -135,11 +135,6 @@ function ACUPricingTooltip(props: {
                   1M Tokens
                 </p>
               )}
-              {props.payable.status === 'estimated' && (
-                <p>
-                  {t('Price status')}: {t('Estimated')}
-                </p>
-              )}
               {props.payable.context_tiers && (
                 <div className='border-background/20 mt-2 border-t pt-2'>
                   <p>

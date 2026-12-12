@@ -621,7 +621,6 @@ export function ACUExecutionProfileManager() {
                           currency: 'USD_CREDIT' as const,
                           source: '',
                           observedAt: '',
-                          status: 'estimated' as const,
                         }
                         update('billingPrice', {
                           ...current,
@@ -648,7 +647,6 @@ export function ACUExecutionProfileManager() {
                             currency: 'USD_CREDIT',
                             source: '',
                             observedAt: new Date().toISOString(),
-                            status: 'estimated',
                           })
                         : undefined
                     )

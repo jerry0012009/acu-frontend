@@ -305,7 +305,6 @@ export type ACUChannelMonitorProfile = {
   effectivePriceMultiplier: number | null
   supplierCostFactor?: number | null
   priceVersion?: string | null
-  effectiveCostStatus: string
   routingEnabled: boolean
   explicitRoutingEligible?: boolean
   explicitRoutingEligibility?: string
@@ -391,11 +390,6 @@ export type ACUModelPoolEntry = {
   modelCategory: 'text_agent' | 'image' | 'audio' | 'realtime' | 'unsupported'
   capabilityTier: 'LUNA' | 'TERRA' | 'SOL' | 'FRONTIER'
   protocols: string[]
-  verificationStatus:
-    | 'discovered'
-    | 'verified_provisional'
-    | 'verified'
-    | 'rejected'
   activeProfileCount: number
   healthyProfileCount: number
   independentProviderCount: number
@@ -436,11 +430,6 @@ export type ACURoutingCatalog = {
     modelCategory: 'text_agent'
     capabilityTier: 'LUNA' | 'TERRA' | 'SOL' | 'FRONTIER'
     protocols: string[]
-    verificationStatus:
-      | 'discovered'
-      | 'verified_provisional'
-      | 'verified'
-      | 'rejected'
     autoRouteEnabled: boolean
     routingCandidates: Array<{
       candidateId: string
@@ -628,7 +617,6 @@ export type ACUExecutionProfile = {
   economicsProviderId?: string
   observedBillingMultiplier?: number
   routingWeight?: number
-  effectiveCostStatus?: 'verified' | 'estimated' | 'missing'
   billingPrice?: {
     inputPricePerMillion: number
     outputPricePerMillion: number
@@ -637,7 +625,6 @@ export type ACUExecutionProfile = {
     currency: 'USD_CREDIT'
     source: string
     observedAt: string
-    status: 'verified' | 'estimated'
   }
   contextWindow?: number
   canonicalAdvertisedContextWindow?: number
@@ -654,7 +641,6 @@ export type ACUExecutionProfilesResponse = {
     creditsReceivedUsd: number | null
     creditsPerCny: number | null
     observedBillingMultiplier: number
-    effectiveCostStatus?: string
   }>
   retailMarkupMultiplier?: number
   profiles: ACUExecutionProfile[]

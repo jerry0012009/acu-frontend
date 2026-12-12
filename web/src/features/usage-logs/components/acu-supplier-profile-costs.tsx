@@ -360,11 +360,6 @@ export function ACUSupplierProfileCosts(props: {
                     </td>
                     <td className='tabular-nums'>
                       {ratio(profile.officialMultiplier)}
-                      {profile.costStatus === 'estimated' && (
-                        <div className='text-muted-foreground text-xs'>
-                          {t('Estimated')}
-                        </div>
-                      )}
                     </td>
                     <td>
                       <div className='flex items-center gap-3'>
@@ -413,8 +408,8 @@ export function ACUSupplierProfileCosts(props: {
                           <Play />
                         </Button>
                         <Button
-                          size='icon-sm'
-                          variant='ghost'
+                          size='sm'
+                          variant='outline'
                           disabled={
                             save.isPending ||
                             routing.isPending ||
@@ -434,6 +429,7 @@ export function ACUSupplierProfileCosts(props: {
                           }}
                         >
                           <Pencil />
+                          {t('Edit Profile costs')}
                         </Button>
                       </div>
                     </td>

@@ -96,7 +96,6 @@ export function ACUSupplierEconomics() {
         out.comparableRevenue + (hasCost(row) ? Number(row.revenue) : 0),
       comparableRows: out.comparableRows + Number(hasCost(row)),
       partial: out.partial || !hasCost(row) || Number(row.unknown) > 0,
-      estimated: out.estimated || row.estimatedCost !== undefined,
     }),
     {
       revenue: 0,
@@ -104,7 +103,6 @@ export function ACUSupplierEconomics() {
       comparableRevenue: 0,
       comparableRows: 0,
       partial: false,
-      estimated: false,
     }
   )
 
@@ -153,10 +151,10 @@ export function ACUSupplierEconomics() {
                 <th scope='col'>{t('Model')}</th>
                 <th scope='col'>{t('Calls')}</th>
                 <th scope='col'>{t('Revenue')}</th>
-                <th scope='col'>{t('Cost including estimates')}</th>
+                <th scope='col'>{t('cost')}</th>
                 <th scope='col'>{t('Included Judge cost')}</th>
-                <th scope='col'>{t('Margin including estimates')}</th>
-                <th scope='col'>{t('Unverified costs')}</th>
+                <th scope='col'>{t('Recorded margin')}</th>
+                <th scope='col'>{t('Unknown')}</th>
               </tr>
             </thead>
             <tbody className='divide-y'>
@@ -168,28 +166,27 @@ export function ACUSupplierEconomics() {
                   <td>{money.format(Number(row.revenue))}</td>
                   <td>
                     {hasCost(row) ? money.format(periodCost(row)) : '—'}
-                    {row.estimatedCost !== undefined &&
-                      row.mediaFactor !== undefined && (
-                        <div className='text-muted-foreground flex items-center gap-1 text-xs'>
-                          {t('Estimate')} · {row.mediaFactor}×
-                          <Button
-                            size='icon'
-                            variant='ghost'
-                            className='size-7'
-                            aria-label={`${t('Media cost factor')}: ${row.model}`}
-                            title={t('Media cost factor')}
-                            onClick={() => {
-                              mutation.reset()
-                              setEdit({
-                                model: row.model,
-                                factor: row.mediaFactor ?? '1',
-                              })
-                            }}
-                          >
-                            <Pencil />
-                          </Button>
-                        </div>
-                      )}
+                    {row.mediaFactor !== undefined && (
+                      <div className='text-muted-foreground flex items-center gap-1 text-xs'>
+                        {row.mediaFactor}×
+                        <Button
+                          size='icon'
+                          variant='ghost'
+                          className='size-7'
+                          aria-label={`${t('Media cost factor')}: ${row.model}`}
+                          title={t('Media cost factor')}
+                          onClick={() => {
+                            mutation.reset()
+                            setEdit({
+                              model: row.model,
+                              factor: row.mediaFactor ?? '1',
+                            })
+                          }}
+                        >
+                          <Pencil />
+                        </Button>
+                      </div>
+                    )}
                   </td>
                   <td>
                     {Number(row.judge) > 0
@@ -201,11 +198,7 @@ export function ACUSupplierEconomics() {
                       ? '—'
                       : money.format(Number(row.revenue) - periodCost(row))}
                   </td>
-                  <td>
-                    {row.estimatedCost !== undefined
-                      ? t('Estimate')
-                      : row.unknown}
-                  </td>
+                  <td>{row.unknown}</td>
                 </tr>
               ))}
             </tbody>
@@ -222,10 +215,7 @@ export function ACUSupplierEconomics() {
                     ? money.format(totals.comparableRevenue - totals.cost)
                     : '—'}
                 </td>
-                <td>
-                  {totals.partial && t('Partial coverage')}
-                  {!totals.partial && totals.estimated && t('Estimate')}
-                </td>
+                <td>{totals.partial && t('Partial coverage')}</td>
               </tr>
             </tfoot>
           </table>

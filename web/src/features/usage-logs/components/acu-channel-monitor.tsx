@@ -986,7 +986,7 @@ export function ACUChannelMonitor(
     recommended: t('Availability first (recommended)'),
     routing_rank: t('Model-local routing rank'),
     usage: t('Usage high to low'),
-    cost: t('Estimated cost low to high'),
+    cost: t('Cost low to high'),
     reliability: t('Reliability high to low'),
     speed: t('Response speed fast to slow'),
     recent_issue: t('Most recent issue'),
@@ -1209,9 +1209,7 @@ export function ACUChannelMonitor(
                   )}
                   <option value='usage'>{t('Usage high to low')}</option>
                   {isAdmin && (
-                    <option value='cost'>
-                      {t('Estimated cost low to high')}
-                    </option>
+                    <option value='cost'>{t('Cost low to high')}</option>
                   )}
                   <option value='reliability'>
                     {t('Reliability high to low')}
@@ -2563,7 +2561,6 @@ function ModelPoolTable({ rows }: { rows: ACUModelPoolEntry[] }) {
               'Model',
               'Vendor / Tier',
               'Protocol',
-              'Verification',
               'Profiles',
               'Providers',
               'Best / Backup Channel',
@@ -2613,9 +2610,6 @@ function ModelPoolTable({ rows }: { rows: ACUModelPoolEntry[] }) {
                 {model.protocols
                   .map((value) => protocolLabel(value, t))
                   .join(', ')}
-              </td>
-              <td className='px-3 py-2.5'>
-                {monitorStateLabel(model.verificationStatus, t)}
               </td>
               <td className='px-3 py-2.5'>
                 {model.activeProfileCount} active / {model.healthyProfileCount}{' '}
@@ -2694,7 +2688,7 @@ export function MonitorTable(props: {
               'Current status',
               ...(props.canPause ? ['Global weight / Routing score'] : []),
               'Production usage',
-              ...(props.canPause ? ['Estimated supplier cash cost'] : []),
+              ...(props.canPause ? ['Supplier cash cost'] : []),
               'Response speed',
               'Latest verification',
               ...(props.canPause ? ['Actions'] : []),
@@ -2844,19 +2838,14 @@ export function MonitorTable(props: {
                 <td className='px-3 py-2'>
                   {profile.profileCost == null ? (
                     <span className='text-muted-foreground'>
-                      {t('Price pending verification')}
+                      {t('Cost unavailable')}
                     </span>
                   ) : (
                     <div className='font-medium'>
-                      {t('Estimated supplier cash cost ¥{{cost}} per request', {
+                      {t('Supplier cash cost ¥{{cost}} per request', {
                         cost:
                           formatListDecimal(profile.profileCost) ?? t('n/a'),
                       })}
-                      <p className='text-muted-foreground mt-1 font-normal'>
-                        {t(
-                          'Supplier cash cost estimate, not the user retail price.'
-                        )}
-                      </p>
                     </div>
                   )}
                 </td>

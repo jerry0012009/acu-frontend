@@ -21,7 +21,7 @@ func PublicACUPricingCorridor(result map[string]interface{}) error {
 			"modelId", "candidateId", "payableInputPriceCnyPerMillion",
 			"payableOutputPriceCnyPerMillion", "payableCachedInputPriceCnyPerMillion",
 			"payableCacheWritePriceCnyPerMillion", "payableContextTiers",
-			"effectiveCostStatus", "billingContextTokens", "billingContextTier",
+			"billingContextTokens", "billingContextTier",
 			"modelMultiplier", "priceVersion",
 			"retailReference", "currentlyEligible",
 		} {

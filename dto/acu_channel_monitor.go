@@ -83,20 +83,19 @@ type ACURoutingCatalog struct {
 }
 
 type ACURoutingCatalogModel struct {
-	ModelID            string                        `json:"modelId"`
-	DisplayName        string                        `json:"displayName"`
-	Vendor             string                        `json:"vendor"`
-	ModelCategory      string                        `json:"modelCategory"`
-	CapabilityTier     string                        `json:"capabilityTier"`
-	Protocols          []string                      `json:"protocols"`
-	VerificationStatus string                        `json:"verificationStatus"`
-	AutoRouteEnabled   bool                          `json:"autoRouteEnabled"`
-	ToolCallSupport    bool                          `json:"toolCallSupport"`
-	CurveProfile       string                        `json:"curveProfile"`
-	ProfileConfidence  string                        `json:"profileConfidence"`
-	Curve              []ACURoutingCatalogCurvePoint `json:"curve"`
-	ReferencePricing   *ACURoutingCatalogReference   `json:"referencePricing"`
-	RoutingCandidates  []ACURoutingCatalogCandidate  `json:"routingCandidates"`
+	ModelID           string                        `json:"modelId"`
+	DisplayName       string                        `json:"displayName"`
+	Vendor            string                        `json:"vendor"`
+	ModelCategory     string                        `json:"modelCategory"`
+	CapabilityTier    string                        `json:"capabilityTier"`
+	Protocols         []string                      `json:"protocols"`
+	AutoRouteEnabled  bool                          `json:"autoRouteEnabled"`
+	ToolCallSupport   bool                          `json:"toolCallSupport"`
+	CurveProfile      string                        `json:"curveProfile"`
+	ProfileConfidence string                        `json:"profileConfidence"`
+	Curve             []ACURoutingCatalogCurvePoint `json:"curve"`
+	ReferencePricing  *ACURoutingCatalogReference   `json:"referencePricing"`
+	RoutingCandidates []ACURoutingCatalogCandidate  `json:"routingCandidates"`
 }
 
 type ACURoutingCatalogCurvePoint struct {
@@ -164,7 +163,6 @@ type ACUChannelMonitorProfile struct {
 	EffectivePriceMultiplier        *float64                 `json:"effectivePriceMultiplier"`
 	SupplierCostFactor              *float64                 `json:"supplierCostFactor"`
 	PriceVersion                    string                   `json:"priceVersion,omitempty"`
-	EffectiveCostStatus             string                   `json:"effectiveCostStatus"`
 	Enabled                         bool                     `json:"enabled"`
 	AdministratorAllowed            bool                     `json:"administratorAllowed"`
 	AutoRouteEnabled                bool                     `json:"autoRouteEnabled"`

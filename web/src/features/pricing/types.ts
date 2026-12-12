@@ -76,8 +76,7 @@ export type PricingModel = {
   pricing_label?: string
   pricing_description?: string
   price_currency?: 'CNY' | 'USD'
-  price_semantics?: 'estimated_user_cash_cost' | string
-  acu_effective_cost_status?: 'verified' | 'estimated'
+  price_semantics?: string
   acu_curve_profile?: string
   acu_profile_confidence?: string
   acu_curve?: ACUCurvePoint[]
@@ -109,7 +108,6 @@ export type PricingPayable = {
   output_cny_per_million?: number
   cached_input_cny_per_million?: number
   cache_write_cny_per_million?: number
-  status: 'verified' | 'estimated'
   pricing_policy_version: string
 }
 
@@ -128,7 +126,6 @@ export type ACURoutePayable = {
   cachedInputCnyPerMillion?: number
   cacheWriteCnyPerMillion?: number
   contextTiers?: ContextTierPrices
-  status: 'verified' | 'estimated'
   pricingPolicyVersion: string
 }
 
@@ -139,7 +136,6 @@ export type ACURoutingPrice = {
   payableCachedInputPriceCnyPerMillion?: number
   payableCacheWritePriceCnyPerMillion?: number
   payableContextTiers?: ContextTierPrices
-  effectiveCostStatus: 'verified' | 'estimated'
   routes: Array<{
     executionProfileId: string
     displayName: string
@@ -220,7 +216,6 @@ export type PricingData = {
     modelId: string
     statuses: string[]
     healthyChannelCount: number
-    effectiveCostStatuses: Array<'estimated' | 'verified'>
     temporarilyUnavailableReason?: string | null
   }>
   acu_curve_status_counts?: Record<string, number>

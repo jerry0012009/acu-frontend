@@ -175,7 +175,6 @@ test('calculates payable versus reference multipliers without hardcoded economic
       input_cny_per_million: 0.75,
       cached_input_cny_per_million: 0.075,
       output_cny_per_million: 4.5,
-      status: 'verified',
       pricing_policy_version: 'pricing-v1',
     },
     reference: {

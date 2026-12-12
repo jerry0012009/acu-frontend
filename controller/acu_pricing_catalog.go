@@ -34,7 +34,6 @@ type acuCatalogPayable struct {
 	OutputCNYPerMillion      float64                   `json:"outputCnyPerMillion"`
 	CachedInputCNYPerMillion *float64                  `json:"cachedInputCnyPerMillion"`
 	CacheWriteCNYPerMillion  *float64                  `json:"cacheWriteCnyPerMillion"`
-	Status                   string                    `json:"status"`
 	PricingPolicyVersion     string                    `json:"pricingPolicyVersion"`
 }
 
@@ -48,9 +47,9 @@ func (price *acuCatalogPayable) public() *model.PricingPayable {
 		PriceVersion:          price.PriceVersion,
 		ContextTiers:          price.ContextTiers,
 		InputCNYPerMillion:    price.InputCNYPerMillion, OutputCNYPerMillion: &price.OutputCNYPerMillion,
-		CachedInputCNYPerMillion: price.CachedInputCNYPerMillion, Status: price.Status,
-		CacheWriteCNYPerMillion: price.CacheWriteCNYPerMillion,
-		PricingPolicyVersion:    price.PricingPolicyVersion,
+		CachedInputCNYPerMillion: price.CachedInputCNYPerMillion,
+		CacheWriteCNYPerMillion:  price.CacheWriteCNYPerMillion,
+		PricingPolicyVersion:     price.PricingPolicyVersion,
 	}
 }
 
@@ -97,7 +96,6 @@ type acuPricingResponse struct {
 	OfficialReference                      *acuCatalogReference          `json:"officialReference"`
 	CostCurrency                           string                        `json:"costCurrency"`
 	CostSemantics                          string                        `json:"costSemantics"`
-	EffectiveCostStatus                    string                        `json:"effectiveCostStatus"`
 	CurveProfile                           string                        `json:"curveProfile"`
 	ProfileConfidence                      string                        `json:"profileConfidence"`
 	Curve                                  []acuCurvePoint               `json:"curve"`
@@ -107,7 +105,6 @@ type acuPricingResponse struct {
 	ActiveInAcuAuto                        bool                          `json:"activeInAcuAuto"`
 	Status                                 string                        `json:"status"`
 	HealthyChannelCount                    int                           `json:"healthyChannelCount"`
-	EffectiveCostStatuses                  []string                      `json:"effectiveCostStatuses"`
 	CurrentlyEligible                      bool                          `json:"currentlyEligible"`
 	TemporarilyUnavailableReason           *string                       `json:"temporarilyUnavailableReason"`
 }
@@ -118,7 +115,6 @@ type acuCurveModelStatus struct {
 	ModelID                      string   `json:"modelId"`
 	Statuses                     []string `json:"statuses"`
 	HealthyChannelCount          int      `json:"healthyChannelCount"`
-	EffectiveCostStatuses        []string `json:"effectiveCostStatuses"`
 	TemporarilyUnavailableReason *string  `json:"temporarilyUnavailableReason"`
 }
 
@@ -303,7 +299,6 @@ func overlayACUPricing(catalog *acuPricingCatalog, current []model.Pricing) []mo
 		item.OfficialReference = source.OfficialReference.public()
 		item.PriceCurrency = source.CostCurrency
 		item.PriceSemantics = source.CostSemantics
-		item.ACUEffectiveCostStatus = source.EffectiveCostStatus
 		item.ACUCurveProfile = source.CurveProfile
 		item.ACUProfileConfidence = source.ProfileConfidence
 		item.ACUCurve = source.Curve

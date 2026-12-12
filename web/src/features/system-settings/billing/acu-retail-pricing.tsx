@@ -1,13 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download } from 'lucide-react'
+import { ChevronDown, Download } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { getPricing } from '@/features/pricing/api'
-import { isFixedEmbeddingPrice } from '@/features/pricing/lib/model-helpers'
+import {
+  isFixedEmbeddingPrice,
+  isMediaModel,
+} from '@/features/pricing/lib/model-helpers'
 import { formatACUCNY } from '@/features/pricing/lib/price'
 import { relativePricingMultiplier } from '@/features/pricing/lib/pricing-comparison'
 import { useIsAdmin } from '@/hooks/use-admin'
@@ -23,7 +32,9 @@ import {
 import {
   buildRetailPricingReport,
   downloadRetailPricingPdf,
+  type MediaCosts,
   type RetailPriceModel,
+  type RetailPricingReportKind,
   type RouterPricingProfile,
 } from './acu-retail-pricing-pdf'
 import { RetailProfileDetails } from './acu-retail-profile-details'
@@ -90,23 +101,33 @@ export function ACURetailPricing() {
   )
   const detailQuote = published.get(details ?? '')
   const exportReport = useMutation({
-    mutationFn: async (modelOrder: string[]) => {
+    mutationFn: async (request: {
+      modelOrder: string[]
+      kind: RetailPricingReportKind
+    }) => {
       const signal = AbortSignal.timeout(40_000)
       const [router, retail] = await Promise.all([
-        pricingData<{ generatedAt: string; profiles: RouterPricingProfile[] }>(
-          '/api/option/acu-retail-pricing-report',
-          signal
-        ),
+        pricingData<{
+          generatedAt: string
+          profiles: RouterPricingProfile[]
+          mediaCosts?: MediaCosts
+        }>('/api/option/acu-retail-pricing-report', signal),
         pricingData<RetailPriceModel[]>('/api/pricing?view=runtime', signal),
       ])
+      const selectedMediaCosts = Object.fromEntries(
+        Object.entries(router.mediaCosts ?? {}).filter(([modelId]) =>
+          request.modelOrder.includes(modelId)
+        )
+      )
       const report = buildRetailPricingReport(
         router.profiles,
         retail,
         router.generatedAt,
-        modelOrder
+        request.modelOrder,
+        selectedMediaCosts
       )
       if (!report.rows.length) throw new Error(t('No models found'))
-      await downloadRetailPricingPdf(report)
+      await downloadRetailPricingPdf(report, request.kind)
     },
     retry: false,
   })
@@ -198,7 +219,10 @@ export function ACURetailPricing() {
     if (!allModels.has(id)) allModels.set(id, null)
   }
   for (const row of published.values()) {
-    if (isFixedEmbeddingPrice(row) && !allModels.has(row.model_name)) {
+    if (
+      (isFixedEmbeddingPrice(row) || isMediaModel(row)) &&
+      !allModels.has(row.model_name)
+    ) {
       allModels.set(row.model_name, null)
     }
   }
@@ -212,18 +236,46 @@ export function ACURetailPricing() {
         <h2 className='text-lg font-semibold'>{t('ACU Model Multipliers')}</h2>
         <div className='flex flex-wrap items-center gap-2'>
           {isAdmin && (
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={exportReport.isPending || !visibleModels.length}
-              aria-busy={exportReport.isPending}
-              onClick={() => {
-                exportReport.mutate(visibleModels.map(([id]) => id))
-              }}
-            >
-              <Download aria-hidden='true' />
-              {t('Export')} PDF
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={exportReport.isPending || !visibleModels.length}
+                    aria-busy={exportReport.isPending}
+                  />
+                }
+              >
+                <Download aria-hidden='true' />
+                {t('Export')} PDF
+                <ChevronDown aria-hidden='true' />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end' className='w-64'>
+                <DropdownMenuItem
+                  disabled={exportReport.isPending}
+                  onClick={() =>
+                    exportReport.mutate({
+                      modelOrder: visibleModels.map(([id]) => id),
+                      kind: 'full',
+                    })
+                  }
+                >
+                  {t('Full cost report')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={exportReport.isPending}
+                  onClick={() =>
+                    exportReport.mutate({
+                      modelOrder: visibleModels.map(([id]) => id),
+                      kind: 'customer',
+                    })
+                  }
+                >
+                  {t('Customer price report')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           <Input
             className='w-52'

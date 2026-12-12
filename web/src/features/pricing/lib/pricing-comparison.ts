@@ -65,7 +65,6 @@ export function applyPricingPreview(
         cached_input_cny_per_million: route.payable.cachedInputCnyPerMillion,
         cache_write_cny_per_million: route.payable.cacheWriteCnyPerMillion,
         context_tiers: route.payable.contextTiers,
-        status: route.payable.status,
         pricing_policy_version: route.payable.pricingPolicyVersion,
         model_multiplier: route.payable.modelMultiplier,
         retail_model_multiplier: route.payable.retailModelMultiplier,
@@ -210,7 +209,6 @@ export type PricingCostDatum = {
   referenceOutput?: number
   referenceSource?: string
   referenceObservedAt?: string
-  status?: 'verified' | 'estimated'
   displayCost: number
   abilityScore: number
 }
