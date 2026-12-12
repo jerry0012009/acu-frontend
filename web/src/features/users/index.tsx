@@ -1,6 +1,14 @@
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { TableId } from '@/components/table-id'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 
 import { UsersDeleteDialog } from './components/users-delete-dialog'
 import { UsersMutateDrawer } from './components/users-mutate-drawer'
@@ -30,6 +38,20 @@ function UsersContent() {
         currentRow={open === 'update' ? currentRow || undefined : undefined}
       />
       <UsersDeleteDialog />
+      <Dialog
+        open={open === 'view-id'}
+        onOpenChange={(isOpen) => !isOpen && setOpen(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('User ID')}</DialogTitle>
+            <DialogDescription>{currentRow?.username}</DialogDescription>
+          </DialogHeader>
+          {open === 'view-id' && currentRow && (
+            <TableId value={currentRow.id} />
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

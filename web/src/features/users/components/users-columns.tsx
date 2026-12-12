@@ -5,7 +5,6 @@ import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
-import { TableId } from '@/components/table-id'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Tooltip,
@@ -49,20 +48,6 @@ export function useUsersColumns(): ColumnDef<User>[] {
       enableSorting: false,
       enableHiding: false,
       size: 40,
-    },
-    {
-      accessorKey: 'id',
-      header: t('ID'),
-      cell: ({ row }) => {
-        return (
-          <TableId
-            value={row.getValue('id') as number}
-            className='w-[60px] text-sm'
-          />
-        )
-      },
-      size: 80,
-      meta: { mobileOrder: 10 },
     },
     {
       accessorKey: 'username',
@@ -242,23 +227,11 @@ export function useUsersColumns(): ColumnDef<User>[] {
               </TooltipContent>
             </Tooltip>
             {inviterId > 0 && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <StatusBadge
-                      label={`${t('Inviter')}: ${inviterId}`}
-                      variant='neutral'
-                      copyable={false}
-                      className='cursor-help'
-                    />
-                  }
-                />
-                <TooltipContent>
-                  <p className='text-xs'>
-                    {t('Invited by user ID')} {inviterId}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
+              <StatusBadge
+                label={t('Inviter')}
+                variant='neutral'
+                copyable={false}
+              />
             )}
             {inviterId === 0 && (
               <StatusBadge

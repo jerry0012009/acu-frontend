@@ -411,6 +411,7 @@
     "Observed models": "已观测模型",
     "{{count}} requests": "{{count}} 次请求",
     "No performance samples in this window": "此时间范围内暂无性能样本",
+    "View ID": "查看 ID",
     "View model analytics": "查看模型分析",
     "Configure monitoring": "配置监控",
     "Could not load monitoring status. Refresh to try again.": "暂时无法读取监控状态，请刷新重试。",

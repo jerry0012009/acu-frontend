@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Link2,
   CreditCard,
+  Hash,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -117,8 +118,26 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
 
+  const viewIdAction = (
+    <DropdownMenuItem
+      onClick={() => {
+        setCurrentRow(user)
+        setOpen('view-id')
+      }}
+    >
+      {t('View ID')}
+      <DropdownMenuShortcut>
+        <Hash size={16} aria-hidden='true' />
+      </DropdownMenuShortcut>
+    </DropdownMenuItem>
+  )
+
   if (isUserDeleted(user)) {
-    return null
+    return (
+      <DataTableRowActionMenu ariaLabel={t('Open menu')}>
+        {viewIdAction}
+      </DataTableRowActionMenu>
+    )
   }
 
   return (
@@ -143,6 +162,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
+        {viewIdAction}
         {isDisabled ? (
           <DropdownMenuItem onClick={() => handleManage('enable')}>
             {t('Enable')}

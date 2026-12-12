@@ -39,7 +39,7 @@ func NewUserSortOptions(sortBy string, sortOrder string) UserSortOptions {
 	normalizedSortBy := strings.ToLower(strings.TrimSpace(sortBy))
 	normalizedSortOrder := strings.ToLower(strings.TrimSpace(sortOrder))
 	if _, ok := userSortColumns[normalizedSortBy]; !ok {
-		normalizedSortBy = "id"
+		normalizedSortBy = "created_at"
 		normalizedSortOrder = "desc"
 	} else if normalizedSortOrder != "asc" {
 		normalizedSortOrder = "desc"
@@ -51,22 +51,24 @@ func NewUserSortOptions(sortBy string, sortOrder string) UserSortOptions {
 	}
 }
 
-func (options UserSortOptions) Apply(query *gorm.DB) *gorm.DB {
+func (options UserSortOptions) orderExpression() clause.Expr {
 	columnName, ok := userSortColumns[options.SortBy]
 	if !ok {
 		columnName = "id"
 	}
-	q := query.Order(clause.OrderByColumn{
-		Column: clause.Column{Name: columnName},
-		Desc:   options.SortOrder != "asc",
-	})
-	if columnName != "id" {
-		q = q.Order(clause.OrderByColumn{
-			Column: clause.Column{Name: "id"},
-			Desc:   true,
-		})
+	sql := "?"
+	if columnName == "created_at" {
+		sql = "COALESCE(?, 0)"
 	}
-	return q
+	vars := []any{clause.Column{Name: columnName}}
+	if options.SortOrder != "asc" {
+		sql += " DESC"
+	}
+	if columnName != "id" {
+		sql += ", ? DESC"
+		vars = append(vars, clause.Column{Name: "id"})
+	}
+	return clause.Expr{SQL: sql, Vars: vars, WithoutParentheses: true}
 }
 
 func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
@@ -369,8 +371,8 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 	}
 
 	// Get paginated users within same transaction
-	order := resolveUserSortOptions(sortOptions)
-	err = order.Apply(tx.Unscoped()).Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Omit("password", "access_token").Find(&users).Error
+	order := resolveUserSortOptions(sortOptions).orderExpression()
+	err = tx.Unscoped().Clauses(clause.OrderBy{Expression: order}).Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Omit("password", "access_token").Find(&users).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -438,31 +440,16 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 	}
 
 	// 获取分页数据
-	order := resolveUserSortOptions(sortOptions)
-	rankedQuery := query.Omit("password", "access_token")
+	order := resolveUserSortOptions(sortOptions).orderExpression()
 	orderSQL := "CASE WHEN username = ? THEN 0 ELSE 1 END"
-	orderVars := []interface{}{keyword}
+	orderVars := []any{keyword}
 	if keywordInt, parseErr := strconv.Atoi(keyword); parseErr == nil {
 		orderSQL = "CASE WHEN id = ? THEN 0 WHEN username = ? THEN 1 ELSE 2 END"
-		orderVars = []interface{}{keywordInt, keyword}
+		orderVars = []any{keywordInt, keyword}
 	}
-	columnName := userSortColumns[order.SortBy]
-	orderSQL += ", ?"
-	orderVars = append(orderVars, clause.Column{Name: columnName})
-	if order.SortOrder != "asc" {
-		orderSQL += " DESC"
-	}
-	if columnName != "id" {
-		orderSQL += ", ? DESC"
-		orderVars = append(orderVars, clause.Column{Name: "id"})
-	}
-	rankedQuery = rankedQuery.Clauses(clause.OrderBy{
-		Expression: clause.Expr{
-			SQL:                orderSQL,
-			Vars:               orderVars,
-			WithoutParentheses: true,
-		},
-	})
+	order.SQL = orderSQL + ", " + order.SQL
+	order.Vars = append(orderVars, order.Vars...)
+	rankedQuery := query.Omit("password", "access_token").Clauses(clause.OrderBy{Expression: order})
 	err = rankedQuery.Limit(num).Offset(startIdx).Find(&users).Error
 	if err != nil {
 		tx.Rollback()
