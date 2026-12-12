@@ -27,8 +27,11 @@ for (const key of [
   })
 }
 const React = await import('react')
-Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true })
-globalThis.scrollTo = browser.scrollTo.bind(browser)
+Object.assign(globalThis, {
+  React,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  scrollTo: browser.scrollTo.bind(browser),
+})
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { QueryClient, QueryClientProvider } =
