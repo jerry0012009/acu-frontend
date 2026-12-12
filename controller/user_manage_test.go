@@ -206,7 +206,7 @@ func TestUpdateUserCreatedAt(t *testing.T) {
 
 func TestUpdateUserCreatedAtPreservesImportedAccount(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.ConsoleMigrationIdentity{}, &model.ConsoleMigrationAccount{}))
+	require.NoError(t, db.AutoMigrate(&model.ConsoleMigrationIdentity{}, &model.ConsoleMigrationAccount{}, &model.ConsoleMigrationEvent{}))
 	t.Setenv("SKIP_AUTO_MIGRATE", "true")
 	require.NoError(t, authz.Init(db))
 	user := model.User{

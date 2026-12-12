@@ -29,7 +29,7 @@ func TestConsoleMigrationPostgresReservesIDsTransactionally(t *testing.T) {
 	migrationTestInstance{db, db}.activate(t)
 	common.SetMainDatabaseType(common.DatabaseTypePostgreSQL)
 	tx := db.WithContext(ctx)
-	require.NoError(t, tx.AutoMigrate(&User{}, &ConsoleMigrationIdentity{}, &ConsoleMigrationAccount{}))
+	require.NoError(t, tx.AutoMigrate(&User{}, &ConsoleMigrationIdentity{}, &ConsoleMigrationAccount{}, &ConsoleMigrationEvent{}))
 	require.NoError(t, tx.Create(&User{Username: "fixture-existing", AffCode: "existing-aff", Quota: 7}).Error)
 	header := ConsoleMigrationHeader{1, strings.Repeat("a", 32), 500000}
 	pkg := ConsoleMigrationUsers{header, []ConsoleMigrationUser{{ID: 2, Enabled: true}, {ID: 3, Enabled: true}}}
@@ -107,7 +107,7 @@ func TestConsoleMigrationPostgres96KeepsAutomaticIDsAndMerges(t *testing.T) {
 	var version int
 	require.NoError(t, DB.Raw("SELECT current_setting('server_version_num')::integer").Scan(&version).Error)
 	require.Less(t, version, 100000)
-	require.NoError(t, DB.AutoMigrate(&User{}, &ConsoleMigrationAccount{}, &ConsoleMigrationIdentity{}))
+	require.NoError(t, DB.AutoMigrate(&User{}, &ConsoleMigrationAccount{}, &ConsoleMigrationIdentity{}, &ConsoleMigrationEvent{}))
 	require.NoError(t, DB.Create(&User{Username: "fixture-root", AffCode: "legacy-root"}).Error)
 	require.NoError(t, DB.Create(&User{Username: "fixture-merge", AffCode: "legacy-merge", Quota: 20, Role: common.RoleCommonUser}).Error)
 	pkg := ConsoleMigrationUsers{ConsoleMigrationHeader{1, strings.Repeat("c", 32), 500000}, []ConsoleMigrationUser{{ID: 2, Enabled: true}, {ID: 3, Enabled: true, Quota: 5}}}

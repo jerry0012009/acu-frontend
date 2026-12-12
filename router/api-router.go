@@ -349,6 +349,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
 		logRoute.POST("/migration/export", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ExportConsoleMigrationHistory)
 		logRoute.POST("/migration/import", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ImportConsoleMigrationHistory)
+		logRoute.GET("/migration/target", middleware.RootAuth(), middleware.SearchRateLimit(), controller.GetConsoleMigrationHistoryTarget)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 		logRoute.GET("/self/acu-session-trace/:identifier", middleware.UserAuth(), middleware.DisableCache(), controller.GetACUSessionTrace)

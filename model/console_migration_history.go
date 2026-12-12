@@ -102,6 +102,45 @@ type ConsoleMigrationHistory struct {
 	Events []ConsoleMigrationHistoryEvent `json:"events"`
 }
 
+type ConsoleMigrationHistoryTarget struct {
+	ID           int    `json:"id"`
+	Username     string `json:"username"`
+	Confirmation string `json:"confirmation"`
+}
+
+func GetConsoleMigrationHistoryTarget(ctx context.Context, id int) (ConsoleMigrationHistoryTarget, error) {
+	if id <= 1 || id > math.MaxInt32 {
+		return ConsoleMigrationHistoryTarget{}, ErrConsoleMigrationInvalid
+	}
+	var user User
+	if err := DB.WithContext(ctx).Select("id", "username", "role", "aff_code", "created_at").First(&user, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ConsoleMigrationHistoryTarget{}, ErrConsoleMigrationConflict
+		}
+		return ConsoleMigrationHistoryTarget{}, err
+	}
+	if user.Role != common.RoleCommonUser {
+		return ConsoleMigrationHistoryTarget{}, ErrConsoleMigrationConflict
+	}
+	return ConsoleMigrationHistoryTarget{ID: user.Id, Username: user.Username, Confirmation: consoleMigrationHistoryConfirmation(user)}, nil
+}
+
+func consoleMigrationHistoryConfirmation(user User) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(migrationAccountFingerprint(user)+":"+user.Username)))
+}
+
+func checkConsoleMigrationHistoryOwner(tx *gorm.DB, source string, sourceUserID, targetUserID int) error {
+	var receipt ConsoleMigrationEvent
+	err := tx.Select("key").Where("source = ? AND source_user_id = ? AND target_user_id <> ?", source, sourceUserID, targetUserID).Take(&receipt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err == nil {
+		return ErrConsoleMigrationConflict
+	}
+	return err
+}
+
 func consoleMigrationPaymentLabel(label string) string {
 	switch label {
 	case "epay", "stripe", "creem", "waffo", "waffo_pancake", "balance", "alipay", "wxpay", "qqpay", "wechat", "unionpay", "paypal":
@@ -388,6 +427,17 @@ func writeConsoleMigrationLogs(tx *gorm.DB, writes []consoleMigrationLogWrite) e
 }
 
 func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHistory) (int, error) {
+	return importConsoleMigrationHistory(ctx, pkg, nil)
+}
+
+func ImportConsoleMigrationHistoryToTarget(ctx context.Context, pkg ConsoleMigrationHistory, target ConsoleMigrationHistoryTarget) (int, error) {
+	if target.ID <= 1 || target.ID > math.MaxInt32 || len(target.Confirmation) != sha256.Size*2 || len(pkg.Events) == 0 {
+		return 0, ErrConsoleMigrationInvalid
+	}
+	return importConsoleMigrationHistory(ctx, pkg, &target)
+}
+
+func importConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHistory, target *ConsoleMigrationHistoryTarget) (int, error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return 0, ErrConsoleMigrationUnsupported
 	}
@@ -407,6 +457,10 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 		if !event.valid() || byKey[key].ID != 0 {
 			return 0, ErrConsoleMigrationInvalid
 		}
+		if target != nil && (event.UserID != pkg.Events[0].UserID ||
+			(event.Kind != consoleMigrationACU && (event.Kind != consoleMigrationLog || (event.Log.Type != LogTypeConsume && event.Log.Type != LogTypeError)))) {
+			return 0, ErrConsoleMigrationInvalid
+		}
 		byKey[key] = event
 	}
 	for _, event := range pkg.Events {
@@ -420,20 +474,40 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 	}
 	imported := 0
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Select("id").First(&ConsoleMigrationIdentity{}, 1).Error; err != nil {
+			return err
+		}
 		users := make(map[int]User)
+		type usageTotals struct{ quota, count int64 }
+		usage := make(map[int]usageTotals)
 		var writes []consoleMigrationLogWrite
 		for _, event := range pkg.Events {
 			user, exists := users[event.UserID]
 			if !exists {
 				var mapping ConsoleMigrationAccount
-				if err := lockForUpdate(tx).Where("source = ? AND source_user_id = ?", pkg.Source, event.UserID).Take(&mapping).Error; err != nil {
+				mappingErr := tx.Where("source = ? AND source_user_id = ?", pkg.Source, event.UserID).Take(&mapping).Error
+				if mappingErr != nil && !errors.Is(mappingErr, gorm.ErrRecordNotFound) {
+					return mappingErr
+				}
+				targetID := mapping.TargetUserID
+				if target != nil {
+					targetID = target.ID
+				}
+				if targetID == 0 || (mappingErr == nil && mapping.TargetUserID != targetID) {
+					return ErrConsoleMigrationConflict
+				}
+				if err := lockForUpdate(tx).Select("id", "username", "role", "aff_code", "created_at").First(&user, targetID).Error; err != nil {
 					if errors.Is(err, gorm.ErrRecordNotFound) {
 						return ErrConsoleMigrationConflict
 					}
 					return err
 				}
-				if err := lockForUpdate(tx).Select("id", "username", "role", "aff_code", "created_at").First(&user, mapping.TargetUserID).Error; err != nil || !mapping.matches(user) {
+				if user.Role != common.RoleCommonUser || (mappingErr == nil && !mapping.matches(user)) ||
+					(target != nil && target.Confirmation != consoleMigrationHistoryConfirmation(user)) {
 					return ErrConsoleMigrationConflict
+				}
+				if err := checkConsoleMigrationHistoryOwner(tx, pkg.Source, event.UserID, targetID); err != nil {
+					return err
 				}
 				users[event.UserID] = user
 			}
@@ -480,8 +554,27 @@ func ImportConsoleMigrationHistory(ctx context.Context, pkg ConsoleMigrationHist
 			}
 			if log != nil {
 				writes = append(writes, consoleMigrationLogWrite{event: record, log: *log})
+				if log.Type == LogTypeConsume {
+					totals := usage[user.Id]
+					totals.quota += int64(log.Quota)
+					totals.count++
+					usage[user.Id] = totals
+				}
 			}
 			imported++
+		}
+		for userID, totals := range usage {
+			if totals.quota > math.MaxInt32 || totals.count > math.MaxInt32 {
+				return ErrConsoleMigrationConflict
+			}
+			updated := tx.Model(&User{}).Where("id = ? AND used_quota <= ? AND request_count <= ?", userID, math.MaxInt32-totals.quota, math.MaxInt32-totals.count).
+				UpdateColumns(map[string]any{"used_quota": gorm.Expr("used_quota + ?", totals.quota), "request_count": gorm.Expr("request_count + ?", totals.count)})
+			if updated.Error != nil {
+				return updated.Error
+			}
+			if updated.RowsAffected != 1 {
+				return ErrConsoleMigrationConflict
+			}
 		}
 		if len(writes) == 0 {
 			return nil

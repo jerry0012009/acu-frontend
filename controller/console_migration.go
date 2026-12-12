@@ -1,11 +1,16 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -84,9 +89,44 @@ func ExportConsoleMigrationHistory(c *gin.Context) {
 
 func ImportConsoleMigrationHistory(c *gin.Context) {
 	var input model.ConsoleMigrationHistory
+	if c.Request.URL.Query().Has("target_user_id") || c.Request.URL.Query().Has("confirmation") {
+		c.Header("Cache-Control", "no-store")
+		id, err := strconv.Atoi(c.Query("target_user_id"))
+		if err != nil {
+			consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
+			return
+		}
+		digest := sha256.New()
+		body := http.MaxBytesReader(c.Writer, c.Request.Body, model.ConsoleMigrationMaxBytes)
+		if err := common.DecodeStrictJson(io.TeeReader(body, digest), &input); err != nil {
+			consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
+			return
+		}
+		count, err := model.ImportConsoleMigrationHistoryToTarget(c.Request.Context(), input,
+			model.ConsoleMigrationHistoryTarget{ID: id, Confirmation: c.Query("confirmation")})
+		if err != nil {
+			consoleMigrationResponse(c, nil, err)
+			return
+		}
+		logger.LogInfo(c, fmt.Sprintf("console call history import operator=%d target=%d attachment_sha256=%x imported=%d skipped=%d",
+			c.GetInt("id"), id, digest.Sum(nil), count, len(input.Events)-count))
+		consoleMigrationResponse(c, gin.H{"imported": count, "skipped": len(input.Events) - count}, nil)
+		return
+	}
 	if !bindConsoleMigration(c, &input) {
 		return
 	}
 	count, err := model.ImportConsoleMigrationHistory(c.Request.Context(), input)
-	consoleMigrationResponse(c, gin.H{"imported": count}, err)
+	consoleMigrationResponse(c, gin.H{"imported": count, "skipped": len(input.Events) - count}, err)
+}
+
+func GetConsoleMigrationHistoryTarget(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, err := strconv.Atoi(c.Query("target_user_id"))
+	if err != nil {
+		consoleMigrationResponse(c, nil, model.ErrConsoleMigrationInvalid)
+		return
+	}
+	target, err := model.GetConsoleMigrationHistoryTarget(c.Request.Context(), id)
+	consoleMigrationResponse(c, target, err)
 }
