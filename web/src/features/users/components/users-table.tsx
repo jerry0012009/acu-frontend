@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { OnChangeFn, SortingState } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -11,6 +11,13 @@ import {
   DataTablePage,
   useDataTable,
 } from '@/components/data-table'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 
@@ -28,14 +35,7 @@ import { useUsers } from './users-provider'
 
 const route = getRouteApi('/_authenticated/users/')
 
-const USER_SORTABLE_COLUMNS = new Set<UserSortBy>([
-  'id',
-  'username',
-  'quota',
-  'group',
-  'created_at',
-  'last_login_at',
-])
+const DEFAULT_SORT = { id: 'created_at', desc: true }
 
 function isDisabledUserRow(user: User) {
   return isUserDeleted(user) || user.status === USER_STATUS.DISABLED
@@ -46,7 +46,7 @@ export function UsersTable() {
   const columns = useUsersColumns()
   const { refreshTrigger } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
-  const [sorting, setSorting] = useState<SortingState>([])
+  const [sorting, setSorting] = useState<SortingState>([DEFAULT_SORT])
 
   const {
     globalFilter,
@@ -79,20 +79,11 @@ export function UsersTable() {
     (columnFilters.find((filter) => filter.id === 'group')?.value as string) ??
     ''
 
-  const sortParams = useMemo(() => {
-    const activeSort = sorting[0]
-    if (
-      !activeSort ||
-      !USER_SORTABLE_COLUMNS.has(activeSort.id as UserSortBy)
-    ) {
-      return {}
-    }
-
-    return {
-      sort_by: activeSort.id as UserSortBy,
-      sort_order: activeSort.desc ? 'desc' : 'asc',
-    } as const
-  }, [sorting])
+  const activeSort = sorting[0] ?? DEFAULT_SORT
+  const sortParams = {
+    sort_by: activeSort.id as UserSortBy,
+    sort_order: activeSort.desc ? 'desc' : 'asc',
+  } as const
 
   const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
     setSorting(updater)
@@ -155,6 +146,7 @@ export function UsersTable() {
   const { table } = useDataTable({
     data: users,
     columns,
+    getRowId: (user) => String(user.id),
     enableRowSelection: true,
     columnFilters,
     globalFilter,
@@ -199,6 +191,27 @@ export function UsersTable() {
       toolbarProps={{
         searchPlaceholder: t('Filter by username, name or email...'),
         searchDebounceMs: 500,
+        additionalSearch: (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button variant='outline' size='sm' />}
+            >
+              {t('Sort by ID')}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='start'>
+              <DropdownMenuItem
+                onClick={() => handleSortingChange([{ id: 'id', desc: false }])}
+              >
+                {t('Asc')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => handleSortingChange([{ id: 'id', desc: true }])}
+              >
+                {t('Desc')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ),
         filters: [
           {
             columnId: 'status',
@@ -214,13 +227,10 @@ export function UsersTable() {
           },
         ],
       }}
-      getRowClassName={(row, { isMobile }) =>
-        isDisabledUserRow(row.original)
-          ? isMobile
-            ? DISABLED_ROW_MOBILE
-            : DISABLED_ROW_DESKTOP
-          : undefined
-      }
+      getRowClassName={(row, { isMobile }) => {
+        if (!isDisabledUserRow(row.original)) return undefined
+        return isMobile ? DISABLED_ROW_MOBILE : DISABLED_ROW_DESKTOP
+      }}
       bulkActions={<DataTableBulkActions table={table} />}
     />
   )

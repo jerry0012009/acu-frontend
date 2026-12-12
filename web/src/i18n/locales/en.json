@@ -327,6 +327,7 @@
     "Observed models": "Observed models",
     "{{count}} requests": "{{count}} requests",
     "No performance samples in this window": "No performance samples in this window",
+    "View ID": "View ID",
     "View model analytics": "View model analytics",
     "Configure monitoring": "Configure monitoring",
     "Could not load monitoring status. Refresh to try again.": "Could not load monitoring status. Refresh to try again.",

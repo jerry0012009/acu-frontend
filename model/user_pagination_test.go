@@ -65,6 +65,26 @@ func TestSearchUsersSortsBeforePagination(t *testing.T) {
 	assert.Equal(t, []int{21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40}, collectUserIDs(users))
 }
 
+func TestUserPagesSortByCreationTimeWithLegacyAccountsLast(t *testing.T) {
+	truncateTables(t)
+	insertUsersForPaginationTest(t, 6)
+	for id, createdAt := range []any{300, 200, 200, 100, 0, nil} {
+		require.NoError(t, DB.Model(&User{}).Where("id = ?", id+1).Update("created_at", createdAt).Error)
+	}
+	for pageIndex, want := range [][]int{{1, 3}, {2, 4}, {6, 5}} {
+		pageInfo := &common.PageInfo{Page: pageIndex + 1, PageSize: 2}
+		listed, total, err := GetAllUsers(pageInfo)
+		require.NoError(t, err)
+		assert.Equal(t, int64(6), total)
+		assert.Equal(t, want, collectUserIDs(listed))
+
+		filtered, total, err := SearchUsers("user", "default", nil, nil, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), NewUserSortOptions("created_at", "desc"))
+		require.NoError(t, err)
+		assert.Equal(t, int64(6), total)
+		assert.Equal(t, want, collectUserIDs(filtered))
+	}
+}
+
 func TestSearchUsersPrioritizesExactUsernameBeforePagination(t *testing.T) {
 	truncateTables(t)
 	insertUsersForPaginationTest(t, 42)
