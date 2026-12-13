@@ -461,8 +461,8 @@ async function createFullRetailPricingPdf(report: RetailPricingReport) {
       12
     )
     pdf.addImage(
-      canvas.toDataURL('image/png'),
-      'PNG',
+      canvas.toDataURL('image/jpeg', 0.92),
+      'JPEG',
       0,
       0,
       pageWidth,
@@ -682,8 +682,8 @@ async function createCustomerRetailPricingPdf(report: RetailPricingReport) {
       12
     )
     pdf.addImage(
-      canvas.toDataURL('image/png'),
-      'PNG',
+      canvas.toDataURL('image/jpeg', 0.92),
+      'JPEG',
       0,
       0,
       pageWidth,
