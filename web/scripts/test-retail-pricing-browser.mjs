@@ -15,7 +15,9 @@ page.on('pageerror', (error) => errors.push(error.message))
 page.on('console', (message) => {
   if (message.type() === 'error') console.error(message.text())
 })
-let publications = 0
+const previews = []
+const publications = []
+let active = null
 let historyReads = 0
 let monitorReads = 0
 let editorReads = 0
@@ -29,21 +31,11 @@ const model = {
   referenceVerified: true,
   referencePrices: { inputPricePerMillion: 5, outputPricePerMillion: 25 },
 }
-const economics = {
-  models: [
-    {
-      model_id: model.modelId,
-      calls: '5',
-      totalRevenueCny: '1',
-      totalRecordedCostCny: '0.8',
-      suggestedMultiplier: null,
-      observedCostMultiplier: 0.1,
-      matchedCoverage: 1,
-      replayRevenueCny: '1.2',
-      replayCoverage: 1,
-    },
-  ],
-  totals: { calls: 5, revenueCny: '1', recordedCostCny: '0.8' },
+const hiddenModel = {
+  ...model,
+  modelId: 'hidden-fixture',
+  multiplier: '0.3',
+  visibleToUsers: false,
 }
 await page.route('**/api/**', async (route) => {
   const url = new URL(route.request().url())
@@ -70,10 +62,14 @@ await page.route('**/api/**', async (route) => {
   } else if (url.pathname === '/api/option/acu-retail-pricing') {
     if (route.request().method() === 'POST') {
       const input = route.request().postDataJSON()
-      if (input.publish) publications++
-      data = input.publish
-        ? { status: 'scheduled' }
-        : { status: 'preview', economics }
+      if (input.publish) {
+        publications.push(input)
+        active = input.book
+        data = { status: 'effective', effectiveAt: active.effectiveAt }
+      } else {
+        previews.push(input.book)
+        data = { status: 'preview', book: input.book }
+      }
     } else if (url.searchParams.get('view') === 'paid') {
       if (++historyReads === 1) {
         return route.fulfill({
@@ -83,7 +79,14 @@ await page.route('**/api/**', async (route) => {
       data = { rows: [] }
     } else {
       editorReads++
-      data = { active: null, initialModels: [model], economics, versions: [] }
+      data = {
+        active,
+        initialModels: [model, hiddenModel],
+        versions: publications.map(({ book }) => ({
+          version: book.version,
+          effective_at: book.effectiveAt,
+        })),
+      }
     }
   } else if (url.pathname === '/api/option/acu-retail-media-economics') {
     data = {
@@ -98,6 +101,8 @@ await page.route('**/api/**', async (route) => {
     }
   } else if (url.pathname === '/api/option/acu-retail-profile-ranks') {
     data = { profiles: [] }
+  } else if (url.pathname === '/api/pricing') {
+    data = []
   } else if (['/api/option/', '/api/option'].includes(url.pathname)) data = []
   else if (url.pathname === '/api/notice') data = ''
   else if (url.pathname === '/api/setup') data = { status: true }
@@ -147,26 +152,61 @@ try {
   await page.getByRole('heading', { name: 'ACU Model Multipliers' }).waitFor()
   await page.getByRole('button', { name: 'Create price draft' }).click()
   await page
-    .getByRole('textbox', { name: `${model.modelId} Price multiplier` })
+    .getByRole('textbox', {
+      name: `${model.modelId} Fixed settlement multiplier`,
+    })
     .fill('0.15')
-  await page.getByLabel('Effective time').selectOption('60')
+  const visibility = page.getByRole('switch', {
+    name: `${model.modelId} Show to users`,
+  })
+  const hiddenVisibility = page.getByRole('switch', {
+    name: `${hiddenModel.modelId} Show to users`,
+  })
+  assert.equal(await visibility.getAttribute('aria-checked'), 'true')
+  assert.equal(await hiddenVisibility.getAttribute('aria-checked'), 'false')
   await page.getByLabel('Change reason').fill('fixture review')
-  const publish = page.getByRole('button', {
-    name: 'Schedule price publication',
+  const publish = page.getByRole('button', { name: 'Publish immediately' })
+  const preview = page.getByRole('button', { name: 'Preview', exact: true })
+  const confirm = page.getByRole('checkbox', {
+    name: 'Confirm model multipliers, reference prices, and visibility',
   })
   assert.equal(await publish.isDisabled(), true)
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  await page
-    .getByRole('checkbox', {
-      name: 'Confirm all model multipliers and reference prices',
-    })
-    .check()
+  await preview.click()
+  await confirm.check()
   assert.equal(await publish.isEnabled(), true)
-  await page
-    .getByRole('textbox', { name: `${model.modelId} Price multiplier` })
-    .fill('0.2')
+  await visibility.press('Space')
+  assert.equal(await visibility.getAttribute('aria-checked'), 'false')
+  assert.equal(await hiddenVisibility.getAttribute('aria-checked'), 'false')
+  await hiddenVisibility.click()
+  assert.equal(await hiddenVisibility.getAttribute('aria-checked'), 'true')
   assert.equal(await publish.isDisabled(), true)
-  assert.equal(publications, 0)
+  assert.equal(publications.length, 0)
+
+  await page.getByText('Reference price snapshot', { exact: true }).click()
+  await page.getByRole('button', { name: 'Apply reference snapshot' }).click()
+  assert.equal(await visibility.getAttribute('aria-checked'), 'false')
+  assert.equal(await hiddenVisibility.getAttribute('aria-checked'), 'true')
+  await preview.click()
+  await confirm.check()
+  assert.equal(previews.length, 2)
+  assert.equal(previews[0].models[0].visibleToUsers, undefined)
+  assert.equal(previews[0].models[1].visibleToUsers, false)
+  assert.equal(previews[1].models[0].visibleToUsers, false)
+  assert.equal(previews[1].models[1].visibleToUsers, true)
+  await publish.click()
+  await page.getByText('Price book is effective', { exact: false }).waitFor()
+  assert.equal(publications.length, 1)
+  assert.deepEqual(publications[0].book.models, previews[1].models)
+  await page.reload()
+  await page
+    .getByRole('row', { name: /claude-opus-5-5/ })
+    .getByText('Hidden from users')
+    .waitFor()
+  await page
+    .getByRole('row', { name: /hidden-fixture/ })
+    .getByText('Shown to users')
+    .waitFor()
+  assert.equal(await page.getByRole('switch').count(), 0)
   for (const [name, width, height] of [
     ['desktop', 1440, 1000],
     ['mobile', 390, 844],
@@ -188,7 +228,7 @@ try {
   await page.waitForURL('**/403')
   assert.equal(editorReads, beforeForbidden)
   console.log(
-    'Retail pricing UI: draft, preview, confirmation invalidation, no publication, desktop/mobile passed'
+    'Retail pricing UI: visibility defaults, draft, snapshot, preview, publication, desktop/mobile passed'
   )
 } catch (error) {
   console.error(errors)

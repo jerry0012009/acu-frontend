@@ -46,7 +46,11 @@ test('retail pricing preserves settlement and historical charges while restricti
         version: 'retail-settlement-fixture',
         models: [
           { modelId: 'deepseek-v4-pro', multiplier: '0.45' },
-          { modelId: 'deepseek-v4.1-flash-1017', multiplier: '1.0' },
+          {
+            modelId: 'deepseek-v4.1-flash-1017',
+            multiplier: '1.0',
+            visibleToUsers: false,
+          },
         ],
       },
       initialModels: [],
@@ -110,6 +114,18 @@ test('retail pricing preserves settlement and historical charges while restricti
     assert.match(pro.textContent ?? '', /627¥1\.53¥41\.14/)
     assert.equal(control.children[fixedColumn].textContent, '1.0')
     assert.equal(control.children[suggestedColumn].textContent, '—')
+    const visibilityColumn = columns.indexOf(zh.translation['User visibility'])
+    assert.ok(visibilityColumn >= 0)
+    assert.equal(
+      pro.children[visibilityColumn].textContent,
+      zh.translation['Shown to users']
+    )
+    assert.equal(
+      control.children[visibilityColumn].textContent,
+      zh.translation['Hidden from users']
+    )
+    assert.equal(embedding.children[visibilityColumn].textContent, '—')
+    assert.equal(dom.document.querySelectorAll('[role="switch"]').length, 0)
     assert.match(
       dom.document.querySelector('dl')?.textContent ?? '',
       /retail-settlement-fixture/
@@ -123,6 +139,27 @@ test('retail pricing preserves settlement and historical charges while restricti
       })
     )
     assert.doesNotMatch(dom.document.body.textContent ?? '', /导出 PDF/)
+
+    const draftButton = [...dom.document.querySelectorAll('button')].find(
+      (button) => button.textContent === zh.translation['Create price draft']
+    )
+    assert.ok(draftButton)
+    await act(async () => draftButton.click())
+    const label = zh.translation['Show to users']
+    const shown = dom.document.querySelector(
+      `[role="switch"][aria-label="deepseek-v4-pro ${label}"]`
+    )
+    const hidden = dom.document.querySelector(
+      `[role="switch"][aria-label="deepseek-v4.1-flash-1017 ${label}"]`
+    )
+    assert.equal(shown?.getAttribute('aria-checked'), 'true')
+    assert.equal(hidden?.getAttribute('aria-checked'), 'false')
+    const cancel = [...dom.document.querySelectorAll('button')].find(
+      (button) => button.textContent === zh.translation.Cancel
+    )
+    assert.ok(cancel)
+    await act(async () => cancel.click())
+    assert.equal(dom.document.querySelectorAll('[role="switch"]').length, 0)
   } finally {
     await act(async () => root.unmount())
     client.clear()

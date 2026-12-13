@@ -39,6 +39,7 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 }
 
 func GetPricing(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	pricing := model.GetPricing()
 	acuCatalog, acuCatalogErr := loadACUPricingCatalog(c.Request.Context())
 	if acuCatalogErr != nil {
@@ -77,7 +78,9 @@ func GetPricing(c *gin.Context) {
 	enabledModels := service.GetGroupsEnabledModels(groups)
 	globalScope, scopeErr := service.GetACUGlobalRoutingScope()
 	published := map[string]bool{}
+	var hiddenModelIDs map[string]struct{}
 	if acuCatalog != nil {
+		hiddenModelIDs = service.ACUHiddenPriceModelIDs(acuCatalog.HiddenModelIDs)
 		published[acuCatalog.Auto.ModelID] = true
 		for _, row := range acuCatalog.Responses {
 			published[row.ModelID] = true
@@ -86,6 +89,9 @@ func GetPricing(c *gin.Context) {
 	visiblePricing := make([]model.Pricing, 0, len(pricing))
 	for _, item := range pricing {
 		id := item.ModelName
+		if _, hidden := hiddenModelIDs[id]; hidden {
+			continue
+		}
 		if id == model.ACUMemLocalEmbeddingModel {
 			continue
 		}
@@ -188,6 +194,7 @@ func GetPricing(c *gin.Context) {
 }
 
 func GetACUSelectionCorridor(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	inputTokens, _ := strconv.Atoi(c.DefaultQuery("input_tokens", "100000"))
 	expectedOutputTokens, _ := strconv.Atoi(c.DefaultQuery("output_tokens", "4000"))
 	protocol := c.DefaultQuery("protocol", "responses")
@@ -213,6 +220,7 @@ func GetACUSelectionCorridor(c *gin.Context) {
 }
 
 func GetACUTokenSelectionCorridor(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	inputTokens, _ := strconv.Atoi(c.DefaultQuery("input_tokens", "100000"))
 	expectedOutputTokens, _ := strconv.Atoi(c.DefaultQuery("output_tokens", "4000"))
 	protocol := c.DefaultQuery("protocol", "responses")

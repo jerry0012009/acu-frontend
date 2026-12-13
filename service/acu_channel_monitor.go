@@ -540,7 +540,7 @@ func GetACUSelectionCorridor(ctx context.Context, inputTokens, expectedOutputTok
 		protocol = normalizedACUSelectionProtocol(protocols[0])
 	}
 	path := fmt.Sprintf(
-		"/internal/admin/selection-corridor?inputTokens=%d&expectedOutputTokens=%d&protocol=%s",
+		"/internal/admin/selection-corridor?inputTokens=%d&expectedOutputTokens=%d&protocol=%s&includeVisibilityMetadata=1",
 		inputTokens,
 		expectedOutputTokens,
 		protocol,

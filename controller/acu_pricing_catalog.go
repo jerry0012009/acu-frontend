@@ -126,6 +126,7 @@ type acuPricingCatalog struct {
 	Auto                 acuPricingAuto        `json:"auto"`
 	Responses            []acuPricingResponse  `json:"responses"`
 	CurveModelStatuses   []acuCurveModelStatus `json:"curveModelStatuses"`
+	HiddenModelIDs       []string              `json:"hiddenModelIds,omitempty"`
 }
 
 func loadACUPricingCatalog(ctx context.Context) (*acuPricingCatalog, error) {
