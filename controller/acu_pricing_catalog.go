@@ -81,32 +81,33 @@ func (price *acuCatalogReference) public() *model.PricingReference {
 }
 
 type acuPricingResponse struct {
-	ModelID                                string                        `json:"modelId"`
-	DisplayName                            string                        `json:"displayName"`
-	Role                                   string                        `json:"role"`
-	InputPricePerMillion                   float64                       `json:"inputPricePerMillion"`
-	OutputPricePerMillion                  float64                       `json:"outputPricePerMillion"`
-	CachedInputPricePerMillion             float64                       `json:"cachedInputPricePerMillion"`
-	EffectiveInputPriceCNYPerMillion       float64                       `json:"effectiveInputPriceCnyPerMillion"`
-	EffectiveOutputPriceCNYPerMillion      float64                       `json:"effectiveOutputPriceCnyPerMillion"`
-	EffectiveCachedInputPriceCNYPerMillion float64                       `json:"effectiveCachedInputPriceCnyPerMillion"`
-	Payable                                *acuCatalogPayable            `json:"payable"`
-	PayableByProtocol                      map[string]*acuCatalogPayable `json:"payableByProtocol"`
-	Reference                              *acuCatalogReference          `json:"reference"`
-	OfficialReference                      *acuCatalogReference          `json:"officialReference"`
-	CostCurrency                           string                        `json:"costCurrency"`
-	CostSemantics                          string                        `json:"costSemantics"`
-	CurveProfile                           string                        `json:"curveProfile"`
-	ProfileConfidence                      string                        `json:"profileConfidence"`
-	Curve                                  []acuCurvePoint               `json:"curve"`
-	Protocol                               string                        `json:"protocol"`
-	ToolCall                               bool                          `json:"toolCall"`
-	Reasoning                              bool                          `json:"reasoning"`
-	ActiveInAcuAuto                        bool                          `json:"activeInAcuAuto"`
-	Status                                 string                        `json:"status"`
-	HealthyChannelCount                    int                           `json:"healthyChannelCount"`
-	CurrentlyEligible                      bool                          `json:"currentlyEligible"`
-	TemporarilyUnavailableReason           *string                       `json:"temporarilyUnavailableReason"`
+	ModelID                                string                            `json:"modelId"`
+	DisplayName                            string                            `json:"displayName"`
+	Role                                   string                            `json:"role"`
+	InputPricePerMillion                   float64                           `json:"inputPricePerMillion"`
+	OutputPricePerMillion                  float64                           `json:"outputPricePerMillion"`
+	CachedInputPricePerMillion             float64                           `json:"cachedInputPricePerMillion"`
+	EffectiveInputPriceCNYPerMillion       float64                           `json:"effectiveInputPriceCnyPerMillion"`
+	EffectiveOutputPriceCNYPerMillion      float64                           `json:"effectiveOutputPriceCnyPerMillion"`
+	EffectiveCachedInputPriceCNYPerMillion float64                           `json:"effectiveCachedInputPriceCnyPerMillion"`
+	Payable                                *acuCatalogPayable                `json:"payable"`
+	PayableByProtocol                      map[string]*acuCatalogPayable     `json:"payableByProtocol"`
+	Reference                              *acuCatalogReference              `json:"reference"`
+	OfficialReference                      *acuCatalogReference              `json:"officialReference"`
+	CostCurrency                           string                            `json:"costCurrency"`
+	CostSemantics                          string                            `json:"costSemantics"`
+	CurveProfile                           string                            `json:"curveProfile"`
+	ProfileConfidence                      string                            `json:"profileConfidence"`
+	Curve                                  []acuCurvePoint                   `json:"curve"`
+	Protocol                               string                            `json:"protocol"`
+	ToolCall                               bool                              `json:"toolCall"`
+	Reasoning                              bool                              `json:"reasoning"`
+	ActiveInAcuAuto                        bool                              `json:"activeInAcuAuto"`
+	Status                                 string                            `json:"status"`
+	HealthyChannelCount                    int                               `json:"healthyChannelCount"`
+	CurrentlyEligible                      bool                              `json:"currentlyEligible"`
+	TemporarilyUnavailableReason           *string                           `json:"temporarilyUnavailableReason"`
+	CapabilityBenchmark                    *model.PricingCapabilityBenchmark `json:"capability_benchmark"`
 }
 
 type acuCurvePoint = model.ACUPricingCurvePoint
@@ -303,6 +304,7 @@ func overlayACUPricing(catalog *acuPricingCatalog, current []model.Pricing) []mo
 		item.ACUCurveProfile = source.CurveProfile
 		item.ACUProfileConfidence = source.ProfileConfidence
 		item.ACUCurve = source.Curve
+		item.CapabilityBenchmark = source.CapabilityBenchmark
 		item.ACURole = source.Role
 		item.ACUProtocol = source.Protocol
 		item.ACUToolCall = &source.ToolCall
