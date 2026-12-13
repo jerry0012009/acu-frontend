@@ -6123,7 +6123,16 @@
     "ID change canceled. The original ID is retained.": "Đã hủy thay đổi. ID ban đầu được giữ nguyên.",
     "Router applied the change. Continue to finish it.": "Router đã áp dụng thay đổi. Hãy tiếp tục để hoàn tất.",
     "Complete the writer cutover before changing the ID.": "Hoàn tất chuyển đổi dịch vụ ghi cơ sở dữ liệu trước khi đổi ID.",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "Xác minh một cách đăng nhập khác, rồi xóa khóa truy cập này trước khi đổi ID."
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Xác minh một cách đăng nhập khác, rồi xóa khóa truy cập này trước khi đổi ID.",
+    "Finance PDF": "PDF tài chính",
+    "Leave dates blank to use all history (UTC+8).": "Để trống ngày để lấy toàn bộ lịch sử (UTC+8).",
+    "Report scope": "Phạm vi báo cáo",
+    "Enabled users": "Người dùng đang hoạt động",
+    "Users with consumption": "Người dùng đã phát sinh mức sử dụng",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "PDF tài chính chưa sẵn sàng. Hãy thử lại hoặc chọn khoảng ngày ngắn hơn.",
+    "Generating finance PDF…": "Đang tạo PDF tài chính…",
+    "Generate PDF": "Tạo PDF",
+    "Download PDF": "Tải PDF xuống"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Tái sử dụng từ Judge",

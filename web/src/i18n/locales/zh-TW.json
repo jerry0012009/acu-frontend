@@ -6203,7 +6203,16 @@
     "ID change canceled. The original ID is retained.": "已取消變更，保留原 ID。",
     "Router applied the change. Continue to finish it.": "Router 已套用變更，請繼續完成操作。",
     "Complete the writer cutover before changing the ID.": "請先完成資料庫寫入服務切換，再變更 ID。",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "請先確認另一種登入方式，再移除此通行密鑰，然後變更 ID。"
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "請先確認另一種登入方式，再移除此通行密鑰，然後變更 ID。",
+    "Finance PDF": "財務 PDF",
+    "Leave dates blank to use all history (UTC+8).": "日期留空時統計完整歷史（UTC+8）。",
+    "Report scope": "報表範圍",
+    "Enabled users": "未停用的使用者",
+    "Users with consumption": "有累計用量的使用者",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "財務 PDF 暫時無法取得，請重試或縮短日期範圍。",
+    "Generating finance PDF…": "正在產生財務 PDF…",
+    "Generate PDF": "產生 PDF",
+    "Download PDF": "下載 PDF"
   },
   "Enter a positive balance conversion": "请输入大于零的余额换算比例",
   "Reused from Judge": "複用自 Judge",

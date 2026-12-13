@@ -6950,7 +6950,16 @@
     "ID change canceled. The original ID is retained.": "已取消修改，保留原 ID。",
     "Router applied the change. Continue to finish it.": "Router 已应用修改，请继续完成操作。",
     "Complete the writer cutover before changing the ID.": "请先完成数据库写入服务切换，再修改 ID。",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "请先确认另一种登录方式，再移除此通行密钥，然后修改 ID。"
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "请先确认另一种登录方式，再移除此通行密钥，然后修改 ID。",
+    "Finance PDF": "财务 PDF",
+    "Leave dates blank to use all history (UTC+8).": "日期留空时统计全部历史（UTC+8）。",
+    "Report scope": "报表范围",
+    "Enabled users": "未禁用用户",
+    "Users with consumption": "有累计消耗的用户",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "财务 PDF 暂不可用，请重试或缩短日期范围。",
+    "Generating finance PDF…": "正在生成财务 PDF…",
+    "Generate PDF": "生成 PDF",
+    "Download PDF": "下载 PDF"
   },
   "Enter a positive balance conversion": "请输入大于零的余额换算比例",
   "Reused from Judge": "复用自 Judge",

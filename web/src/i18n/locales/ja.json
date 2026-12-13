@@ -6123,7 +6123,16 @@
     "ID change canceled. The original ID is retained.": "ID の変更を取り消しました。元の ID は維持されます。",
     "Router applied the change. Continue to finish it.": "Router に変更が反映されました。続行して完了してください。",
     "Complete the writer cutover before changing the ID.": "ID を変更する前に、データベース書き込みサービスの切り替えを完了してください。",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "別のログイン方法を確認し、ID を変更する前にこのパスキーを削除してください。"
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "別のログイン方法を確認し、ID を変更する前にこのパスキーを削除してください。",
+    "Finance PDF": "財務 PDF",
+    "Leave dates blank to use all history (UTC+8).": "日付を空欄にすると全期間が対象になります（UTC+8）。",
+    "Report scope": "レポートの対象",
+    "Enabled users": "有効なユーザー",
+    "Users with consumption": "利用実績のあるユーザー",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "財務 PDF を取得できません。再試行するか、期間を短くしてください。",
+    "Generating finance PDF…": "財務 PDF を生成しています…",
+    "Generate PDF": "PDF を生成",
+    "Download PDF": "PDF をダウンロード"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Judge から再利用",
