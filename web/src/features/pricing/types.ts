@@ -229,7 +229,7 @@ export type ACUSelectionCandidate = {
   estimatedQuality?: number
   estimatedCallCost?: number
   quality: number
-  costCny: number
+  costCny?: number
   valueUtility: number
 }
 
@@ -240,7 +240,7 @@ export type ACUSelectionCorridorPoint = {
   selectedExecutionPresetId?: string
   reasoningEffort?: string
   selectedQuality: number
-  selectedCostCny: number
+  selectedCostCny?: number
   effectiveQualityBias?: number
   qualityWeight?: number
   costWeight?: number
@@ -261,7 +261,7 @@ export type ACUExecutionPresetSeries = {
   points: Array<{
     difficulty: number
     estimatedQuality: number
-    estimatedCallCost: number
+    estimatedCallCost?: number
     estimatedPayableCost?: number
   }>
 }

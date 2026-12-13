@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { getPricing } from '@/features/pricing/api'
 import {
@@ -42,6 +43,7 @@ import { RetailProfileDetails } from './acu-retail-profile-details'
 type ModelPrice = {
   modelId: string
   multiplier: string
+  visibleToUsers?: boolean
   referenceCurrency: 'USD' | 'CNY'
   referenceSource: string
   referenceObservedAt: string
@@ -114,16 +116,21 @@ export function ACURetailPricing() {
         }>('/api/option/acu-retail-pricing-report', signal),
         pricingData<RetailPriceModel[]>('/api/pricing?view=runtime', signal),
       ])
+      const publicModels = new Set(retail.map((model) => model.model_name))
+      const modelOrder =
+        request.kind === 'customer'
+          ? request.modelOrder.filter((modelId) => publicModels.has(modelId))
+          : request.modelOrder
       const selectedMediaCosts = Object.fromEntries(
         Object.entries(router.mediaCosts ?? {}).filter(([modelId]) =>
-          request.modelOrder.includes(modelId)
+          modelOrder.includes(modelId)
         )
       )
       const report = buildRetailPricingReport(
         router.profiles,
         retail,
         router.generatedAt,
-        request.modelOrder,
+        modelOrder,
         selectedMediaCosts
       )
       if (!report.rows.length) throw new Error(t('No models found'))
@@ -170,6 +177,12 @@ export function ACURetailPricing() {
         setPreview(false)
         setPublication(result.data)
         void client.invalidateQueries({ queryKey: ['acu-retail-pricing'] })
+        if (result.data.status === 'effective') {
+          void client.invalidateQueries({ queryKey: ['pricing'] })
+          void client.invalidateQueries({
+            queryKey: ['acu-selection-corridor'],
+          })
+        }
       } else if (result.submittedDraft === currentDraft.current) {
         setPreview(true)
       }
@@ -440,6 +453,7 @@ export function ACURetailPricing() {
                 t('Suggested multiplier from historical costs'),
                 t('Top profiles by protocol'),
                 t('Fixed settlement multiplier'),
+                t('User visibility'),
                 t('Relative to official price'),
                 t('Details'),
               ].map((label) => (
@@ -451,6 +465,7 @@ export function ACURetailPricing() {
           </thead>
           <tbody>
             {visibleModels.map(([id, model]) => {
+              const visibleToUsers = model?.visibleToUsers !== false
               const rows = rowsByModel.get(id) ?? []
               const quote = published.get(id)
               const embedding = quote && isFixedEmbeddingPrice(quote)
@@ -528,6 +543,38 @@ export function ACURetailPricing() {
                       model?.multiplier || '—'
                     )}
                   </td>
+                  <td className='px-2 py-2'>
+                    {model ? (
+                      <div className='flex items-center gap-3'>
+                        {draft && (
+                          <Switch
+                            aria-label={`${id} ${t('Show to users')}`}
+                            checked={visibleToUsers}
+                            disabled={
+                              mutation.isPending && mutation.variables === true
+                            }
+                            onCheckedChange={(checked) =>
+                              changeDraft({
+                                ...draft,
+                                models: draft.models.map((item) =>
+                                  item.modelId === id
+                                    ? { ...item, visibleToUsers: checked }
+                                    : item
+                                ),
+                              })
+                            }
+                          />
+                        )}
+                        <span>
+                          {visibleToUsers
+                            ? t('Shown to users')
+                            : t('Hidden from users')}
+                        </span>
+                      </div>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                   <td className='px-2 py-2 tabular-nums'>
                     {costMultiplier(officialRatio)}
                   </td>
@@ -600,13 +647,16 @@ export function ACURetailPricing() {
                   }
                   changeDraft({
                     ...draft,
-                    models: parsed.map((model) => ({
-                      ...model,
-                      multiplier:
-                        draft.models.find(
-                          (item) => item.modelId === model.modelId
-                        )?.multiplier ?? '',
-                    })),
+                    models: parsed.map((model) => {
+                      const current = draft.models.find(
+                        (item) => item.modelId === model.modelId
+                      )
+                      return {
+                        ...model,
+                        multiplier: current?.multiplier ?? '',
+                        visibleToUsers: current?.visibleToUsers,
+                      }
+                    }),
                   })
                   setReferenceError('')
                   setPendingReferences(false)
@@ -659,7 +709,7 @@ export function ACURetailPricing() {
                 checked={confirmed}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
-              {t('Confirm all model multipliers and reference prices')}
+              {t('Confirm model multipliers, reference prices, and visibility')}
             </label>
           )}
           <Button

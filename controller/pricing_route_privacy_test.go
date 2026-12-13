@@ -31,12 +31,26 @@ func TestPublicPricingCorridorHidesInternalRouteIdentityAndUsesPublicNotes(t *te
 	previousOptions := common.OptionMap
 	t.Cleanup(func() { common.OptionMap = previousOptions })
 	common.OptionMap = map[string]string{
-		"ACUProfilePublicNotes": `{"private-provider:model:messages":"Suitable for long conversations"}`,
+		"ACUProfilePublicNotes":  `{"private-provider:model:messages":"Suitable for long conversations"}`,
+		"ACUGlobalRoutingPolicy": `{"modelPolicy":"custom_allowlist","allowedModelIds":["claude-opus-5-5"]}`,
 	}
 	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		assert.Equal(t, "1", r.URL.Query().Get("includeVisibilityMetadata"))
+		var policy map[string]interface{}
+		if assert.NoError(t, common.DecodeJson(r.Body, &policy)) {
+			assert.Equal(t, []interface{}{"claude-opus-5-5"}, policy["allowedModelIds"])
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"series":{},"pricing":{"model":{
+			"hiddenModelIds":["claude-opus-5-5"],
+			"series":{"balanced":[{"selectedModelId":"claude-opus-5-5","selectedCostCny":12345,
+			  "candidates":[{"modelId":"claude-opus-5.5","estimatedCallCost":12345,"costCny":12345,"quality":90},
+			  {"modelId":"model","costCny":1.25}]}]},
+			"effective":[{"selectedModelId":"claude-opus-5-5","selectedCostCny":12345}],
+			"executionPresetSeries":[{"modelId":"claude-opus-5-5","points":[{"estimatedQuality":90,"estimatedCallCost":12345,"estimatedPayableCost":12345}]}],
+			"pricing":{"claude-opus-5-5":{"payableInputPriceCnyPerMillion":12345},
+			"claude-opus-5.5":{"payableInputPriceCnyPerMillion":12345},"model":{
 				"executionProfileId":"private-provider:model:messages",
 				"provider":"private-provider","channel":"secret-channel","internalNote":"private memo",
 				"payableInputPriceCnyPerMillion":1.25,"payableOutputPriceCnyPerMillion":5,
@@ -76,9 +90,13 @@ func TestPublicPricingCorridorHidesInternalRouteIdentityAndUsesPublicNotes(t *te
 			GetACUSelectionCorridor(c)
 		}
 		require.Equal(t, http.StatusOK, response.Code)
-		for _, private := range []string{"private-provider", "other-provider", "Private Supplier", "Other Supplier", "private.example", "private memo", "secret-channel", "untrusted upstream note"} {
+		for _, private := range []string{"private-provider", "other-provider", "Private Supplier", "Other Supplier", "private.example", "private memo", "secret-channel", "untrusted upstream note", "hiddenModelIds", "12345"} {
 			assert.NotContains(t, response.Body.String(), private)
 		}
+		assert.Contains(t, response.Body.String(), `"selectedModelId":"claude-opus-5-5"`)
+		assert.Contains(t, response.Body.String(), `"modelId":"claude-opus-5.5","quality":90`)
+		assert.Contains(t, response.Body.String(), `"costCny":1.25`)
+		assert.Contains(t, response.Body.String(), `"estimatedQuality":90`)
 		var payload struct {
 			Data struct {
 				Pricing map[string]struct {
@@ -94,6 +112,7 @@ func TestPublicPricingCorridorHidesInternalRouteIdentityAndUsesPublicNotes(t *te
 			} `json:"data"`
 		}
 		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+		require.Len(t, payload.Data.Pricing, 1)
 		price := payload.Data.Pricing["model"]
 		require.Len(t, price.Routes, 2)
 		assert.Regexp(t, `^Line [0-9]{4}$`, price.Routes[0].Name)
