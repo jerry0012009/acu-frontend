@@ -320,7 +320,8 @@ func overlayACUPricing(catalog *acuPricingCatalog, current []model.Pricing) []mo
 		result = append(result, item)
 	}
 	for _, item := range current {
-		if !isEmbeddingPricing(item) && !common.IsImageGenerationModel(item.ModelName) && !strings.HasPrefix(item.ModelName, "grok-imagine-video") {
+		seedance := strings.HasPrefix(item.ModelName, "doubao-seedance-") && slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo)
+		if !isEmbeddingPricing(item) && !common.IsImageGenerationModel(item.ModelName) && !strings.HasPrefix(item.ModelName, "grok-imagine-video") && !seedance {
 			continue
 		}
 		if slices.ContainsFunc(result, func(existing model.Pricing) bool { return existing.ModelName == item.ModelName }) {

@@ -27,7 +27,11 @@ export type RetailPriceModel = {
     output_cny: number
     input_cny_per_million?: number
     text_output_cny_per_million?: number
-    official_reference?: { output_usd: number; fx_cny_per_usd: number }
+    official_reference?: {
+      output_usd: number
+      fx_cny_per_usd: number
+      basis?: string
+    }
   }
 }
 
@@ -209,6 +213,15 @@ export function buildRetailPricingReport(
     if (model.media_pricing) {
       const media = model.media_pricing
       const reference = media.official_reference
+      const seedance720 =
+        media.unit === 'second' &&
+        modelId.startsWith('doubao-seedance-') &&
+        reference?.basis === 'official_720p_5s_example'
+      // Match the video adaptor's pixel-area billing to the 16:9 reference.
+      const scale = seedance720 ? (1280 * 720) / (864 * 480) : 1
+      let tier = '媒体输出'
+      if (seedance720) tier += ' 720p'
+      else if (reference?.basis === 'video_480p') tier += ' 480p'
       const costs = mediaEntries.filter(
         (c) => c.unit === media.unit && valid(c.costCny)
       )
@@ -218,7 +231,7 @@ export function buildRetailPricingReport(
         : first
       rows.push({
         modelId,
-        tier: '媒体输出',
+        tier,
         unit:
           {
             image: '元/张',
@@ -227,10 +240,10 @@ export function buildRetailPricingReport(
             million_image_tokens: '元/百万图像 token',
           }[media.unit] ?? media.unit,
         retail: configuredModel
-          ? reportPrices({ outputPricePerMillion: media.output_cny })
+          ? reportPrices({ outputPricePerMillion: media.output_cny * scale })
           : reportPrices(undefined),
-        preferred: ['—', amount(first), '—', '—'],
-        average: ['—', amount(mean), '—', '—'],
+        preferred: ['—', amount(first * scale), '—', '—'],
+        average: ['—', amount(mean * scale), '—', '—'],
         reference: reportPrices({
           outputPricePerMillion: reference
             ? reference.output_usd * reference.fx_cny_per_usd
