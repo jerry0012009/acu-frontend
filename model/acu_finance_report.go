@@ -89,7 +89,7 @@ func financeReadOnly(db *gorm.DB, snapshot string, read func(*gorm.DB) error) er
 					return err
 				}
 			}
-			if err := tx.Exec("SET LOCAL statement_timeout = '115s'").Error; err != nil {
+			if err := tx.Exec("SET LOCAL statement_timeout = '200s'").Error; err != nil {
 				return err
 			}
 			if err := tx.Exec("SET LOCAL lock_timeout = '1s'").Error; err != nil {
@@ -258,14 +258,33 @@ func financeUsage(tx *gorm.DB, filter FinanceReportFilter, accounts []FinanceRep
 	if joinLedger {
 		identity := "f.log_id=l.request_id AND f.user_id=l.user_id AND f.token_id=l.token_id"
 		if dialect == "postgres" {
-			ledger = " LEFT JOIN LATERAL (SELECT actual_total_cash_cost_cny AS ledger_cost, user_charge_cny AS ledger_charge, effective_provider_cash_cost_cny AS ledger_provider_cost FROM acu_usage_finalizes f WHERE " +
-				identity + " AND status='finalized' ORDER BY f.id DESC LIMIT 1) f ON TRUE"
+			guard := ""
+			if lastID != 0 {
+				// Most matched settlements cluster near the call timestamps.
+				// Read these through the paid-settlement index in one pass.
+				// The exact identity lookup still covers delayed and free rows.
+				var times struct{ First, Last int64 }
+				if err := tx.Table("logs").Select("COALESCE(MIN(created_at),0) AS first,COALESCE(MAX(created_at),0) AS last").
+					Where("id >= ? AND id <= ?", firstID, lastID).Take(&times).Error; err != nil {
+					return nil, err
+				}
+				ledger = " LEFT JOIN (SELECT DISTINCT ON (log_id,user_id,token_id) log_id,user_id,token_id,actual_total_cash_cost_cny, user_charge_cny, effective_provider_cash_cost_cny FROM acu_usage_finalizes WHERE status='finalized' AND final_quota>0 AND created_at>=? AND created_at<=? ORDER BY log_id,user_id,token_id,id DESC) batch_ledger" +
+					" ON batch_ledger.log_id=l.request_id AND batch_ledger.user_id=l.user_id AND batch_ledger.token_id=l.token_id"
+				args = append([]any{times.First - 86400, times.Last + 86400}, args...)
+				guard = "batch_ledger.log_id IS NULL AND "
+			}
+			ledger += " LEFT JOIN LATERAL (SELECT actual_total_cash_cost_cny AS ledger_cost, user_charge_cny AS ledger_charge, effective_provider_cash_cost_cny AS ledger_provider_cost FROM acu_usage_finalizes f WHERE " +
+				guard + identity + " AND status='finalized' ORDER BY f.id DESC LIMIT 1) f ON TRUE"
+			ledgerFields = "f.ledger_cost, f.ledger_charge, f.ledger_provider_cost"
+			if lastID != 0 {
+				ledgerFields = "COALESCE(batch_ledger.actual_total_cash_cost_cny,f.ledger_cost) AS ledger_cost, COALESCE(batch_ledger.user_charge_cny,f.ledger_charge) AS ledger_charge, COALESCE(batch_ledger.effective_provider_cash_cost_cny,f.ledger_provider_cost) AS ledger_provider_cost"
+			}
 		} else {
 			// A single row per log identity keeps a delayed retry from
 			// multiplying the original request's financial facts.
 			ledger = " LEFT JOIN (SELECT log_id, user_id, token_id, MAX(actual_total_cash_cost_cny) AS ledger_cost, MAX(user_charge_cny) AS ledger_charge, MAX(effective_provider_cash_cost_cny) AS ledger_provider_cost FROM acu_usage_finalizes WHERE status='finalized' GROUP BY log_id,user_id,token_id) f ON " + identity
+			ledgerFields = "f.ledger_cost, f.ledger_charge, f.ledger_provider_cost"
 		}
-		ledgerFields = "f.ledger_cost, f.ledger_charge, f.ledger_provider_cost"
 	}
 
 	metadata := safeJSON("l.other")

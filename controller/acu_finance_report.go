@@ -122,7 +122,7 @@ func StartACUFinanceReport(c *gin.Context) {
 }
 
 func runFinanceJob(job *financeJob) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute+30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	pdf, err := service.GenerateFinanceReport(ctx, job.filter)
 	financeJobs.Lock()
