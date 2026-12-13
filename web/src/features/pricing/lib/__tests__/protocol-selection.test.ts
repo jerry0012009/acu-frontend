@@ -36,6 +36,13 @@ test('Gemini-only models retain Gemini quotes and media prices use their actual 
   )
   assert.equal(
     mediaPriceUnit({
+      model_name: 'doubao-seedance-2.5',
+      supported_endpoint_types: ['openai-video'],
+    } as PricingModel),
+    'second'
+  )
+  assert.equal(
+    mediaPriceUnit({
       model_name: 'image-test',
       supported_endpoint_types: ['image-generation'],
     } as PricingModel),

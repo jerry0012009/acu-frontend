@@ -266,6 +266,35 @@ test('per-call prices stay separate from token prices and average same-unit chan
   assert.equal(rows[0].average[1], '0.3')
 })
 
+test('Seedance compares retail and supply per second at the reference resolution', () => {
+  const id = 'doubao-seedance-2.5'
+  const { rows } = buildRetailPricingReport(
+    [],
+    [
+      {
+        model_name: id,
+        media_pricing: {
+          unit: 'second',
+          output_cny: 0.45,
+          official_reference: {
+            output_usd: 0.2,
+            fx_cny_per_usd: 5,
+            basis: 'official_720p_5s_example',
+          },
+        },
+      },
+    ],
+    timestamp,
+    [],
+    { [id]: [{ unit: 'second', costCny: 0.225 }] }
+  )
+  assert.equal(rows[0].tier, '媒体输出 720p')
+  assert.equal(rows[0].retail[1], '1')
+  assert.equal(rows[0].preferred[1], '0.5')
+  assert.equal(rows[0].average[1], '0.5')
+  assert.equal(relativeRetailPrices(rows[0])[1], '×1')
+})
+
 test('media channel prices add missing video models to the export', () => {
   const { rows } = buildRetailPricingReport([], [], timestamp, [], {
     'doubao-seedance-2.0': [

@@ -112,7 +112,8 @@ export function mediaPriceUnit(
   model: PricingModel
 ): 'second' | 'image' | 'request' {
   if (
-    model.model_name.startsWith('grok-imagine-video') &&
+    (model.model_name.startsWith('grok-imagine-video') ||
+      model.model_name.startsWith('doubao-seedance-')) &&
     model.supported_endpoint_types?.includes('openai-video')
   ) {
     return 'second'

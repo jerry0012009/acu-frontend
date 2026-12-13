@@ -109,11 +109,13 @@ export function ACURetailPricing() {
     }) => {
       const signal = AbortSignal.timeout(40_000)
       const [router, retail] = await Promise.all([
-        pricingData<{
-          generatedAt: string
-          profiles: RouterPricingProfile[]
-          mediaCosts?: MediaCosts
-        }>('/api/option/acu-retail-pricing-report', signal),
+        request.kind === 'full'
+          ? pricingData<{
+              generatedAt: string
+              profiles: RouterPricingProfile[]
+              mediaCosts?: MediaCosts
+            }>('/api/option/acu-retail-pricing-report', signal)
+          : null,
         pricingData<RetailPriceModel[]>('/api/pricing?view=runtime', signal),
       ])
       const publicModels = new Set(retail.map((model) => model.model_name))
@@ -121,16 +123,25 @@ export function ACURetailPricing() {
         request.kind === 'customer'
           ? request.modelOrder.filter((modelId) => publicModels.has(modelId))
           : request.modelOrder
+      const selected = new Set(modelOrder)
+      for (const model of retail) {
+        if (
+          model.media_pricing &&
+          model.model_name.toLowerCase().includes(filter)
+        ) {
+          selected.add(model.model_name)
+        }
+      }
       const selectedMediaCosts = Object.fromEntries(
-        Object.entries(router.mediaCosts ?? {}).filter(([modelId]) =>
-          modelOrder.includes(modelId)
+        Object.entries(router?.mediaCosts ?? {}).filter(([modelId]) =>
+          selected.has(modelId)
         )
       )
       const report = buildRetailPricingReport(
-        router.profiles,
+        router?.profiles ?? [],
         retail,
-        router.generatedAt,
-        modelOrder,
+        router?.generatedAt ?? new Date().toISOString(),
+        [...selected],
         selectedMediaCosts
       )
       if (!report.rows.length) throw new Error(t('No models found'))

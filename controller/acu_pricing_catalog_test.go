@@ -15,10 +15,10 @@ import (
 func TestOverlayACUPricingPreservesMediaBilling(t *testing.T) {
 	image := model.Pricing{ModelName: "grok-imagine-image", ModelPrice: 0.001, QuotaType: 1}
 	video := model.Pricing{ModelName: "grok-imagine-video", ModelPrice: 0.002, QuotaType: 1}
+	seedance := model.Pricing{ModelName: "doubao-seedance-2.5", ModelPrice: 0.09, QuotaType: 1, SupportedEndpointTypes: []constant.EndpointType{constant.EndpointTypeOpenAIVideo}}
 	gemini := model.Pricing{ModelName: "gemini-3.1-flash-image-preview", BillingMode: "tiered_expr"}
-	got := overlayACUPricing(&acuPricingCatalog{Auto: acuPricingAuto{ModelID: "acu-auto"}}, []model.Pricing{image, video, gemini, {ModelName: "unpublished-text"}})
-	require.Len(t, got, 4)
-	assert.Equal(t, []model.Pricing{image, video, gemini}, got[1:])
+	got := overlayACUPricing(&acuPricingCatalog{Auto: acuPricingAuto{ModelID: "acu-auto"}}, []model.Pricing{image, video, seedance, gemini, {ModelName: "unpublished-text"}})
+	assert.Equal(t, []model.Pricing{image, video, seedance, gemini}, got[1:])
 }
 
 func TestACUProtocolEndpointsKeepGeminiDistinctFromChat(t *testing.T) {
