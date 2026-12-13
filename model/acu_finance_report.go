@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -37,10 +39,15 @@ func ReadFinanceReport(ctx context.Context, filter FinanceReportFilter, quotaToC
 	var usage []FinanceReportUsage
 	readLog := func(tx *gorm.DB) error {
 		var err error
-		usage, err = financeUsage(tx, filter, accounts, quotaToCNY, cashRates, DB == LOG_DB)
+		shortRange := filter.Start != 0 && filter.End != 0 && filter.End-filter.Start < 8*86400
+		if tx.Dialector.Name() == "postgres" && !shortRange {
+			usage, err = financePostgresHistory(tx, filter, accounts, quotaToCNY, cashRates)
+		} else {
+			usage, err = financeUsage(tx, filter, accounts, quotaToCNY, cashRates, DB == LOG_DB, 0, 0)
+		}
 		return err
 	}
-	err := financeReadOnly(DB.WithContext(ctx), func(tx *gorm.DB) error {
+	err := financeReadOnly(DB.WithContext(ctx), "", func(tx *gorm.DB) error {
 		groups, err := loadUserLabelGroups(tx)
 		if err != nil {
 			return err
@@ -64,12 +71,12 @@ func ReadFinanceReport(ctx context.Context, filter FinanceReportFilter, quotaToC
 		return nil
 	})
 	if err == nil && DB != LOG_DB {
-		err = financeReadOnly(LOG_DB.WithContext(ctx), readLog)
+		err = financeReadOnly(LOG_DB.WithContext(ctx), "", readLog)
 	}
 	return accounts, usage, err
 }
 
-func financeReadOnly(db *gorm.DB, read func(*gorm.DB) error) error {
+func financeReadOnly(db *gorm.DB, snapshot string, read func(*gorm.DB) error) error {
 	isolation := sql.LevelRepeatableRead
 	if db.Dialector.Name() == "sqlite" {
 		isolation = sql.LevelSerializable
@@ -77,7 +84,12 @@ func financeReadOnly(db *gorm.DB, read func(*gorm.DB) error) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		switch db.Dialector.Name() {
 		case "postgres":
-			if err := tx.Exec("SET LOCAL statement_timeout = '470s'").Error; err != nil {
+			if snapshot != "" {
+				if err := tx.Exec("SET TRANSACTION SNAPSHOT '" + snapshot + "'").Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Exec("SET LOCAL statement_timeout = '115s'").Error; err != nil {
 				return err
 			}
 			if err := tx.Exec("SET LOCAL lock_timeout = '1s'").Error; err != nil {
@@ -91,7 +103,82 @@ func financeReadOnly(db *gorm.DB, read func(*gorm.DB) error) error {
 	}, &sql.TxOptions{ReadOnly: true, Isolation: isolation})
 }
 
-func financeUsage(tx *gorm.DB, filter FinanceReportFilter, accounts []FinanceReportAccount, quotaToCNY decimal.Decimal, cashRates string, joinLedger bool) ([]FinanceReportUsage, error) {
+var financeSnapshotID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{8}-[0-9]{1,10}$`)
+
+// Keep broad reports on indexed, bounded primary-key ranges. Import the same
+// read-only snapshot in both readers so open billing activity cannot move a
+// log or its settlement across batches.
+func financePostgresHistory(tx *gorm.DB, filter FinanceReportFilter, accounts []FinanceReportAccount, conversion decimal.Decimal, rates string) ([]FinanceReportUsage, error) {
+	var bounds struct{ First, Last int64 }
+	q := tx.Table("logs").Select("COALESCE(MIN(id),0) AS first,COALESCE(MAX(id),0) AS last")
+	if filter.Start != 0 {
+		q = q.Where("created_at >= ?", filter.Start)
+	}
+	if filter.End != 0 {
+		q = q.Where("created_at < ?", filter.End)
+	}
+	if err := q.Take(&bounds).Error; err != nil {
+		return nil, err
+	}
+	if bounds.Last == 0 {
+		return nil, nil
+	}
+	size := max(int64(40000), (bounds.Last-bounds.First)/64+1)
+	batches := make([][]FinanceReportUsage, (bounds.Last-bounds.First)/size+1)
+	db, err := LOG_DB.DB()
+	if err != nil {
+		return nil, err
+	}
+	openLimit := db.Stats().MaxOpenConnections
+	if len(batches) == 1 || (openLimit > 0 && openLimit < 4) {
+		for index := range batches {
+			first := bounds.First + int64(index)*size
+			last := min(first+size-1, bounds.Last)
+			rows, err := financeUsage(tx, filter, accounts, conversion, rates, DB == LOG_DB, first, last)
+			if err != nil {
+				return nil, err
+			}
+			batches[index] = rows
+		}
+	} else {
+		var snapshot string
+		if err := tx.Raw("SELECT pg_export_snapshot()").Scan(&snapshot).Error; err != nil {
+			return nil, err
+		}
+		if !financeSnapshotID.MatchString(snapshot) {
+			return nil, errors.New("invalid PostgreSQL finance snapshot")
+		}
+		group, ctx := errgroup.WithContext(tx.Statement.Context)
+		group.SetLimit(2)
+		for index := range batches {
+			if ctx.Err() != nil {
+				break
+			}
+			first := bounds.First + int64(index)*size
+			last := min(first+size-1, bounds.Last)
+			group.Go(func() error {
+				return financeReadOnly(LOG_DB.WithContext(ctx), snapshot, func(batch *gorm.DB) error {
+					var err error
+					batches[index], err = financeUsage(batch, filter, accounts, conversion, rates, DB == LOG_DB, first, last)
+					return err
+				})
+			})
+		}
+		if err := group.Wait(); err != nil {
+			return nil, err
+		}
+		if err := tx.Statement.Context.Err(); err != nil {
+			return nil, err
+		}
+	}
+	var totals []FinanceReportUsage
+	for _, rows := range batches {
+		totals = append(totals, rows...)
+	}
+	return totals, nil
+}
+
+func financeUsage(tx *gorm.DB, filter FinanceReportFilter, accounts []FinanceReportAccount, quotaToCNY decimal.Decimal, cashRates string, joinLedger bool, firstID, lastID int64) ([]FinanceReportUsage, error) {
 	dialect := tx.Dialector.Name()
 	var safeJSON func(string) string
 	var field func(string, string) string
@@ -138,6 +225,10 @@ func financeUsage(tx *gorm.DB, filter FinanceReportFilter, accounts []FinanceRep
 	args := []any{}
 	var where strings.Builder
 	where.WriteString(" WHERE l.type IN (2,5,6)")
+	if lastID != 0 {
+		where.WriteString(" AND l.id >= ? AND l.id <= ?")
+		args = append(args, firstID, lastID)
+	}
 	if filter.Start != 0 {
 		where.WriteString(" AND l.created_at >= ?")
 		args = append(args, filter.Start)
@@ -166,7 +257,7 @@ func financeUsage(tx *gorm.DB, filter FinanceReportFilter, accounts []FinanceRep
 	ledgerFields := "CAST(NULL AS DECIMAL(24,16)) AS ledger_cost, CAST(NULL AS DECIMAL(24,16)) AS ledger_charge, CAST(NULL AS DECIMAL(24,16)) AS ledger_provider_cost"
 	if joinLedger {
 		identity := "f.log_id=l.request_id AND f.user_id=l.user_id AND f.token_id=l.token_id"
-		if dialect == "postgres" && filter.Start != 0 && filter.End != 0 && filter.End-filter.Start < 8*86400 {
+		if dialect == "postgres" {
 			ledger = " LEFT JOIN LATERAL (SELECT actual_total_cash_cost_cny AS ledger_cost, user_charge_cny AS ledger_charge, effective_provider_cash_cost_cny AS ledger_provider_cost FROM acu_usage_finalizes f WHERE " +
 				identity + " AND status='finalized' ORDER BY f.id DESC LIMIT 1) f ON TRUE"
 		} else {
