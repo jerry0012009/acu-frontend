@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/QuantumNous/new-api/model"
@@ -28,5 +29,8 @@ func TestReportMediaCostsPreserveChannelOrderAndNativeUnits(t *testing.T) {
 	require.InDelta(t, 1/mediaFX, costs["grok-imagine-video"][0].OfficialMultiplier, 1e-10)
 	require.InDelta(t, 0.05970445103857956*operation_setting.USDExchangeRate, costs["doubao-seedance-2.0"][0].CostCny, 1e-10)
 	require.InDelta(t, 0.029852225519285232*operation_setting.USDExchangeRate, costs["doubao-seedance-2.0-mini"][0].CostCny, 1e-10)
+	require.InDelta(t, 0.99, costs["doubao-seedance-2.0"][0].ReferenceCny, 1e-10)
+	_, err := json.Marshal(costs)
+	require.NoError(t, err)
 	require.NotContains(t, costs, "unknown")
 }

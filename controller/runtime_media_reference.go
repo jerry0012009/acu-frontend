@@ -45,6 +45,12 @@ var mediaTariffs = map[string]mediaTariff{
 	"gpt-image-2.5-sunburst": {"image", "GPT Image 2.5 Sunburst", openAIMediaCalc, "image_medium_1k", 439 * 30.0 / 1e6, true},
 	"gpt-image-2.6-flare":    {"image", "GPT Image 2.6 Flare", openAIMediaCalc, "image_medium_1k", 1449 * 30.0 / 1e6, true},
 	"gpt-image-2.6-sunburst": {"image", "GPT Image 2.6 Sunburst", openAIMediaCalc, "image_medium_1k", 1449 * 30.0 / 1e6, true},
+	// Seedance's official calculator bills by generated tokens. These per-second
+	// values use the vendor's published 16:9, 720p, 5-second examples.
+	"doubao-seedance-2.0":      {"second", "Doubao Seedance 2.0", "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh&redirect=1", "official_720p_5s_example", 0.99 / mediaFX, false},
+	"doubao-seedance-2.0-fast": {"second", "Doubao Seedance 2.0 Fast", "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh&redirect=1", "official_720p_5s_example", 0.80 / mediaFX, false},
+	"doubao-seedance-2.0-mini": {"second", "Doubao Seedance 2.0 Mini", "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh&redirect=1", "official_720p_5s_example", 0.50 / mediaFX, false},
+	"doubao-seedance-2.5":      {"second", "Doubao Seedance 2.5", "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh&redirect=1", "official_720p_5s_example", 1.51 / mediaFX, false},
 }
 
 var mediaReferenceAliases = map[string]string{

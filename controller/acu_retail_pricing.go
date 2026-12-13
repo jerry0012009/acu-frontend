@@ -32,6 +32,9 @@ func GetACURetailPricingReport(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if result == nil {
+		result = make(map[string]interface{})
+	}
 	var channels []model.Channel
 	err = model.DB.WithContext(c.Request.Context()).Select("id", "name", "models", "base_url", "priority").
 		Where("status = ?", common.ChannelStatusEnabled).Order("priority DESC, id ASC").Find(&channels).Error

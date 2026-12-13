@@ -27,6 +27,9 @@ type reportMediaCost struct {
 // Estimates are admin-only and never enter task settlement or routing.
 func reportMediaCosts(channels []model.Channel) map[string][]reportMediaCost {
 	result := make(map[string][]reportMediaCost)
+	finite := func(value float64) bool {
+		return !math.IsNaN(value) && !math.IsInf(value, 0)
+	}
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 	for _, channel := range channels {
@@ -43,11 +46,15 @@ func reportMediaCosts(channels []model.Channel) map[string][]reportMediaCost {
 				multiplier := ratio_setting.GetGroupRatio(channel.Group)
 				costCny := nominal * multiplier * operation_setting.USDExchangeRate
 				referenceCny := mediaTariffs[name].outputUSD * mediaFX
+				officialMultiplier := costCny / referenceCny
+				if !finite(nominal) || !finite(multiplier) || !finite(costCny) ||
+					!finite(referenceCny) || !finite(officialMultiplier) {
+					continue
+				}
 				result[name] = append(result[name], reportMediaCost{
 					ChannelID: channel.Id, Unit: "second", CreditsPerCny: 1,
 					Multiplier: multiplier, CostCny: costCny,
-					ReferenceCny:       referenceCny,
-					OfficialMultiplier: costCny / referenceCny,
+					ReferenceCny: referenceCny, OfficialMultiplier: officialMultiplier,
 				})
 				continue
 			}
@@ -83,10 +90,14 @@ func reportMediaCosts(channels []model.Channel) map[string][]reportMediaCost {
 			if factor, err := strconv.ParseFloat(common.OptionMap["ACUMediaCostFactor:"+name], 64); err == nil && factor > 0 && factor <= 10000 {
 				multiplier *= factor
 			}
+			if !finite(nominal) || !finite(multiplier) || !finite(tariff.outputUSD) ||
+				!finite(mediaFX) || mediaFX <= 0 || tariff.outputUSD <= 0 {
+				continue
+			}
 			row := reportMediaCost{ChannelID: channel.Id, Unit: tariff.unit, CreditsPerCny: 1, Multiplier: multiplier}
 			row.CostCny = nominal * row.Multiplier / row.CreditsPerCny
 			row.OfficialMultiplier = row.CostCny / (tariff.outputUSD * mediaFX)
-			if row.OfficialMultiplier > 0 && !math.IsInf(row.OfficialMultiplier, 0) {
+			if finite(row.CostCny) && finite(row.OfficialMultiplier) && row.OfficialMultiplier > 0 {
 				result[name] = append(result[name], row)
 			}
 		}
@@ -100,8 +111,8 @@ func seedanceReference(model string) *runtimeMediaReference {
 		return nil
 	}
 	return &runtimeMediaReference{
-		Unit: "second", OutputUSD: tariff.outputUSD, FX: 1, FXDate: "",
-		ObservedAt: "2026-12-12", Model: tariff.model, Basis: tariff.basis,
-		Estimated: true, Family: true,
+		Unit: tariff.unit, OutputUSD: tariff.outputUSD, FX: mediaFX, FXDate: mediaFXDate,
+		ObservedAt: "2026-12-13", SourceURL: tariff.source, Model: tariff.model,
+		Basis: tariff.basis, Family: true,
 	}
 }
