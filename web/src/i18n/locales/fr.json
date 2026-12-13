@@ -6123,7 +6123,16 @@
     "ID change canceled. The original ID is retained.": "Changement annulé. L’ID d’origine est conservé.",
     "Router applied the change. Continue to finish it.": "Router a appliqué le changement. Continuez pour le finaliser.",
     "Complete the writer cutover before changing the ID.": "Terminez le basculement des services d’écriture avant de changer l’ID.",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "Vérifiez une autre méthode de connexion, puis supprimez cette clé d’accès avant de changer l’ID."
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Vérifiez une autre méthode de connexion, puis supprimez cette clé d’accès avant de changer l’ID.",
+    "Finance PDF": "PDF financier",
+    "Leave dates blank to use all history (UTC+8).": "Laissez les dates vides pour inclure tout l’historique (UTC+8).",
+    "Report scope": "Périmètre du rapport",
+    "Enabled users": "Utilisateurs actifs",
+    "Users with consumption": "Utilisateurs ayant consommé",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "Le PDF financier est indisponible. Réessayez ou choisissez une période plus courte.",
+    "Generating finance PDF…": "Génération du PDF financier…",
+    "Generate PDF": "Générer le PDF",
+    "Download PDF": "Télécharger le PDF"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Réutilisé depuis le Judge",

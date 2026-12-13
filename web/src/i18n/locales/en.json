@@ -6752,7 +6752,16 @@
     "ID change canceled. The original ID is retained.": "ID change canceled. The original ID is retained.",
     "Router applied the change. Continue to finish it.": "Router applied the change. Continue to finish it.",
     "Complete the writer cutover before changing the ID.": "Complete the writer cutover before changing the ID.",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "Verify another sign-in method, then remove this passkey before changing the ID."
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Verify another sign-in method, then remove this passkey before changing the ID.",
+    "Finance PDF": "Finance PDF",
+    "Leave dates blank to use all history (UTC+8).": "Leave dates blank to use all history (UTC+8).",
+    "Report scope": "Report scope",
+    "Enabled users": "Enabled users",
+    "Users with consumption": "Users with consumption",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "Finance PDF unavailable. Try again or choose a shorter date range.",
+    "Generating finance PDF…": "Generating finance PDF…",
+    "Generate PDF": "Generate PDF",
+    "Download PDF": "Download PDF"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Reused from Judge",

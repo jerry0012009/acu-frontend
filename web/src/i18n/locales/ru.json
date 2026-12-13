@@ -6125,7 +6125,16 @@
     "ID change canceled. The original ID is retained.": "Смена отменена. Исходный ID сохранён.",
     "Router applied the change. Continue to finish it.": "Router применил изменение. Продолжите, чтобы завершить операцию.",
     "Complete the writer cutover before changing the ID.": "Завершите переключение служб записи перед сменой ID.",
-    "Verify another sign-in method, then remove this passkey before changing the ID.": "Проверьте другой способ входа и удалите этот ключ доступа перед сменой ID."
+    "Verify another sign-in method, then remove this passkey before changing the ID.": "Проверьте другой способ входа и удалите этот ключ доступа перед сменой ID.",
+    "Finance PDF": "Финансовый PDF",
+    "Leave dates blank to use all history (UTC+8).": "Оставьте даты пустыми, чтобы включить всю историю (UTC+8).",
+    "Report scope": "Охват отчёта",
+    "Enabled users": "Активные пользователи",
+    "Users with consumption": "Пользователи с расходами",
+    "Finance PDF unavailable. Try again or choose a shorter date range.": "Финансовый PDF недоступен. Повторите попытку или выберите более короткий период.",
+    "Generating finance PDF…": "Формирование финансового PDF…",
+    "Generate PDF": "Сформировать PDF",
+    "Download PDF": "Скачать PDF"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Переиспользовано из Judge",

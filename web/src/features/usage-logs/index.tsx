@@ -15,6 +15,7 @@ import {
 } from './components/acu-channel-monitor'
 import { ACUWorkTimeline } from './components/acu-work-timeline'
 import { UserInfoDialog } from './components/dialogs/user-info-dialog'
+import { FinanceReportExport } from './components/finance-report-export'
 import {
   type LogsViewScope,
   UsageLogsProvider,
@@ -154,7 +155,10 @@ function UsageLogsContent() {
         {canManageScope && (
           <SectionPageLayout.Actions>
             {activeCategory === 'common' && viewScope === 'all' && (
-              <MigrationActions kind='log' />
+              <>
+                <FinanceReportExport />
+                <MigrationActions kind='log' />
+              </>
             )}
             <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
               <TabsList>
