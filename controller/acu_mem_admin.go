@@ -41,14 +41,14 @@ func GetACUMemAdminMemory(ctx *gin.Context) {
 	}
 	err = lookup.Take(&account).Error
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		ctx.AbortWithStatus(http.StatusNotFound)
+	case errors.Is(err, gorm.ErrRecordNotFound), err == nil && username != "" && username != account.Username:
+		ctx.AbortWithStatusJSON(http.StatusNotFound, gin.H{
+			"success": false,
+			"code":    "ACU_MEM_ACCOUNT_NOT_FOUND",
+		})
 		return
 	case err != nil:
 		ctx.AbortWithStatus(http.StatusServiceUnavailable)
-		return
-	case username != "" && username != account.Username:
-		ctx.AbortWithStatus(http.StatusNotFound)
 		return
 	}
 

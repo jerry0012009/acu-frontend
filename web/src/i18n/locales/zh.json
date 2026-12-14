@@ -6959,7 +6959,12 @@
     "Finance PDF unavailable. Try again or choose a shorter date range.": "财务 PDF 暂不可用，请重试或缩短日期范围。",
     "Generating finance PDF…": "正在生成财务 PDF…",
     "Generate PDF": "生成 PDF",
-    "Download PDF": "下载 PDF"
+    "Download PDF": "下载 PDF",
+    "Could not load this memory view.": "无法加载此记忆视图。",
+    "Memory lookup is temporarily unavailable.": "记忆查询暂时不可用。",
+    "No account matches that exact username. Check the spelling or search by user ID.": "未找到与此用户名完全匹配的账号。请检查拼写，或改用用户 ID 查询。",
+    "No account matches that user ID.": "未找到与此用户 ID 匹配的账号。",
+    "Root access is required to view memory records.": "需要 Root 权限才能查看记忆记录。"
   },
   "Enter a positive balance conversion": "请输入大于零的余额换算比例",
   "Reused from Judge": "复用自 Judge",
@@ -7040,6 +7045,5 @@
   "Exact username": "完整用户名",
   "View memory": "查看记忆",
   "Enter a valid user ID.": "请输入有效的用户 ID。",
-  "Enter an exact username.": "请输入完整用户名。",
-  "Could not load this account. Check the user ID or username.": "无法加载此账户，请检查用户 ID 或用户名。"
+  "Enter an exact username.": "请输入完整用户名。"
 }

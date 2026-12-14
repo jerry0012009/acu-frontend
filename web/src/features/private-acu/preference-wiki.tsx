@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -117,6 +118,7 @@ export function PreferenceWiki(props: {
           {
             signal,
             skipErrorHandler: true,
+            skipBusinessError: true,
             disableDuplicate: true,
             params: { ...params, ...props.account },
           }
@@ -163,13 +165,33 @@ export function PreferenceWiki(props: {
   if (query.isPending || query.isPlaceholderData) {
     articleContent = <p role='status'>{t('Loading preferences…')}</p>
   } else if (query.isError) {
+    let message = t('Could not load this preference view.')
+    if (props.account) {
+      const response = isAxiosError<{ code?: string }>(query.error)
+        ? query.error.response
+        : undefined
+      if (
+        response?.status === 404 &&
+        response.data?.code === 'ACU_MEM_ACCOUNT_NOT_FOUND'
+      ) {
+        message =
+          'username' in props.account
+            ? t(
+                'No account matches that exact username. Check the spelling or search by user ID.'
+              )
+            : t('No account matches that user ID.')
+      } else if (response?.status === 401 || response?.status === 403) {
+        message = t('Root access is required to view memory records.')
+      } else if (response?.status === 503) {
+        message = t('Memory lookup is temporarily unavailable.')
+      } else {
+        message = t('Could not load this memory view.')
+      }
+    }
+
     articleContent = (
       <div role='alert' className='space-y-2'>
-        <p>
-          {props.account
-            ? t('Could not load this account. Check the user ID or username.')
-            : t('Could not load this preference view.')}
-        </p>
+        <p>{message}</p>
         <Button variant='outline' onClick={() => void query.refetch()}>
           {t('Retry')}
         </Button>

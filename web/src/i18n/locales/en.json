@@ -6761,7 +6761,12 @@
     "Finance PDF unavailable. Try again or choose a shorter date range.": "Finance PDF unavailable. Try again or choose a shorter date range.",
     "Generating finance PDF…": "Generating finance PDF…",
     "Generate PDF": "Generate PDF",
-    "Download PDF": "Download PDF"
+    "Download PDF": "Download PDF",
+    "Could not load this memory view.": "Could not load this memory view.",
+    "Memory lookup is temporarily unavailable.": "Memory lookup is temporarily unavailable.",
+    "No account matches that exact username. Check the spelling or search by user ID.": "No account matches that exact username. Check the spelling or search by user ID.",
+    "No account matches that user ID.": "No account matches that user ID.",
+    "Root access is required to view memory records.": "Root access is required to view memory records."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Reused from Judge",
@@ -6830,6 +6835,5 @@
   "Exact username": "Exact username",
   "View memory": "View memory",
   "Enter a valid user ID.": "Enter a valid user ID.",
-  "Enter an exact username.": "Enter an exact username.",
-  "Could not load this account. Check the user ID or username.": "Could not load this account. Check the user ID or username."
+  "Enter an exact username.": "Enter an exact username."
 }

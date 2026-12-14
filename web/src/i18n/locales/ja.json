@@ -6132,7 +6132,12 @@
     "Finance PDF unavailable. Try again or choose a shorter date range.": "財務 PDF を取得できません。再試行するか、期間を短くしてください。",
     "Generating finance PDF…": "財務 PDF を生成しています…",
     "Generate PDF": "PDF を生成",
-    "Download PDF": "PDF をダウンロード"
+    "Download PDF": "PDF をダウンロード",
+    "Could not load this memory view.": "このメモリビューを読み込めませんでした。",
+    "Memory lookup is temporarily unavailable.": "メモリ検索は一時的に利用できません。",
+    "No account matches that exact username. Check the spelling or search by user ID.": "このユーザー名と完全に一致するアカウントが見つかりません。入力内容を確認するか、ユーザー ID で検索してください。",
+    "No account matches that user ID.": "このユーザー ID に一致するアカウントが見つかりません。",
+    "Root access is required to view memory records.": "メモリの記録を表示するには Root 権限が必要です。"
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Judge から再利用",

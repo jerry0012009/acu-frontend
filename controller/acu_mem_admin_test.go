@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -41,7 +42,7 @@ func TestACUMemAdminAuditsRootReadsForTheResolvedAccount(t *testing.T) {
 	}{
 		{1, "root", common.RoleRootUser},
 		{2, "admin", common.RoleAdminUser},
-		{3, "FirstUser", common.RoleCommonUser},
+		{3, "Fixture-Lab", common.RoleCommonUser},
 		{4, "SecondUser", common.RoleCommonUser},
 	} {
 		pat := account.username + "-test-pat"
@@ -51,48 +52,71 @@ func TestACUMemAdminAuditsRootReadsForTheResolvedAccount(t *testing.T) {
 		}).Error)
 	}
 	var readerTargets []string
+	readerStatus := http.StatusOK
 	acuPreferencesReader = &http.Client{Transport: preferenceWikiTransport(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, http.MethodGet, req.Method)
 		require.Equal(t, "kind=semantic", req.URL.RawQuery)
 		target := req.Header.Get("X-ACU-User-ID")
 		readerTargets = append(readerTargets, target)
 		body := fmt.Sprintf(`{"version":1,"available":true,"items":[{"title":"tenant-%s"}]}`, target)
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: readerStatus, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
+	const route = "/api/acu/private/admin/memory"
 	engine := gin.New()
-	engine.GET("/memory", middleware.DisableCache(), middleware.RootAuth(), GetACUMemAdminMemory)
+	engine.GET(route, middleware.DisableCache(), middleware.RootAuth(), GetACUMemAdminMemory)
 	request := func(query, pat string) *httptest.ResponseRecorder {
 		result := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/memory?"+query+"&kind=semantic", nil)
+		req := httptest.NewRequest(http.MethodGet, route+"?"+query+"&kind=semantic", nil)
 		req.Header.Set("Authorization", "Bearer "+pat)
 		req.Header.Set("X-ACU-User-ID", "99")
 		engine.ServeHTTP(result, req)
 		return result
 	}
-	require.Equal(t, http.StatusForbidden, request("user_id=3", "admin-test-pat").Code)
-	require.Equal(t, http.StatusNotFound, request("username=firstuser", "root-test-pat").Code)
+	forbidden := request("user_id=3", "admin-test-pat")
+	assert.Equal(t, http.StatusForbidden, forbidden.Code)
+	assert.NotContains(t, forbidden.Body.String(), "ACU_MEM_ACCOUNT_NOT_FOUND")
+	for _, query := range []string{"username=Fixture_Lab", "username=fixture-lab", "user_id=99"} {
+		missing := request(query, "root-test-pat")
+		assert.Equal(t, http.StatusNotFound, missing.Code, query)
+		assert.JSONEq(t, `{"success":false,"code":"ACU_MEM_ACCOUNT_NOT_FOUND"}`, missing.Body.String(), query)
+	}
 	require.Empty(t, readerTargets)
 
 	byID := request("user_id=3", "root-test-pat")
 	require.Equal(t, http.StatusOK, byID.Code)
 	require.Contains(t, byID.Header().Get("Cache-Control"), "no-store")
-	require.Contains(t, byID.Body.String(), `"username":"FirstUser"`)
+	require.Contains(t, byID.Body.String(), `"username":"Fixture-Lab"`)
 	require.Contains(t, byID.Body.String(), `"title":"tenant-3"`)
+
+	byExactName := request("username=Fixture-Lab", "root-test-pat")
+	require.Equal(t, http.StatusOK, byExactName.Code)
+	assert.JSONEq(t, byID.Body.String(), byExactName.Body.String())
 
 	byName := request("username=SecondUser", "root-test-pat")
 	require.Equal(t, http.StatusOK, byName.Code)
 	require.Contains(t, byName.Body.String(), `"id":4`)
 	require.Contains(t, byName.Body.String(), `"title":"tenant-4"`)
 	require.NotContains(t, byName.Body.String(), `tenant-3`)
-	require.Equal(t, []string{"3", "4"}, readerTargets)
+
+	readerStatus = http.StatusNotFound
+	readerNotFound := request("username=Fixture-Lab", "root-test-pat")
+	assert.Equal(t, http.StatusNotFound, readerNotFound.Code)
+	assert.Empty(t, readerNotFound.Body.String())
+
+	readerStatus = http.StatusServiceUnavailable
+	readerUnavailable := request("username=Fixture-Lab", "root-test-pat")
+	assert.Equal(t, http.StatusServiceUnavailable, readerUnavailable.Code)
+	assert.Empty(t, readerUnavailable.Body.String())
+	assert.Equal(t, []string{"3", "3", "4", "3", "3"}, readerTargets)
 
 	var logs []model.Log
 	require.NoError(t, database.Order("id").Find(&logs).Error)
-	require.Len(t, logs, 2)
+	targets := []int{3, 3, 4, 3, 3}
+	require.Len(t, logs, len(targets))
 	for index, log := range logs {
 		require.Equal(t, 1, log.UserId)
 		require.Contains(t, log.Other, `"acu_mem.memory_read"`)
-		require.Contains(t, log.Other, fmt.Sprintf(`"target_user_id":%d`, index+3))
+		require.Contains(t, log.Other, fmt.Sprintf(`"target_user_id":%d`, targets[index]))
 		require.NotContains(t, log.Other, "tenant-")
 	}
 }

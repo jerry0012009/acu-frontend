@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 
+import { AxiosError } from 'axios'
 import { Window } from 'happy-dom'
 
 const browser = new Window()
@@ -144,7 +145,7 @@ test('the default view reads no Wiki and the new view opens real cross-section l
   }
 })
 
-test('root switches between exact username and ID without retaining the previous memory', async () => {
+test('root can correct an exact username miss and open the same memory by ID', async () => {
   const i18n = createInstance()
   await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
   const client = new QueryClient()
@@ -154,12 +155,39 @@ test('root switches between exact username and ID without retaining the previous
   const auth = useAuthStore.getState().auth
   const originalAdapter = api.defaults.adapter
   const lookups: object[] = []
+  const first = { id: 12, username: 'Fixture-Lab' }
+  const second = { id: 34, username: 'second' }
   api.defaults.adapter = async (request) => {
     assert.equal(request.url, '/api/acu/private/admin/memory')
     assert.equal(request.params.entry, undefined)
     const { username, user_id } = request.params
     lookups.push(username ? { username } : { user_id })
-    const name = username ?? 'second'
+    const user = [first, second].find(
+      (account) =>
+        account.username === username || String(account.id) === user_id
+    )
+    if (!user) {
+      const failures = {
+        'reader-miss': { status: 404, data: '' },
+        unavailable: { status: 503, data: '' },
+        forbidden: {
+          status: 403,
+          data: { message: 'Internal fixture detail' },
+        },
+      }
+      const failure = failures[username as keyof typeof failures] ?? {
+        status: 404,
+        data: { success: false, code: 'ACU_MEM_ACCOUNT_NOT_FOUND' },
+      }
+      throw new AxiosError<
+        string | { success?: boolean; code?: string; message?: string }
+      >('Internal fixture detail', undefined, request, undefined, {
+        config: request,
+        headers: {},
+        statusText: '',
+        ...failure,
+      })
+    }
     return {
       config: request,
       headers: {},
@@ -168,7 +196,7 @@ test('root switches between exact username and ID without retaining the previous
       data: {
         success: true,
         data: {
-          user: { id: username ? 12 : 34, username: name },
+          user,
           memory: {
             version: 1,
             available: true,
@@ -179,7 +207,7 @@ test('root switches between exact username and ID without retaining the previous
               {
                 id: '1',
                 title: 'Memory',
-                text: `${name} record`,
+                text: `${user.username} record`,
                 tags: [],
                 related: [],
               },
@@ -223,13 +251,37 @@ test('root switches between exact username and ID without retaining the previous
     await act(async () =>
       auth.setUser({ id: 1, username: 'operator', role: 100 })
     )
-    await changeText('first')
+    await changeText('Fixture_Lab')
     await submit()
-    assert.match(container.textContent ?? '', /first \(#12\)/)
+    assert.match(
+      container.querySelector('[role="alert"]')?.textContent ?? '',
+      /No account matches that exact username.*search by user ID/
+    )
+    assert.doesNotMatch(container.textContent ?? '', /Fixture-Lab/)
+
+    await changeText('Fixture-Lab')
+    await submit()
+    assert.match(container.textContent ?? '', /Fixture-Lab \(#12\)/)
     assert.match(
       container.querySelector('article')?.textContent ?? '',
-      /first record/
+      /Fixture-Lab record/
     )
+    for (const [username, expected] of [
+      ['reader-miss', /Could not load this memory view/],
+      ['unavailable', /Memory lookup is temporarily unavailable/],
+      ['forbidden', /Root access is required/],
+    ] as const) {
+      await changeText(username)
+      await submit()
+      assert.match(
+        container.querySelector('[role="alert"]')?.textContent ?? '',
+        expected
+      )
+      assert.doesNotMatch(
+        container.textContent ?? '',
+        /No account matches|Internal fixture detail|Fixture-Lab record/
+      )
+    }
     await act(async () => {
       const mode = container.querySelector('select')
       assert.ok(mode)
@@ -243,6 +295,19 @@ test('root switches between exact username and ID without retaining the previous
       container.querySelector('[role="alert"]')?.textContent ?? '',
       /valid user ID/
     )
+    await changeText('99')
+    await submit()
+    assert.match(
+      container.querySelector('[role="alert"]')?.textContent ?? '',
+      /No account matches that user ID/
+    )
+    await changeText('12')
+    await submit()
+    assert.match(container.textContent ?? '', /Fixture-Lab \(#12\)/)
+    assert.match(
+      container.querySelector('article')?.textContent ?? '',
+      /Fixture-Lab record/
+    )
     await changeText('34')
     await submit()
     assert.match(container.textContent ?? '', /second \(#34\)/)
@@ -250,7 +315,17 @@ test('root switches between exact username and ID without retaining the previous
       container.querySelector('article')?.textContent ?? '',
       /second record/
     )
-    assert.deepEqual(lookups, [{ username: 'first' }, { user_id: '34' }])
+    assert.doesNotMatch(container.textContent ?? '', /Fixture-Lab record/)
+    assert.deepEqual(lookups, [
+      { username: 'Fixture_Lab' },
+      { username: 'Fixture-Lab' },
+      { username: 'reader-miss' },
+      { username: 'unavailable' },
+      { username: 'forbidden' },
+      { user_id: '99' },
+      { user_id: '12' },
+      { user_id: '34' },
+    ])
   } finally {
     await act(async () => root.unmount())
     client.clear()
