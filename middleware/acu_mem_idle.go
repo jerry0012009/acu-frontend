@@ -345,15 +345,66 @@ func (idle acuMemIdleScope) operationClaim(c *gin.Context) error {
 }
 
 func validIdleModelBody(chat bool, body []byte) bool {
-	if len(body) > 96*1024 {
-		return false
-	}
 	if !chat {
-		return true
+		return len(body) <= 96*1024
 	}
 	maxTokens := gjson.GetBytes(body, "max_tokens")
 	limit, err := strconv.Atoi(maxTokens.Raw)
-	return err == nil && limit >= 1 && limit <= 4096 && !gjson.GetBytes(body, "max_completion_tokens").Exists()
+	return err == nil && limit >= 1 && limit <= 4096 &&
+		!gjson.GetBytes(body, "max_completion_tokens").Exists() &&
+		idleModelBodyBytes(body) <= 96*1024
+}
+
+func idleModelBodyBytes(body []byte) int {
+	if !gjson.ValidBytes(body) {
+		return len(body)
+	}
+	root := gjson.ParseBytes(body)
+	messages := root.Get("messages")
+	if !messages.IsArray() {
+		return len(body)
+	}
+
+	excluded := 0
+	var imageBytes int64
+	for _, message := range messages.Array() {
+		if message.Get("role").Str != "user" {
+			continue
+		}
+		content := message.Get("content")
+		if !content.IsArray() {
+			continue
+		}
+		for _, part := range content.Array() {
+			if part.Get("type").Str != "image_url" {
+				continue
+			}
+			imageURL := part.Get("image_url")
+			if !imageURL.IsObject() {
+				continue
+			}
+			url := imageURL.Get("url")
+			if url.Type != gjson.String {
+				continue
+			}
+			mimeType, decoded, ok := decodeACUMemInlineImage(url.Str)
+			if !ok || len(decoded) > maxACUMemInlineImageBytes ||
+				!validACUMemImageSignature(mimeType, decoded) ||
+				imageBytes > maxACUMemInlineImageTotalBytes-int64(len(decoded)) {
+				continue
+			}
+			imageBytes += int64(len(decoded))
+			if url.Raw != "" {
+				excluded += len(url.Raw)
+			} else {
+				excluded += len(url.Str)
+			}
+		}
+	}
+	if excluded > len(body) {
+		return 0
+	}
+	return len(body) - excluded
 }
 
 func (idle acuMemIdleScope) stepDigest(payloadDigest string) string {

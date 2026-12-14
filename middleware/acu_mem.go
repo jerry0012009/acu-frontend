@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -353,29 +354,11 @@ func validACUMemInlineImage(imageURL gjson.Result, totalBytes *int64) bool {
 		return false
 	}
 
-	var encoded string
-	switch {
-	case strings.HasPrefix(url, "data:image/png;base64,"):
-		encoded = strings.TrimPrefix(url, "data:image/png;base64,")
-	case strings.HasPrefix(url, "data:image/jpeg;base64,"):
-		encoded = strings.TrimPrefix(url, "data:image/jpeg;base64,")
-	case strings.HasPrefix(url, "data:image/webp;base64,"):
-		encoded = strings.TrimPrefix(url, "data:image/webp;base64,")
-	default:
+	mimeType, decoded, ok := decodeACUMemInlineImage(url)
+	if !ok || !validACUMemImageSignature(mimeType, decoded) {
 		return false
 	}
-	if encoded == "" || strings.ContainsAny(encoded, " \t\r\n") {
-		return false
-	}
-
-	if len(encoded) > ((maxACUMemInlineImageBytes+2)/3)*4 {
-		return false
-	}
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(encoded)
-	}
-	if err != nil || len(decoded) > maxACUMemInlineImageBytes {
+	if len(decoded) > maxACUMemInlineImageBytes {
 		return false
 	}
 	if *totalBytes > maxACUMemInlineImageTotalBytes-int64(len(decoded)) {
@@ -383,6 +366,45 @@ func validACUMemInlineImage(imageURL gjson.Result, totalBytes *int64) bool {
 	}
 	*totalBytes += int64(len(decoded))
 	return true
+}
+
+func decodeACUMemInlineImage(url string) (string, []byte, bool) {
+	mimeType, encoded, ok := splitACUMemInlineImageURL(url)
+	if !ok || encoded == "" || strings.ContainsAny(encoded, " \t\r\n") ||
+		len(encoded) > ((maxACUMemInlineImageBytes+2)/3)*4 {
+		return "", nil, false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(encoded)
+	}
+	if err != nil {
+		return "", nil, false
+	}
+	return mimeType, decoded, true
+}
+
+func splitACUMemInlineImageURL(url string) (string, string, bool) {
+	for _, mimeType := range []string{"png", "jpeg", "webp"} {
+		prefix := "data:image/" + mimeType + ";base64,"
+		if strings.HasPrefix(url, prefix) {
+			return "image/" + mimeType, strings.TrimPrefix(url, prefix), true
+		}
+	}
+	return "", "", false
+}
+
+func validACUMemImageSignature(mimeType string, data []byte) bool {
+	switch mimeType {
+	case "image/png":
+		return bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	case "image/jpeg":
+		return bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff})
+	case "image/webp":
+		return len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP"))
+	default:
+		return false
+	}
 }
 
 func ACUMemClaim() gin.HandlerFunc {
