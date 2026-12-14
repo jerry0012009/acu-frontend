@@ -6132,7 +6132,12 @@
     "Finance PDF unavailable. Try again or choose a shorter date range.": "Le PDF financier est indisponible. Réessayez ou choisissez une période plus courte.",
     "Generating finance PDF…": "Génération du PDF financier…",
     "Generate PDF": "Générer le PDF",
-    "Download PDF": "Télécharger le PDF"
+    "Download PDF": "Télécharger le PDF",
+    "Could not load this memory view.": "Impossible de charger cette vue de la mémoire.",
+    "Memory lookup is temporarily unavailable.": "La recherche dans la mémoire est temporairement indisponible.",
+    "No account matches that exact username. Check the spelling or search by user ID.": "Aucun compte ne correspond exactement à ce nom d’utilisateur. Vérifiez l’orthographe ou recherchez par identifiant utilisateur.",
+    "No account matches that user ID.": "Aucun compte ne correspond à cet identifiant utilisateur.",
+    "Root access is required to view memory records.": "Les droits Root sont requis pour consulter les enregistrements de la mémoire."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Réutilisé depuis le Judge",

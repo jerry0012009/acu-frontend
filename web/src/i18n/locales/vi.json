@@ -6132,7 +6132,12 @@
     "Finance PDF unavailable. Try again or choose a shorter date range.": "PDF tài chính chưa sẵn sàng. Hãy thử lại hoặc chọn khoảng ngày ngắn hơn.",
     "Generating finance PDF…": "Đang tạo PDF tài chính…",
     "Generate PDF": "Tạo PDF",
-    "Download PDF": "Tải PDF xuống"
+    "Download PDF": "Tải PDF xuống",
+    "Could not load this memory view.": "Không thể tải chế độ xem bộ nhớ này.",
+    "Memory lookup is temporarily unavailable.": "Tính năng tra cứu bộ nhớ tạm thời không khả dụng.",
+    "No account matches that exact username. Check the spelling or search by user ID.": "Không có tài khoản nào khớp chính xác với tên người dùng này. Hãy kiểm tra chính tả hoặc tìm theo ID người dùng.",
+    "No account matches that user ID.": "Không có tài khoản nào khớp với ID người dùng này.",
+    "Root access is required to view memory records.": "Cần quyền Root để xem các bản ghi bộ nhớ."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Tái sử dụng từ Judge",

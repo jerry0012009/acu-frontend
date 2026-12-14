@@ -6134,7 +6134,12 @@
     "Finance PDF unavailable. Try again or choose a shorter date range.": "Финансовый PDF недоступен. Повторите попытку или выберите более короткий период.",
     "Generating finance PDF…": "Формирование финансового PDF…",
     "Generate PDF": "Сформировать PDF",
-    "Download PDF": "Скачать PDF"
+    "Download PDF": "Скачать PDF",
+    "Could not load this memory view.": "Не удалось загрузить записи в этом представлении.",
+    "Memory lookup is temporarily unavailable.": "Поиск по записям памяти временно недоступен.",
+    "No account matches that exact username. Check the spelling or search by user ID.": "Нет аккаунта с таким точным именем пользователя. Проверьте написание или выполните поиск по ID пользователя.",
+    "No account matches that user ID.": "Нет аккаунта с таким ID пользователя.",
+    "Root access is required to view memory records.": "Для просмотра записей памяти нужны права Root."
   },
   "Enter a positive balance conversion": "Enter a positive balance conversion",
   "Reused from Judge": "Переиспользовано из Judge",
