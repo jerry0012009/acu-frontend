@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"mime"
@@ -31,6 +32,11 @@ var acuMemBearerPattern = regexp.MustCompile(`(?i:^bearer) (sk-)?[A-Za-z0-9]{48}
 var acuMemCallKeyPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 const maxACUMemEmbeddingDimensions = 32768
+
+const (
+	maxACUMemInlineImageBytes      = 4 * 1024 * 1024
+	maxACUMemInlineImageTotalBytes = 8 * 1024 * 1024
+)
 
 func ACUMemRejectUnsupportedRoute() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -257,19 +263,125 @@ func validACUMemMessages(messages gjson.Result) bool {
 	if !messages.IsArray() || len(messages.Array()) == 0 {
 		return false
 	}
+	var imageBytes int64
 	for _, message := range messages.Array() {
 		fields := 0
 		valid := message.IsObject()
 		message.ForEach(func(key, value gjson.Result) bool {
 			fields++
-			valid = valid && value.Type == gjson.String && (key.Str == "content" || key.Str == "role")
+			valid = valid && (key.Str == "content" || key.Str == "role")
+			if key.Str == "role" {
+				valid = valid && value.Type == gjson.String
+			}
 			return valid
 		})
 		role := message.Get("role").Str
-		if !valid || fields != 2 || message.Get("content").Type != gjson.String || (role != "system" && role != "user" && role != "assistant" && role != "developer") {
+		content := message.Get("content")
+		if !valid || fields != 2 || (role != "system" && role != "user" && role != "assistant" && role != "developer") {
+			return false
+		}
+		if content.Type == gjson.String {
+			continue
+		}
+		if role != "user" || !validACUMemUserContent(content, &imageBytes) {
 			return false
 		}
 	}
+	return true
+}
+
+func validACUMemUserContent(content gjson.Result, imageBytes *int64) bool {
+	if !content.IsArray() || len(content.Array()) == 0 {
+		return false
+	}
+	for _, part := range content.Array() {
+		if !part.IsObject() {
+			return false
+		}
+		fields := 0
+		valid := true
+		part.ForEach(func(key, value gjson.Result) bool {
+			fields++
+			switch key.Str {
+			case "type":
+				valid = value.Type == gjson.String && (value.Str == "text" || value.Str == "image_url")
+			case "text":
+				valid = value.Type == gjson.String && part.Get("type").Str == "text"
+			case "image_url":
+				valid = part.Get("type").Str == "image_url" && validACUMemInlineImage(value, imageBytes)
+			default:
+				valid = false
+			}
+			return valid
+		})
+		if !valid {
+			return false
+		}
+		switch part.Get("type").Str {
+		case "text":
+			if fields != 2 || part.Get("text").Type != gjson.String {
+				return false
+			}
+		case "image_url":
+			if fields != 2 || !part.Get("image_url").IsObject() {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validACUMemInlineImage(imageURL gjson.Result, totalBytes *int64) bool {
+	if !imageURL.IsObject() {
+		return false
+	}
+	fields := 0
+	var url string
+	valid := true
+	imageURL.ForEach(func(key, value gjson.Result) bool {
+		fields++
+		if key.Str != "url" || value.Type != gjson.String {
+			valid = false
+			return false
+		}
+		url = value.Str
+		return true
+	})
+	if !valid || fields != 1 {
+		return false
+	}
+
+	var encoded string
+	switch {
+	case strings.HasPrefix(url, "data:image/png;base64,"):
+		encoded = strings.TrimPrefix(url, "data:image/png;base64,")
+	case strings.HasPrefix(url, "data:image/jpeg;base64,"):
+		encoded = strings.TrimPrefix(url, "data:image/jpeg;base64,")
+	case strings.HasPrefix(url, "data:image/webp;base64,"):
+		encoded = strings.TrimPrefix(url, "data:image/webp;base64,")
+	default:
+		return false
+	}
+	if encoded == "" || strings.ContainsAny(encoded, " \t\r\n") {
+		return false
+	}
+
+	if len(encoded) > ((maxACUMemInlineImageBytes+2)/3)*4 {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(encoded)
+	}
+	if err != nil || len(decoded) > maxACUMemInlineImageBytes {
+		return false
+	}
+	if *totalBytes > maxACUMemInlineImageTotalBytes-int64(len(decoded)) {
+		return false
+	}
+	*totalBytes += int64(len(decoded))
 	return true
 }
 
