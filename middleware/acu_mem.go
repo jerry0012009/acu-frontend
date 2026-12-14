@@ -71,9 +71,13 @@ func ACUMemServiceAuth() gin.HandlerFunc {
 		operations := c.Request.Header.Values(acuMemIdleOperationHeader)
 		steps := c.Request.Header.Values(acuMemIdleStepHeader)
 		keys := c.Request.Header.Values("Idempotency-Key")
+		traceIDs := c.Request.Header.Values(model.ACUMemTraceHeader)
 		contentType := c.GetHeader("Content-Type")
 		c.Request.Header = make(http.Header)
 		c.Request.Header.Set("Content-Type", contentType)
+		if len(traceIDs) == 1 && model.ValidACUMemTraceID(traceIDs[0]) {
+			c.Request.Header.Set(model.ACUMemTraceHeader, traceIDs[0])
+		}
 		c.Set(acuMemServiceAuthenticatedKey, true)
 		if validate || len(grants)+len(operations)+len(steps) > 0 {
 			if mint || len(bearers) != 0 || len(grants) != 1 {

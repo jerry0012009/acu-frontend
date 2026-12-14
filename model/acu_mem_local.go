@@ -11,6 +11,20 @@ import (
 
 const ACUMemLocalEmbeddingModel = "local/multilingual-e5-small-u8-761b726d"
 const ACUMemLocalEmbeddingDimensions = 384
+const ACUMemTraceHeader = "X-ACU-Mem-Trace-ID"
+
+func ValidACUMemTraceID(value string) bool {
+	const prefix = "qt503_"
+	if len(value) != len(prefix)+32 || !strings.HasPrefix(value, prefix) {
+		return false
+	}
+	for _, char := range value[len(prefix):] {
+		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
 
 func ACUMemLocalEmbeddingSocket(userID, tokenID int) string {
 	if userID <= 0 || tokenID <= 0 {
