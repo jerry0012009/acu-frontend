@@ -99,6 +99,8 @@ func localEmbedding(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Em
 	if timing != nil {
 		if apiErr == nil {
 			timing.ObserveOutcome("success", "completed", http.StatusOK)
+		} else if apiErr.GetErrorCode() == types.ErrorCodeReadResponseBodyFailed {
+			timing.ObserveOutcome("error", localEmbeddingFailureReason(c.Request.Context(), ctx, apiErr), http.StatusOK)
 		} else {
 			timing.ObserveOutcome("error", "unknown", http.StatusOK)
 		}
