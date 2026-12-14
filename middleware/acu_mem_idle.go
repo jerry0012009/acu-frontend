@@ -352,7 +352,7 @@ func validIdleModelBody(chat bool, body []byte) bool {
 	limit, err := strconv.Atoi(maxTokens.Raw)
 	return err == nil && limit >= 1 && limit <= 4096 &&
 		!gjson.GetBytes(body, "max_completion_tokens").Exists() &&
-		idleModelBodyBytes(body) <= 96*1024
+		idleModelBodyBytes(body) <= maxACUMemIdleChatBodyBytes
 }
 
 func idleModelBodyBytes(body []byte) int {

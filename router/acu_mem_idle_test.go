@@ -1,10 +1,14 @@
 package router
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -101,6 +105,34 @@ func idleFixtureRequest(method, path, grant, operation string, step int, key, bo
 		request.Header.Set("X-ACU-Mem-Step", strconv.Itoa(step))
 	}
 	return request
+}
+
+func idleLargePNG(t *testing.T) []byte {
+	t.Helper()
+	const width, height = 1180, 1180
+	imageData := image.NewRGBA(image.Rect(0, 0, width, height))
+	seed := uint32(0xE1132)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			seed = seed*1664525 + 1013904223
+			imageData.SetRGBA(x, y, color.RGBA{
+				R: uint8(seed >> 24),
+				G: uint8(seed >> 16),
+				B: uint8(seed >> 8),
+				A: 255,
+			})
+		}
+	}
+	var encoded bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	require.NoError(t, encoder.Encode(&encoded, imageData))
+	require.Greater(t, encoded.Len(), 3*1024*1024)
+	require.Less(t, encoded.Len(), 4*1024*1024)
+	return encoded.Bytes()
+}
+
+func idleChatBodyWithContent(content string) string {
+	return fmt.Sprintf(`{"model":"fixture-chat","messages":[{"role":"user","content":%s}],"stream":false,"max_tokens":16}`, content)
 }
 
 func TestACUMemIdleGrantScopeAndRevocation(t *testing.T) {
@@ -285,6 +317,107 @@ func TestACUMemIdleGrantSettlementReplay(t *testing.T) {
 	assert.EqualValues(t, 1, settlements)
 	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Update("status", common.TokenStatusDisabled).Error)
 	assert.Equal(t, 403, memServe(engine, idleFixtureRequest("GET", idleReceipt, grantA, idleOperation, 1, "", "")).Code)
+}
+
+func TestACUMemIdleChatForwardsLongTextAndLargePNGToMockLuna(t *testing.T) {
+	var calls atomic.Int32
+	var received [][]byte
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, model.ACUMemChatEndpoint, request.URL.Path)
+		body, err := io.ReadAll(request.Body)
+		assert.NoError(t, err)
+		received = append(received, body)
+		_, _ = io.WriteString(writer, `{"choices":[{"message":{"content":"mock-luna"}}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	engine, db := setupACUMemRelay(t, upstream.URL)
+	idleFixtureOrigin(t, db)
+	scope := idleFixtureScope("101", "router", idleOperation)
+	grant := idleFixtureAt(t, idleFixtureMint(t, engine, scope, memCallerA, "201"), time.Now().Unix())
+	require.Equal(t, 204, memServe(engine, idleFixtureRequest("POST", idleCheckRoute, grant, "", 0, "", scope)).Code)
+
+	longText := strings.Repeat("long-context-", 9*1024)
+	longTextBody := idleChatBodyWithContent(fmt.Sprintf("%q", longText))
+	require.Greater(t, len(longTextBody), 96*1024)
+	require.LessOrEqual(t, len(longTextBody), 256*1024)
+	t.Logf("mock Luna long-text input body bytes=%d text bytes=%d", len(longTextBody), len(longText))
+	longTextResponse := memServe(engine, idleFixtureRequest("POST", idleChatRoute, grant, idleOperation, 1, idleFirstStep, longTextBody))
+	require.Equal(t, 200, longTextResponse.Code, longTextResponse.Body.String())
+
+	pngBytes := idleLargePNG(t)
+	imageURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+	imageContent := fmt.Sprintf(`[{"type":"text","text":"before"},{"type":"image_url","image_url":{"url":%q}},{"type":"text","text":"after"}]`, imageURL)
+	imageBody := idleChatBodyWithContent(imageContent)
+	require.Greater(t, len(imageBody), 96*1024)
+	require.LessOrEqual(t, len(imageBody)-len(fmt.Sprintf("%q", imageURL)), 256*1024)
+	t.Logf(
+		"mock Luna large-PNG input body bytes=%d non-image JSON bytes=%d decoded image bytes=%d sha256=%x",
+		len(imageBody),
+		len(imageBody)-len(fmt.Sprintf("%q", imageURL)),
+		len(pngBytes),
+		sha256.Sum256(pngBytes),
+	)
+	imageResponse := memServe(engine, idleFixtureRequest("POST", idleChatRoute, grant, idleOperation, 2, idleSecondStep, imageBody))
+	require.Equal(t, 200, imageResponse.Code, imageResponse.Body.String())
+	require.Equal(t, int32(2), calls.Load())
+	require.Len(t, received, 2)
+
+	var longPayload struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, common.Unmarshal(received[0], &longPayload))
+	require.Len(t, longPayload.Messages, 1)
+	require.Equal(t, longText, longPayload.Messages[0].Content)
+
+	var imagePayload struct {
+		Messages []struct {
+			Content []struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				ImageURL struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, common.Unmarshal(received[1], &imagePayload))
+	require.Len(t, imagePayload.Messages, 1)
+	require.Equal(t, []string{"text", "image_url", "text"}, []string{
+		imagePayload.Messages[0].Content[0].Type,
+		imagePayload.Messages[0].Content[1].Type,
+		imagePayload.Messages[0].Content[2].Type,
+	})
+	encoded := strings.TrimPrefix(imagePayload.Messages[0].Content[1].ImageURL.URL, "data:image/png;base64,")
+	forwardedPNG, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
+	require.Equal(t, sha256.Sum256(pngBytes), sha256.Sum256(forwardedPNG))
+	require.Equal(t, len(pngBytes), len(forwardedPNG))
+}
+
+func TestACUMemIdleChatRejectsBodyOver256KiBAtConsole(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(writer, `{"choices":[{"message":{"content":"unexpected"}}]}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	engine, db := setupACUMemRelay(t, upstream.URL)
+	idleFixtureOrigin(t, db)
+	scope := idleFixtureScope("101", "router", idleOperation)
+	grant := idleFixtureAt(t, idleFixtureMint(t, engine, scope, memCallerA, "201"), time.Now().Unix())
+	require.Equal(t, 204, memServe(engine, idleFixtureRequest("POST", idleCheckRoute, grant, "", 0, "", scope)).Code)
+
+	body := idleChatBodyWithContent(fmt.Sprintf("%q", strings.Repeat("plain-text-", 30*1024)))
+	require.Greater(t, len(body), 256*1024)
+	response := memServe(engine, idleFixtureRequest("POST", idleChatRoute, grant, idleOperation, 1, idleFirstStep, body))
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	t.Logf("first refusal layer=Console ACUMemValidateCall status=%d input body bytes=%d", response.Code, len(body))
+	require.Equal(t, int32(0), calls.Load())
 }
 
 func TestACUMemIdleConcurrentClaimsRetainUnknownReceipt(t *testing.T) {

@@ -93,11 +93,17 @@ func TestValidACUMemMessagesRejectsInlineImageSizeLimits(t *testing.T) {
 	require.False(t, validACUMemBody(acuMemChatBody(totalTooLarge), true, "fixture-chat"))
 }
 
-func TestValidIdleModelBodyKeepsThe96KiBLimitOutsideInlineImages(t *testing.T) {
+func TestValidIdleModelBodyUsesThe256KiBLimitOutsideInlineImages(t *testing.T) {
+	const idleChatBodyLimit = 256 * 1024
 	valid := acuMemChatBody(`"hello"`)
 	require.True(t, validIdleModelBody(true, valid))
 
-	oversized := acuMemChatBody(`"` + strings.Repeat("x", 96*1024) + `"`)
+	longText := acuMemChatBody(`"` + strings.Repeat("x", idleChatBodyLimit-512) + `"`)
+	require.Greater(t, len(longText), 96*1024)
+	require.LessOrEqual(t, len(longText), idleChatBodyLimit)
+	require.True(t, validIdleModelBody(true, longText))
+
+	oversized := acuMemChatBody(`"` + strings.Repeat("x", idleChatBodyLimit+1) + `"`)
 	require.False(t, validIdleModelBody(true, oversized))
 
 	imageURL := acuMemInlineImageURL("png", 100*1024)
@@ -105,4 +111,9 @@ func TestValidIdleModelBodyKeepsThe96KiBLimitOutsideInlineImages(t *testing.T) {
 	require.Greater(t, len(imageBody), 96*1024)
 	require.True(t, validACUMemBody(imageBody, true, "fixture-chat"))
 	require.True(t, validIdleModelBody(true, imageBody))
+}
+
+func TestValidIdleModelBodyKeepsThe96KiBLimitForEmbeddings(t *testing.T) {
+	body := []byte(`{"model":"fixture-embedding","input":"` + strings.Repeat("x", 96*1024) + `"}`)
+	require.False(t, validIdleModelBody(false, body))
 }
