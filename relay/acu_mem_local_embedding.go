@@ -64,6 +64,13 @@ func localEmbedding(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Em
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	timing := info.ACUMemEmbeddingTiming
+	if timing != nil {
+		traceID := c.GetHeader(model.ACUMemTraceHeader)
+		if model.ValidACUMemTraceID(traceID) {
+			timing.SetTraceID(traceID)
+			outbound.Header.Set(model.ACUMemTraceHeader, traceID)
+		}
+	}
 	started := time.Now()
 	if timing != nil {
 		outbound = outbound.WithContext(timing.Trace(outbound.Context()))
@@ -73,9 +80,15 @@ func localEmbedding(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Em
 		timing.ObserveHTTP(time.Since(started))
 	}
 	if err != nil {
+		if timing != nil {
+			timing.ObserveOutcome("error", localEmbeddingFailureReason(c.Request.Context(), ctx, err), 0)
+		}
 		return failure(http.StatusServiceUnavailable, "local embedding did not complete")
 	}
 	if response.StatusCode != http.StatusOK {
+		if timing != nil {
+			timing.ObserveOutcome("error", "response_status", response.StatusCode)
+		}
 		response.Body.Close()
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusGatewayTimeout {
 			return failure(response.StatusCode, "local embedding capacity or deadline exceeded")
@@ -83,5 +96,27 @@ func localEmbedding(c *gin.Context, info *relaycommon.RelayInfo, request *dto.Em
 		return failure(http.StatusServiceUnavailable, "local embedding did not complete")
 	}
 	_, apiErr := openai.OpenaiHandler(c, info, response)
+	if timing != nil {
+		if apiErr == nil {
+			timing.ObserveOutcome("success", "completed", http.StatusOK)
+		} else if apiErr.GetErrorCode() == types.ErrorCodeReadResponseBodyFailed {
+			timing.ObserveOutcome("error", localEmbeddingFailureReason(c.Request.Context(), ctx, apiErr), http.StatusOK)
+		} else {
+			timing.ObserveOutcome("error", "unknown", http.StatusOK)
+		}
+	}
 	return apiErr
+}
+
+func localEmbeddingFailureReason(parent, local context.Context, err error) string {
+	if parent.Err() != nil {
+		return "parent_cancelled"
+	}
+	if errors.Is(local.Err(), context.DeadlineExceeded) {
+		return "local_deadline"
+	}
+	if err != nil {
+		return "transport_error"
+	}
+	return "unknown"
 }

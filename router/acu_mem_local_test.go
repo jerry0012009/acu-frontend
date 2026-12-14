@@ -20,6 +20,8 @@ import (
 )
 
 func TestACUMemLocalEmbedding(t *testing.T) {
+	const traceID = "qt503_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const cancelTraceID = "qt503_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	var calls atomic.Int32
 	var invalid atomic.Bool
 	var blocking atomic.Bool
@@ -35,6 +37,9 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 			calls.Add(1)
 			if request.Header.Get("Authorization") != "" || request.Header.Get("X-ACU-Mem-Service-Key") != "" || request.Header.Get("Idempotency-Key") != "" {
 				t.Error("credentials reached local inference")
+			}
+			if got := request.Header.Get(model.ACUMemTraceHeader); got != "" && got != traceID && got != cancelTraceID {
+				t.Errorf("unexpected local trace ID %q", got)
 			}
 			var payload struct {
 				Input []string `json:"input"`
@@ -67,6 +72,7 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 		t.Cleanup(func() { _ = server.Close() })
 	}
 	engine, db := setupACUMemRelay(t, "http://127.0.0.1:1")
+	timingLines := captureEmbeddingTimingLines(t)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_SOCKET", socket)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID", "303")
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "101:201")
@@ -100,8 +106,18 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	exhausted := memServe(engine, memRequest("POST", route, memCallerA, memKey(867), body))
 	require.Equal(t, http.StatusUnauthorized, exhausted.Code)
 	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Updates(map[string]any{"remain_quota": 1, "status": common.TokenStatusEnabled}).Error)
-	response := memServe(engine, memRequest("POST", route, memCallerA, key, body))
+	responseRequest := memRequest("POST", route, memCallerA, key, body)
+	responseRequest.Header.Set(model.ACUMemTraceHeader, traceID)
+	response := memServe(engine, responseRequest)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	traceLines := make([]string, 0, 1)
+	for _, line := range timingLines() {
+		if strings.Contains(line, "trace_id="+traceID) {
+			traceLines = append(traceLines, line)
+		}
+	}
+	require.Len(t, traceLines, 1)
+	require.Contains(t, traceLines[0], "outcome=success reason=completed status_code=200")
 	requestID := response.Header().Get(common.RequestIdKey)
 	var consumption model.Log
 	require.NoError(t, db.Where("request_id = ? AND type = ?", requestID, model.LogTypeConsume).Take(&consumption).Error)
@@ -135,6 +151,7 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	go func() {
 		defer close(finished)
 		request := memRequest("POST", route, memCallerA, memKey(866), body).WithContext(ctx)
+		request.Header.Set(model.ACUMemTraceHeader, cancelTraceID)
 		engine.ServeHTTP(httptest.NewRecorder(), request)
 	}()
 	select {
@@ -149,6 +166,14 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 		t.Fatal("local inference did not receive cancellation")
 	}
 	<-finished
+	cancelTraceLines := make([]string, 0, 1)
+	for _, line := range timingLines() {
+		if strings.Contains(line, "trace_id="+cancelTraceID) {
+			cancelTraceLines = append(cancelTraceLines, line)
+		}
+	}
+	require.Len(t, cancelTraceLines, 1)
+	require.Contains(t, cancelTraceLines[0], "outcome=error reason=parent_cancelled status_code=0")
 	var count int64
 	require.NoError(t, db.Model(&model.Log{}).Where("model_name = ? AND type = ?", model.ACUMemLocalEmbeddingModel, model.LogTypeConsume).Count(&count).Error)
 	require.EqualValues(t, 1, count)
