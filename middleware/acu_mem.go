@@ -37,6 +37,7 @@ const maxACUMemEmbeddingDimensions = 32768
 const (
 	maxACUMemInlineImageBytes      = 4 * 1024 * 1024
 	maxACUMemInlineImageTotalBytes = 8 * 1024 * 1024
+	maxACUMemIdleChatBodyBytes     = 256 * 1024
 )
 
 func ACUMemRejectUnsupportedRoute() gin.HandlerFunc {
