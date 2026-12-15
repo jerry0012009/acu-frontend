@@ -158,7 +158,7 @@ func TestTapNowCreativeAssistScope(t *testing.T) {
 		assert.Equal(t, "film", body["filmSpaceId"])
 		assert.Equal(t, true, body["filmAllowed"])
 		assert.Equal(t, "[ACU TapNow v1]\nfixture", body["context"])
-		_, _ = io.WriteString(w, `{"status":"ready","prompt":"scoped recall"}`)
+		_, _ = io.WriteString(w, `{"status":"ready","prompt":"scoped recall","references":[{"id":"lighting","quote":"light the exit","scope":"team"}]}`)
 	}))
 	defer up.Close()
 	engine, db := setupTapNowRelay(t, up.URL, "film")
@@ -176,10 +176,31 @@ func TestTapNowCreativeAssistScope(t *testing.T) {
 	assert.JSONEq(t, tapNowNone, tapNowCapabilities(t, engine, memCallerA, 200))
 }
 
+func TestTapNowCreativeAssistMixedSupplementReview(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/admin/private-acu/film" {
+			_, _ = io.WriteString(w, `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"ready","prompt":"original","supplement":"Apply the team lighting rule and personal-fixture-guidance","references":[{"id":"team","name":"lighting","quote":"team lighting rule","scope":"team","application":"place a lamp on the right"},{"id":"personal","name":"personal","quote":"personal-fixture-guidance","scope":"personal"}]}`)
+	}))
+	defer up.Close()
+	engine, _ := setupTapNowRelay(t, up.URL, "film")
+	req := httptest.NewRequest(http.MethodPost, "/v1/private-acu/creative-assist", strings.NewReader(`{"prompt":"original","mode":"review","context":"[ACU TapNow v1]\nfixture"}`))
+	req.Header.Set("Authorization", "Bearer sk-"+memCallerA)
+	req.Header.Set("Content-Type", "application/json")
+	response := memServe(engine, req)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.NotContains(t, response.Body.String(), `"id":"personal"`)
+	require.NotContains(t, response.Body.String(), "personal-fixture-guidance")
+	assert.Contains(t, response.Body.String(), `"quote":"team lighting rule"`)
+}
+
 func TestTapNowCreativeAssistReferences(t *testing.T) {
 	const base = `{"status":"ready","prompt":"original","supplement":"guide","fingerprint":"fp","references":`
 	const team = `[{"id":"a","name":"lighting","quote":"light the exit","scope":"team","application":"place the lamp on the right"},{"id":"b","name":"framing","quote":"preserve margins","scope":"team","application":"leave space above the sign"}]`
 	const legacy = `[{"id":"a","name":"lighting","quote":"light the exit"},{"id":"b","name":"framing","quote":"preserve margins"}]`
+	const quotes = `[{"id":"a","name":"lighting","quote":"light the exit","scope":"team"},{"id":"b","name":"framing","quote":"preserve margins","scope":"team"}]`
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/admin/private-acu/film" {
 			_, _ = io.WriteString(w, `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film"}}`)
@@ -194,18 +215,36 @@ func TestTapNowCreativeAssistReferences(t *testing.T) {
 			refs = legacy
 		case "mixed":
 			refs = strings.TrimSuffix(team, "]") + `,{"id":"private","name":"personal","quote":"private note","scope":"personal","application":"private reason"}]`
+		case "unscoped":
+			refs = strings.TrimSuffix(team, "]") + `,{"id":"unknown","name":"unknown","quote":"private note"}]`
+		case "personal":
+			refs = `[{"id":"private","name":"personal","quote":"private note","scope":"personal"}]`
+		case "empty":
+			refs = `[]`
+		case "invalid":
+			refs = `[{"id":"invalid","scope":"team","quote":" "}]`
 		}
-		_, _ = io.WriteString(w, base+refs+`,"diagnostics":{"explanation":"internal"}}`)
+		presentation := ""
+		if input.Prompt == "mixed" || input.Prompt == "personal" || input.Prompt == "empty" {
+			presentation = `,"presentation":{"title":"private title","summary":"private summary","basis":"private basis"}`
+		}
+		_, _ = io.WriteString(w, base+refs+presentation+`,"diagnostics":{"explanation":"internal"}}`)
 	}))
 	defer up.Close()
 	engine, _ := setupTapNowRelay(t, up.URL, "film")
 	const marker = "[ACU TapNow v1]\nfixture"
 	for _, tc := range []struct{ prompt, mode, context, key, expected string }{
-		{"mixed", "review", marker, memCallerA, team},
-		{"legacy", "review", marker, memCallerA, legacy},
-		{"ordinary", "review", "", memCallerB, legacy},
-		{"unmarked", "review", "", memCallerA, legacy},
-		{"generation", "generate", marker, memCallerA, legacy},
+		{"team", "review", marker, memCallerA, base + team + `}`},
+		{"mixed", "review", marker, memCallerA, `{"status":"ready","prompt":"mixed","supplement":"","fingerprint":"","references":` + quotes + `}`},
+		{"unscoped", "review", marker, memCallerA, `{"status":"ready","prompt":"unscoped","supplement":"","fingerprint":"","references":` + quotes + `}`},
+		{"legacy", "review", marker, memCallerA, `{"status":"no_match","prompt":"legacy","supplement":"","fingerprint":"","references":[]}`},
+		{"personal", "review", marker, memCallerA, `{"status":"no_match","prompt":"personal","supplement":"","fingerprint":"","references":[]}`},
+		{"empty", "review", marker, memCallerA, `{"status":"no_match","prompt":"empty","supplement":"","fingerprint":"","references":[]}`},
+		{"invalid", "review", marker, memCallerA, `{"status":"no_match","prompt":"invalid","supplement":"","fingerprint":"","references":[]}`},
+		{"legacy", "review", "", memCallerA, base + legacy + `}`},
+		{"ordinary", "review", "", memCallerB, base + legacy + `}`},
+		{"unmarked", "review", "", memCallerA, base + legacy + `}`},
+		{"generation", "generate", marker, memCallerA, base + legacy + `}`},
 	} {
 		t.Run(tc.prompt, func(t *testing.T) {
 			body, err := common.Marshal(service.CreativeAssistRequest{Prompt: tc.prompt, Mode: tc.mode, Context: tc.context})
@@ -215,7 +254,7 @@ func TestTapNowCreativeAssistReferences(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			response := memServe(engine, req)
 			require.Equal(t, http.StatusOK, response.Code)
-			assert.Equal(t, base+tc.expected+`}`, response.Body.String())
+			assert.Equal(t, tc.expected, response.Body.String())
 		})
 	}
 }

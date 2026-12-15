@@ -105,18 +105,31 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	if result.Prompt == "" || len(result.Prompt) > 110000 {
 		return result, fmt.Errorf("invalid effective prompt")
 	}
-	// Legacy references have no scope. Only explicit team evidence may carry
-	// application details in a verified TapNow review.
+	if !tapNowReview {
+		// Keep the original three-field reference contract outside team reviews.
+		for i := range result.References {
+			result.References[i].Scope, result.References[i].Application = "", ""
+		}
+		return result, nil
+	}
+
+	// Older Routers may compose all generated text from both catalogs. Only
+	// the source quotes are independently attributable in a mixed response.
 	refs := result.References[:0]
 	for _, ref := range result.References {
-		if tapNowReview && ref.Scope != "" && ref.Scope != "team" {
-			continue
+		if result.Status == "ready" && ref.Scope == "team" && strings.TrimSpace(ref.ID) != "" && strings.TrimSpace(ref.Quote) != "" {
+			refs = append(refs, ref)
 		}
-		if !tapNowReview || ref.Scope != "team" || result.Status != "ready" {
-			ref.Scope, ref.Application = "", ""
-		}
-		refs = append(refs, ref)
 	}
-	result.References = refs
+	if len(refs) == 0 || len(refs) != len(result.References) {
+		for i := range refs {
+			refs[i].Application = ""
+		}
+		status := result.Status
+		if status == "ready" && len(refs) == 0 {
+			status = "no_match"
+		}
+		return CreativeAssistResult{Status: status, Prompt: input.Prompt, References: refs}, nil
+	}
 	return result, nil
 }
