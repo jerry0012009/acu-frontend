@@ -25,9 +25,11 @@ type CreativeAssistResult struct {
 	Fingerprint  string                `json:"fingerprint"`
 	Presentation *CreativePresentation `json:"presentation,omitempty"`
 	References   []struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Quote string `json:"quote"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Quote       string `json:"quote"`
+		Scope       string `json:"scope,omitempty"`
+		Application string `json:"application,omitempty"`
 	} `json:"references"`
 }
 
@@ -51,12 +53,19 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	}
 	allowed := false
 	filmSpaceID := ""
+	timeout := 47 * time.Second
+	tapNowReview := false
 	if strings.HasPrefix(input.Context, "[ACU TapNow v1]\n") {
 		team, err := ResolveTapNowTeam(ctx, userID, tokenID)
 		if err != nil || team == nil {
 			return CreativeAssistResult{}, fmt.Errorf("TapNow unavailable")
 		}
 		allowed, filmSpaceID = true, team.SpaceID
+		tapNowReview = input.Mode == "review"
+		if tapNowReview {
+			// Allow the Router's 180s recall budget within the plugin's 190s deadline.
+			timeout = 185 * time.Second
+		}
 	} else {
 		access, err := GetPrivateACUPOCAccess()
 		if err != nil {
@@ -76,9 +85,9 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	if err != nil {
 		return CreativeAssistResult{}, err
 	}
-	bounded, cancel := context.WithTimeout(ctx, 47*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	response, err := acuRouterAdminRequestWithTimeout(bounded, 47*time.Second, http.MethodPost, "/internal/admin/private-acu/creative-assist", body)
+	response, err := acuRouterAdminRequestWithTimeout(bounded, timeout, http.MethodPost, "/internal/admin/private-acu/creative-assist", body)
 	if err != nil {
 		return CreativeAssistResult{}, err
 	}
@@ -95,6 +104,32 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	}
 	if result.Prompt == "" || len(result.Prompt) > 110000 {
 		return result, fmt.Errorf("invalid effective prompt")
+	}
+	if !tapNowReview {
+		// Keep the original three-field reference contract outside team reviews.
+		for i := range result.References {
+			result.References[i].Scope, result.References[i].Application = "", ""
+		}
+		return result, nil
+	}
+
+	// Older Routers may compose all generated text from both catalogs. Only
+	// the source quotes are independently attributable in a mixed response.
+	refs := result.References[:0]
+	for _, ref := range result.References {
+		if result.Status == "ready" && ref.Scope == "team" && strings.TrimSpace(ref.ID) != "" && strings.TrimSpace(ref.Quote) != "" {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 || len(refs) != len(result.References) {
+		for i := range refs {
+			refs[i].Application = ""
+		}
+		status := result.Status
+		if status == "ready" && len(refs) == 0 {
+			status = "no_match"
+		}
+		return CreativeAssistResult{Status: status, Prompt: input.Prompt, References: refs}, nil
 	}
 	return result, nil
 }
