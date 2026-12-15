@@ -383,6 +383,15 @@ export function ACUSupplierBalances() {
       ? wallets.find((wallet) => wallet.id === edit.id)
       : undefined
   const unresolved = edit?.action === 'calibrate' && !!unverified[edit.id]
+  // Only the original dialog can retry an ambiguous response with its frozen
+  // version. Reopening resets the mutation, but must not authorize a new PUT.
+  const calibrationBlocked =
+    edit?.action === 'calibrate' &&
+    ((unresolved &&
+      (mutation.isIdle ||
+        mutation.error?.message === 'calibration_not_saved')) ||
+      mutation.error?.message === 'calibration_changed' ||
+      mutation.error?.message === 'calibration_reload')
   let calibrationWarning = ''
   if (unresolved) {
     calibrationWarning = t(
@@ -959,7 +968,7 @@ export function ACUSupplierBalances() {
               className='space-y-3'
               onSubmit={(event) => {
                 event.preventDefault()
-                if (mutation.isPending) return
+                if (mutation.isPending || calibrationBlocked) return
                 mutation.mutate(edit)
               }}
             >
@@ -1152,9 +1161,7 @@ export function ACUSupplierBalances() {
                   type='submit'
                   disabled={
                     mutation.isPending ||
-                    (edit.action === 'calibrate' &&
-                      (mutation.error?.message === 'calibration_changed' ||
-                        mutation.error?.message === 'calibration_reload')) ||
+                    calibrationBlocked ||
                     (edit.action === 'channel-name' && !edit.displayName.trim())
                   }
                 >

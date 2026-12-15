@@ -76,18 +76,24 @@ async function calibrationFixture() {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () =>
-    root.render(
-      <I18nextProvider i18n={i18n}>
-        <QueryClientProvider client={client}>
-          <ACUSupplierBalances />
-        </QueryClientProvider>
-      </I18nextProvider>
+  const mount = () =>
+    act(async () =>
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={client}>
+            <ACUSupplierBalances />
+          </QueryClientProvider>
+        </I18nextProvider>
+      )
     )
-  )
+  await mount()
   return {
     client,
     host,
+    async remount() {
+      await act(async () => root.render(null))
+      await mount()
+    },
     async cleanup() {
       await act(async () => root.unmount())
       host.remove()
@@ -191,7 +197,7 @@ test('a lost calibration receipt keeps the original revision on retry and succes
   }
 })
 
-test('a first pre-read failure permits a retry but cannot clear an earlier lost receipt after reopening', async () => {
+test('a first pre-read failure permits retry but a version conflict blocks further saves', async () => {
   const { cleanup } = await calibrationFixture()
   const requests: { expectedCalibratedAt: string; balanceCny: string }[] = []
   api.defaults.adapter = async (config) => {
@@ -201,7 +207,6 @@ test('a first pre-read failure permits a retry but cannot clear an earlier lost 
       const code = [
         'calibration_not_saved',
         'calibration_unknown',
-        'calibration_not_saved',
         'calibration_changed',
       ][requests.length - 1]
       return { ...response, data: { success: false, code } }
@@ -223,22 +228,118 @@ test('a first pre-read failure permits a retry but cannot clear an earlier lost 
     await act(async () => save.click())
     assert.match(feedback(), /result unknown/i)
     assert.doesNotMatch(feedback(), /save failed/i)
-    await clickButton('Close')
-    const reopened = await openCalibration()
-    assert.equal(reopened.input.value, updated.balanceCny)
-    assert.equal(reopened.input.readOnly, true)
-    assert.match(reopened.input.form?.textContent ?? '', /result unknown/i)
-    await act(async () => reopened.save.click())
-    assert.equal(requests.length, 4)
+    assert.equal(save.disabled, true)
+    await act(async () => save.click())
+    assert.equal(requests.length, 3)
     for (const request of requests) {
       assert.equal(request.expectedCalibratedAt, wallet.calibratedAt)
       assert.equal(request.balanceCny, updated.balanceCny)
     }
-    assert.equal(reopened.save.disabled, true)
   } finally {
     await cleanup()
   }
 })
+
+for (const committed of [false, true]) {
+  test(`unreviewed calibration cannot be submitted after reopening when committed=${committed}`, async () => {
+    const { remount, cleanup } = await calibrationFixture()
+    const requests: unknown[] = []
+    const expected = {
+      action: 'calibrate',
+      id: wallet.id,
+      note: 'fixture 155 exact note',
+      balanceCny: updated.balanceCny,
+      expectedCalibratedAt: wallet.calibratedAt,
+    }
+    let writes = 0
+    let historyReads = 0
+    api.defaults.adapter = async (config) => {
+      const response = { status: 200, statusText: 'OK', headers: {}, config }
+      if (config.method === 'put') {
+        const request = JSON.parse(config.data)
+        requests.push(request)
+        if (requests.length === 1) {
+          if (committed) writes++
+          return {
+            ...response,
+            data: { success: false, code: 'calibration_unknown' },
+          }
+        }
+        if (requests.length === 2) {
+          return {
+            ...response,
+            data: { success: false, code: 'calibration_not_saved' },
+          }
+        }
+        if (
+          request.expectedCalibratedAt ===
+          (writes ? updated : wallet).calibratedAt
+        ) {
+          writes++
+          return { ...response, data: { success: true, data: { saved: true } } }
+        }
+        return {
+          ...response,
+          data: { success: false, code: 'calibration_changed' },
+        }
+      }
+      if (config.url?.endsWith('/calibrations')) historyReads++
+      return {
+        ...response,
+        data: {
+          success: true,
+          data: { wallets: [writes ? updated : wallet], channels: [] },
+        },
+      }
+    }
+    try {
+      const { input, save } = await openCalibration(expected.balanceCny)
+      const note = input.form?.querySelector('textarea')
+      assert.ok(note)
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          browser.HTMLTextAreaElement.prototype,
+          'value'
+        )?.set?.call(note, expected.note)
+        note.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => save.click())
+      await act(async () => save.click())
+      assert.deepEqual(requests, [expected, expected])
+      assert.match(input.form?.textContent ?? '', /result unknown/i)
+      assert.doesNotMatch(input.form?.textContent ?? '', /save failed/i)
+      await clickButton('Close')
+      await remount()
+      const reopened = await openCalibration()
+      const form = reopened.input.form
+      assert.ok(form)
+      assert.equal(reopened.input.readOnly, true)
+      assert.equal(reopened.input.value, expected.balanceCny)
+      assert.equal(form.querySelector('textarea')?.value, expected.note)
+      assert.equal(form.querySelector('textarea')?.readOnly, true)
+      assert.match(form.textContent ?? '', /result unknown/i)
+      assert.equal(reopened.save.disabled, true)
+      await act(async () => {
+        reopened.save.click()
+        reopened.input.dispatchEvent(
+          new browser.KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+          }) as unknown as KeyboardEvent
+        )
+        form.requestSubmit()
+        form.dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true })
+        )
+      })
+      assert.equal(requests.length, 2)
+      assert.equal(writes, committed ? 1 : 0)
+      assert.equal(historyReads, 0)
+    } finally {
+      await cleanup()
+    }
+  })
+}
 
 for (const cache of ['empty', 'nonempty']) {
   test(`${cache} cached history cannot confirm an unknown write until fresh history is reviewed`, async () => {
@@ -300,12 +401,26 @@ for (const cache of ['empty', 'nonempty']) {
         await clickButton('Close')
         const reopened = await openCalibration()
         assert.equal(reopened.input.value, updated.balanceCny)
+        assert.equal(reopened.save.disabled, true)
         await clickButton('Close')
         await clickButton('Calibration history')
       } else {
         await clickButton('Retry')
       }
       assert.match(dialog(), /confirmed/)
+      if (cache === 'nonempty') {
+        await clickButton('Close')
+        const unconfirmed = await openCalibration()
+        assert.equal(unconfirmed.input.readOnly, true)
+        assert.equal(unconfirmed.save.disabled, true)
+        assert.match(
+          unconfirmed.input.form?.textContent ?? '',
+          /result unknown/i
+        )
+        await clickButton('Close')
+        await clickButton('Calibration history')
+        assert.match(dialog(), /confirmed/)
+      }
       await clickButton('I have reviewed the calibration history')
       const independent = await openCalibration(updated.balanceCny)
       await act(async () => independent.save.click())
