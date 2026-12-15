@@ -252,6 +252,13 @@ func InvalidateACUSupplierEconomics() {
 	supplierEconomicsCache.Unlock()
 }
 
+var (
+	ErrCalibrationReload   = errors.New("Reload the page before calibrating again.")
+	ErrCalibrationChanged  = errors.New("Calibration changed. Check calibration history before saving again.")
+	ErrCalibrationUnknown  = errors.New("Calibration result unknown. Check calibration history before saving again.")
+	ErrCalibrationNotSaved = errors.New("Calibration was not saved.")
+)
+
 func ACUSupplierBalances(ctx context.Context, method string, input map[string]any) (map[string]any, error) {
 	if method == http.MethodPut && input["action"] == "media-cost-factor" {
 		name, _ := input["model"].(string)
@@ -263,10 +270,17 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 		return map[string]any{"saved": true}, nil
 	}
 	var body []byte
+	calibrating := method == http.MethodPut && input["action"] == "calibrate"
 	if method == http.MethodPut {
-		if input["action"] == "calibrate" {
+		if calibrating {
+			if _, supplied := input["expectedCalibratedAt"]; !supplied {
+				return nil, ErrCalibrationReload
+			}
 			if err := snapshotSupplierCalibration(ctx, input); err != nil {
-				return nil, err
+				if errors.Is(err, ErrCalibrationChanged) {
+					return nil, err
+				}
+				return nil, ErrCalibrationNotSaved
 			}
 		}
 		var err error
@@ -276,6 +290,19 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 		}
 	}
 	response, err := acuRouterAdminRequestWithTimeout(ctx, 5*time.Second, method, "/internal/admin/execution-profiles/supplier-balances", body)
+	if calibrating {
+		if err != nil {
+			return nil, ErrCalibrationUnknown
+		}
+		defer response.Body.Close()
+		var receipt struct {
+			Saved bool `json:"saved"`
+		}
+		if response.StatusCode != http.StatusOK || common.DecodeJson(response.Body, &receipt) != nil || !receipt.Saved {
+			return nil, ErrCalibrationUnknown
+		}
+		return map[string]any{"saved": true}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

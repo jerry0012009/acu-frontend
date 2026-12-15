@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import {
   ChartNoAxesColumn,
   List,
@@ -45,6 +50,7 @@ type WalletRow = {
   name: string
   website: string
   balanceCny: string | null
+  calibratedAt: string | null
   lowBalanceCny: string
 }
 
@@ -71,7 +77,13 @@ type Edit =
       website: string
       lowBalanceCny: string
     }
-  | { action: 'calibrate'; id: string; balanceCny: string; note: string }
+  | {
+      action: 'calibrate'
+      id: string
+      balanceCny: string
+      note: string
+      expectedCalibratedAt: string | null
+    }
   | { action: 'channel-name'; channelId: string; displayName: string }
   | {
       action: 'channel-cost'
@@ -85,12 +97,28 @@ type Change =
   | { action: 'bind'; channelId: string; walletId: string | null }
 const endpoint = '/api/log/acu-channel-monitor/supplier-balances'
 const queryKey = ['acu-supplier-balances']
+const unverifiedKey = ['acu-unverified-calibrations']
+type Unverified = Record<string, Extract<Edit, { action: 'calibrate' }>>
 
 export function ACUSupplierBalances() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const fieldId = useId()
   const [edit, setEdit] = useState<Edit>()
+  // Keep the original intent across dialog and supplier-tab remounts in this session.
+  const { data: unverified = {} } = useQuery<Unverified>({
+    queryKey: unverifiedKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  })
+  function clearUnverified(id: string) {
+    queryClient.setQueryData<Unverified>(unverifiedKey, (current) => {
+      if (!current?.[id]) return current
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+  }
   const [profileChannel, setProfileChannel] = useState<{
     id: string
     name: string
@@ -117,9 +145,16 @@ export function ACUSupplierBalances() {
   const channelFilterRef = useRef<HTMLInputElement>(null)
   const query = useQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await api.get<{ success: boolean; data: SupplierData }>(
-        endpoint
+        endpoint,
+        {
+          signal,
+          disableDuplicate: true,
+          timeout: 8000,
+          skipBusinessError: true,
+          skipErrorHandler: true,
+        }
       )
       if (!data.success) throw new Error('Supplier balances unavailable')
       return data.data
@@ -165,6 +200,7 @@ export function ACUSupplierBalances() {
     },
   })
   const mutation = useMutation({
+    retry: false,
     mutationFn: async (change: Change) => {
       if (change.action === 'channel-name') {
         const result = await updateACUChannelConnection(change.channelId, {
@@ -175,12 +211,30 @@ export function ACUSupplierBalances() {
         }
         return
       }
-      const { data } = await api.put<{ success: boolean }>(endpoint, change, {
-        timeout: 36_000,
-      })
-      if (!data.success) throw new Error('Supplier wallet update failed')
+      const { data } = await api.put<{ success: boolean; code?: string }>(
+        endpoint,
+        change,
+        {
+          timeout: 36_000,
+          skipBusinessError: change.action === 'calibrate',
+          skipErrorHandler: change.action === 'calibrate',
+        }
+      )
+      if (!data.success) {
+        throw new Error(data.code ?? 'Supplier wallet update failed')
+      }
     },
     onSuccess: async (_, change) => {
+      if (change.action === 'calibrate') {
+        clearUnverified(change.id)
+        setEdit(undefined)
+        toast.success(t('Saved successfully'))
+        void queryClient.invalidateQueries({ queryKey })
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-supplier-detail', change.id],
+        })
+        return
+      }
       await queryClient.invalidateQueries({ queryKey })
       if (
         change.action === 'channel-cost' ||
@@ -196,15 +250,32 @@ export function ACUSupplierBalances() {
           queryKey: ['acu-execution-profiles'],
         })
       }
-      if (change.action === 'calibrate' || change.action === 'bind') {
+      if (change.action === 'bind') {
         await queryClient.invalidateQueries({
           queryKey: ['acu-supplier-detail'],
         })
       }
       setEdit(undefined)
     },
-    onError: () =>
-      toast.error(t('Could not update supplier balance settings.')),
+    onError: (error, change) => {
+      if (change.action !== 'calibrate') {
+        toast.error(t('Could not update supplier balance settings.'))
+      } else if (
+        error.message !== 'calibration_not_saved' &&
+        error.message !== 'calibration_reload'
+      ) {
+        if (error.message !== 'calibration_changed') {
+          queryClient.setQueryData<Unverified>(unverifiedKey, (current) => ({
+            ...current,
+            [change.id]: change,
+          }))
+        }
+        void queryClient.invalidateQueries({ queryKey })
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-supplier-detail', change.id],
+        })
+      }
+    },
   })
   const amount = (value: string | null) =>
     value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
@@ -311,6 +382,30 @@ export function ACUSupplierBalances() {
     edit?.action === 'calibrate'
       ? wallets.find((wallet) => wallet.id === edit.id)
       : undefined
+  const unresolved = edit?.action === 'calibrate' && !!unverified[edit.id]
+  // Only the original dialog can retry an ambiguous response with its frozen
+  // version. Reopening resets the mutation, but must not authorize a new PUT.
+  const calibrationBlocked =
+    edit?.action === 'calibrate' &&
+    ((unresolved &&
+      (mutation.isIdle ||
+        mutation.error?.message === 'calibration_not_saved')) ||
+      mutation.error?.message === 'calibration_changed' ||
+      mutation.error?.message === 'calibration_reload')
+  let calibrationWarning = ''
+  if (unresolved) {
+    calibrationWarning = t(
+      'Calibration result unknown. Check calibration history before saving again.'
+    )
+  } else if (mutation.error?.message === 'calibration_not_saved') {
+    calibrationWarning = t('Save failed, please retry')
+  } else if (mutation.error?.message === 'calibration_changed') {
+    calibrationWarning = t(
+      'Calibration changed. Check calibration history before saving again.'
+    )
+  } else if (mutation.error?.message === 'calibration_reload') {
+    calibrationWarning = t('Reload the page before calibrating again.')
+  }
   let dialogTitle = t('Add supplier')
   if (edit?.action === 'calibrate') dialogTitle = t('Calibrate balance')
   else if (edit?.action === 'channel-name') dialogTitle = t('Rename channel')
@@ -551,12 +646,16 @@ export function ACUSupplierBalances() {
                           size='sm'
                           variant='outline'
                           onClick={() => {
-                            setEdit({
-                              action: 'calibrate',
-                              id: wallet.id,
-                              balanceCny: '',
-                              note: '',
-                            })
+                            mutation.reset()
+                            setEdit(
+                              unverified[wallet.id] ?? {
+                                action: 'calibrate',
+                                expectedCalibratedAt: wallet.calibratedAt,
+                                id: wallet.id,
+                                balanceCny: '',
+                                note: '',
+                              }
+                            )
                           }}
                         >
                           <Wallet />
@@ -827,6 +926,15 @@ export function ACUSupplierBalances() {
           view={detail.view}
           params={params}
           periodLabel={periodLabel}
+          onReviewed={
+            unverified[detail.wallet.id]
+              ? () => {
+                  clearUnverified(detail.wallet.id)
+                  setDetail(undefined)
+                  void queryClient.invalidateQueries({ queryKey })
+                }
+              : undefined
+          }
           onClose={() => setDetail(undefined)}
         />
       )}
@@ -860,6 +968,7 @@ export function ACUSupplierBalances() {
               className='space-y-3'
               onSubmit={(event) => {
                 event.preventDefault()
+                if (mutation.isPending || calibrationBlocked) return
                 mutation.mutate(edit)
               }}
             >
@@ -1012,6 +1121,8 @@ export function ACUSupplierBalances() {
                   </Label>
                   <Input
                     id={`${fieldId}-balance`}
+                    readOnly={unresolved}
+                    disabled={mutation.isPending}
                     required
                     inputMode='decimal'
                     pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
@@ -1025,6 +1136,8 @@ export function ACUSupplierBalances() {
                   </Label>
                   <Textarea
                     id={`${fieldId}-note`}
+                    readOnly={unresolved}
+                    disabled={mutation.isPending}
                     maxLength={500}
                     value={edit.note}
                     onChange={(event) =>
@@ -1036,6 +1149,11 @@ export function ACUSupplierBalances() {
                       {calibrationWallet.name}
                     </div>
                   )}
+                  {calibrationWarning && (
+                    <p role='alert' className='text-destructive text-sm'>
+                      {calibrationWarning}
+                    </p>
+                  )}
                 </>
               )}
               <DialogFooter>
@@ -1043,6 +1161,7 @@ export function ACUSupplierBalances() {
                   type='submit'
                   disabled={
                     mutation.isPending ||
+                    calibrationBlocked ||
                     (edit.action === 'channel-name' && !edit.displayName.trim())
                   }
                 >
