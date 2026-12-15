@@ -86,7 +86,8 @@ const (
 
 func TestTapNowCapabilities(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/internal/admin/private-acu/film", r.URL.Path)
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/internal/admin/private-acu/film?scope=identity", r.URL.RequestURI())
 		assert.Equal(t, "Bearer fixture", r.Header.Get("Authorization"))
 		_, _ = w.Write([]byte(`{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film"}}`))
 	}))
@@ -127,6 +128,74 @@ func TestTapNowCapabilities(t *testing.T) {
 	var token model.Token
 	require.NoError(t, db.First(&token, 201).Error)
 	assert.Equal(t, memBank, token.RemainQuota)
+}
+
+func TestTapNowFilmIdentityCompatibility(t *testing.T) {
+	responses := make(chan string, 5)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/internal/admin/private-acu/film?scope=identity", r.URL.RequestURI())
+		assert.Equal(t, "Bearer fixture", r.Header.Get("Authorization"))
+		select {
+		case body := <-responses:
+			_, _ = io.WriteString(w, body)
+		default:
+			t.Error("unexpected Film lookup")
+			w.WriteHeader(http.StatusBadGateway)
+		}
+	}))
+	defer up.Close()
+	engine, _ := setupTapNowRelay(t, up.URL, "film")
+	// An older Router ignores scope and returns the full admin response.
+	const full = `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film","acontextUser":"internal","skills":[{"name":"private"}],"promptCards":[{"content":"admin only"}]}}`
+	responses <- full
+	assert.JSONEq(t, tapNowWriter, tapNowCapabilities(t, engine, memCallerA, 200))
+	responses <- full
+	assert.JSONEq(t, `{"purpose":"tapnow_v1","team":{"team":"GYZ","spaceId":"film","canWrite":true}}`, memServe(engine, signedTeamRequest(tapNowLookup)).Body.String())
+	// Re-check the same caller each time. Changes take effect without a cache refresh.
+	responses <- `{"film":{"enabled":false}}`
+	assert.JSONEq(t, tapNowNone, tapNowCapabilities(t, engine, memCallerA, 200))
+	responses <- `{"film":{"enabled":true,"teamScope":"other","spaceId":"film"}}`
+	assert.JSONEq(t, `{"purpose":"tapnow_v1","team":null}`, memServe(engine, signedTeamRequest(tapNowLookup)).Body.String())
+	responses <- `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film","skills":{"unexpected":"legacy format"}}}`
+	assert.JSONEq(t, tapNowWriter, tapNowCapabilities(t, engine, memCallerA, 200))
+	assert.Empty(t, responses)
+}
+
+func TestTapNowFilmIdentityAcrossAccounts(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.RequestURI() {
+		case "/internal/admin/private-acu/film?scope=identity":
+			_, _ = io.WriteString(w, `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film"}}`)
+		case "/internal/admin/private-acu/film":
+			_, _ = io.WriteString(w, `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film","skills":[{"name":"member skill"}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	engine, db := setupTapNowRelay(t, up.URL, "film")
+	for _, account := range []struct {
+		id   int
+		name string
+	}{{103, "readerC"}, {104, "writerD"}, {105, "readerE"}} {
+		require.NoError(t, db.Create(&model.User{Id: account.id, Username: account.name, AffCode: account.name, Group: "default", Status: common.UserStatusEnabled, Quota: memBank}).Error)
+		require.NoError(t, db.Create(&model.Token{UserId: account.id, Key: account.name, Status: common.TokenStatusEnabled, UnlimitedQuota: true, ExpiredTime: -1}).Error)
+	}
+	access, err := service.GetPrivateACUPOCAccess()
+	require.NoError(t, err)
+	access.Spaces[0].MemberUserIDs = []int{101, 103, 104, 105}
+	access.Spaces[0].TapNowWriterUserIDs = []int{101, 104}
+	require.NoError(t, service.SavePrivateACUPOCAccess(access))
+	for _, tc := range []struct{ key, expected string }{
+		{memCallerA, tapNowWriter}, {memCallerB, tapNowNone}, {"readerC", tapNowReader}, {"writerD", tapNowWriter}, {"readerE", tapNowReader},
+	} {
+		assert.JSONEq(t, tc.expected, tapNowCapabilities(t, engine, tc.key, 200))
+	}
+	view, err := service.GetPrivateACUFilmMemberView(t.Context(), 103)
+	require.NoError(t, err)
+	require.Len(t, view.Spaces, 1)
+	require.Len(t, view.Spaces[0].Skills, 1)
+	assert.Equal(t, "member skill", view.Spaces[0].Skills[0].Name)
 }
 
 func TestTapNowFilmAndAccountChecks(t *testing.T) {

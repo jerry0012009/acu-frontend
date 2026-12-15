@@ -192,8 +192,8 @@ func resolveACULearningTeam(ctx context.Context, userID, tokenID int, tapNow boo
 		result = &ACULearningTeamContext{SpaceID: space.SpaceID, Team: space.Key, CanWrite: containsUserID(writers, userID)}
 	}
 	if tapNow && result != nil {
-		status, err := GetPrivateACUFilmStatus(ctx)
-		if err != nil || !status.Enabled || status.SpaceID != result.SpaceID || status.TeamScope != result.Team {
+		matches, err := matchesPrivateACUFilmIdentity(ctx, result)
+		if err != nil || !matches {
 			return nil, err
 		}
 	}
