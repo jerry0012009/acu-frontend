@@ -25,9 +25,11 @@ type CreativeAssistResult struct {
 	Fingerprint  string                `json:"fingerprint"`
 	Presentation *CreativePresentation `json:"presentation,omitempty"`
 	References   []struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Quote string `json:"quote"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Quote       string `json:"quote"`
+		Scope       string `json:"scope,omitempty"`
+		Application string `json:"application,omitempty"`
 	} `json:"references"`
 }
 
@@ -52,13 +54,15 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	allowed := false
 	filmSpaceID := ""
 	timeout := 47 * time.Second
+	tapNowReview := false
 	if strings.HasPrefix(input.Context, "[ACU TapNow v1]\n") {
 		team, err := ResolveTapNowTeam(ctx, userID, tokenID)
 		if err != nil || team == nil {
 			return CreativeAssistResult{}, fmt.Errorf("TapNow unavailable")
 		}
 		allowed, filmSpaceID = true, team.SpaceID
-		if input.Mode == "review" {
+		tapNowReview = input.Mode == "review"
+		if tapNowReview {
 			// Allow the Router's 180s recall budget within the plugin's 190s deadline.
 			timeout = 185 * time.Second
 		}
@@ -101,5 +105,18 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	if result.Prompt == "" || len(result.Prompt) > 110000 {
 		return result, fmt.Errorf("invalid effective prompt")
 	}
+	// Legacy references have no scope. Only explicit team evidence may carry
+	// application details in a verified TapNow review.
+	refs := result.References[:0]
+	for _, ref := range result.References {
+		if tapNowReview && ref.Scope != "" && ref.Scope != "team" {
+			continue
+		}
+		if !tapNowReview || ref.Scope != "team" || result.Status != "ready" {
+			ref.Scope, ref.Application = "", ""
+		}
+		refs = append(refs, ref)
+	}
+	result.References = refs
 	return result, nil
 }

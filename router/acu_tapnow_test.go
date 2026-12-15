@@ -176,6 +176,50 @@ func TestTapNowCreativeAssistScope(t *testing.T) {
 	assert.JSONEq(t, tapNowNone, tapNowCapabilities(t, engine, memCallerA, 200))
 }
 
+func TestTapNowCreativeAssistReferences(t *testing.T) {
+	const base = `{"status":"ready","prompt":"original","supplement":"guide","fingerprint":"fp","references":`
+	const team = `[{"id":"a","name":"lighting","quote":"light the exit","scope":"team","application":"place the lamp on the right"},{"id":"b","name":"framing","quote":"preserve margins","scope":"team","application":"leave space above the sign"}]`
+	const legacy = `[{"id":"a","name":"lighting","quote":"light the exit"},{"id":"b","name":"framing","quote":"preserve margins"}]`
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/admin/private-acu/film" {
+			_, _ = io.WriteString(w, `{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film"}}`)
+			return
+		}
+		assert.Equal(t, "/internal/admin/private-acu/creative-assist", r.URL.Path)
+		var input service.CreativeAssistRequest
+		assert.NoError(t, common.DecodeJson(r.Body, &input))
+		refs := team
+		switch input.Prompt {
+		case "legacy":
+			refs = legacy
+		case "mixed":
+			refs = strings.TrimSuffix(team, "]") + `,{"id":"private","name":"personal","quote":"private note","scope":"personal","application":"private reason"}]`
+		}
+		_, _ = io.WriteString(w, base+refs+`,"diagnostics":{"explanation":"internal"}}`)
+	}))
+	defer up.Close()
+	engine, _ := setupTapNowRelay(t, up.URL, "film")
+	const marker = "[ACU TapNow v1]\nfixture"
+	for _, tc := range []struct{ prompt, mode, context, key, expected string }{
+		{"mixed", "review", marker, memCallerA, team},
+		{"legacy", "review", marker, memCallerA, legacy},
+		{"ordinary", "review", "", memCallerB, legacy},
+		{"unmarked", "review", "", memCallerA, legacy},
+		{"generation", "generate", marker, memCallerA, legacy},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			body, err := common.Marshal(service.CreativeAssistRequest{Prompt: tc.prompt, Mode: tc.mode, Context: tc.context})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/v1/private-acu/creative-assist", strings.NewReader(string(body)))
+			req.Header.Set("Authorization", "Bearer sk-"+tc.key)
+			req.Header.Set("Content-Type", "application/json")
+			response := memServe(engine, req)
+			require.Equal(t, http.StatusOK, response.Code)
+			assert.Equal(t, base+tc.expected+`}`, response.Body.String())
+		})
+	}
+}
+
 func TestTapNowProtectedAccessAndRevocation(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"film":{"enabled":true,"teamScope":"GYZ","spaceId":"film"}}`))
