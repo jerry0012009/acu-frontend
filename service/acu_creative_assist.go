@@ -51,12 +51,17 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	}
 	allowed := false
 	filmSpaceID := ""
+	timeout := 47 * time.Second
 	if strings.HasPrefix(input.Context, "[ACU TapNow v1]\n") {
 		team, err := ResolveTapNowTeam(ctx, userID, tokenID)
 		if err != nil || team == nil {
 			return CreativeAssistResult{}, fmt.Errorf("TapNow unavailable")
 		}
 		allowed, filmSpaceID = true, team.SpaceID
+		if input.Mode == "review" {
+			// Allow the Router's 180s recall budget within the plugin's 190s deadline.
+			timeout = 185 * time.Second
+		}
 	} else {
 		access, err := GetPrivateACUPOCAccess()
 		if err != nil {
@@ -76,9 +81,9 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	if err != nil {
 		return CreativeAssistResult{}, err
 	}
-	bounded, cancel := context.WithTimeout(ctx, 47*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	response, err := acuRouterAdminRequestWithTimeout(bounded, 47*time.Second, http.MethodPost, "/internal/admin/private-acu/creative-assist", body)
+	response, err := acuRouterAdminRequestWithTimeout(bounded, timeout, http.MethodPost, "/internal/admin/private-acu/creative-assist", body)
 	if err != nil {
 		return CreativeAssistResult{}, err
 	}
