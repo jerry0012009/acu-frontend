@@ -160,6 +160,30 @@ func GetPrivateACUMemory(ctx context.Context, userID string) (dto.ACUPrivateMemo
 	return envelope.Memory, nil
 }
 
+func matchesPrivateACUFilmIdentity(ctx context.Context, team *ACULearningTeamContext) (bool, error) {
+	response, err := acuRouterAdminRequest(ctx, http.MethodGet, "/internal/admin/private-acu/film?scope=identity", nil)
+	if err != nil {
+		return false, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("Private ACU film identity request returned HTTP %d", response.StatusCode)
+	}
+	// Older Routers ignore scope and also return the full admin catalog.
+	var envelope struct {
+		Film struct {
+			Enabled   bool   `json:"enabled"`
+			TeamScope string `json:"teamScope"`
+			SpaceID   string `json:"spaceId"`
+		} `json:"film"`
+	}
+	if err := common.DecodeJson(response.Body, &envelope); err != nil {
+		return false, err
+	}
+	film := envelope.Film
+	return film.Enabled && film.TeamScope == team.Team && film.SpaceID == team.SpaceID, nil
+}
+
 func GetPrivateACUFilmStatus(ctx context.Context) (dto.ACUPrivateFilmStatus, error) {
 	response, err := acuRouterAdminRequest(ctx, http.MethodGet, "/internal/admin/private-acu/film", nil)
 	if err != nil {
