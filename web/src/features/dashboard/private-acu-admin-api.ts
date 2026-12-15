@@ -134,6 +134,8 @@ export type PrivateACUPOCSpaceAccess = {
   spaceId: string
   memberUserIds: number[]
   writerUserIds?: number[]
+  tapnowEnabled?: boolean
+  tapnowWriterUserIds?: number[]
   enabled: boolean
 }
 

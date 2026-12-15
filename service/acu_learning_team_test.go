@@ -16,7 +16,7 @@ func TestLearningTeamNeedsMembershipAndContributionButNoKeyBinding(t *testing.T)
 	previousDB := model.DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Token{}))
+	require.NoError(t, db.AutoMigrate(&model.Token{}, &model.Option{}))
 	model.DB = db
 	common.OptionMapRWMutex.Lock()
 	previous := common.OptionMap

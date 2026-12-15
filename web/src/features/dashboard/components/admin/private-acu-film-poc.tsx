@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -20,6 +21,19 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+}
+
+function parseUserIDs(input: string): number[] | null {
+  if (!input.trim()) return []
+  const ids = input.split(',').map((value) => value.trim())
+  if (
+    ids.some(
+      (id) => !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))
+    )
+  ) {
+    return null
+  }
+  return [...new Set(ids.map(Number))]
 }
 
 export function PrivateACUFilmPOC() {
@@ -38,14 +52,18 @@ export function PrivateACUFilmPOC() {
   })
   const [memberIDs, setMemberIDs] = useState('')
   const [writerIDs, setWriterIDs] = useState('')
+  const [tapNowWriterIDs, setTapNowWriterIDs] = useState('')
+  const [tapNowEnabled, setTapNowEnabled] = useState(false)
+  const current = accessQuery.data?.spaces.find(
+    (space) => space.spaceId === query.data?.spaceId
+  )
   useEffect(() => {
-    const current = accessQuery.data?.spaces.find(
-      (space) => space.spaceId === query.data?.spaceId
-    )
     const configured = current?.memberUserIds ?? []
     setMemberIDs(configured.join(', '))
     setWriterIDs((current?.writerUserIds ?? []).join(', '))
-  }, [accessQuery.data, query.data?.spaceId])
+    setTapNowWriterIDs((current?.tapnowWriterUserIds ?? []).join(', '))
+    setTapNowEnabled(current?.tapnowEnabled ?? false)
+  }, [current])
   const saveAccessMutation = useMutation({
     mutationFn: savePrivateACUPOCAccess,
     onSuccess: (data) => {
@@ -63,6 +81,9 @@ export function PrivateACUFilmPOC() {
   }
 
   const status = query.data
+  const isGYZ = (current?.key ?? status.teamScope) === 'GYZ'
+  const accessDisabled =
+    !canEditAccess || !accessQuery.isSuccess || saveAccessMutation.isPending
   if (!status.enabled) {
     return (
       <div className='text-muted-foreground text-sm'>
@@ -253,42 +274,37 @@ export function PrivateACUFilmPOC() {
         <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
           <Input
             value={memberIDs}
-            disabled={!canEditAccess || saveAccessMutation.isPending}
+            disabled={accessDisabled}
             onChange={(event) => setMemberIDs(event.target.value)}
             placeholder={t('Example: 12, 25, 31')}
             aria-label={t('POC member user IDs')}
           />
           {canEditAccess && (
             <Button
-              disabled={!status.spaceId || saveAccessMutation.isPending}
+              disabled={!status.spaceId || accessDisabled}
               onClick={() => {
-                const memberUserIds = [
-                  ...new Set(
-                    memberIDs
-                      .split(',')
-                      .map((value) => Number.parseInt(value.trim(), 10))
-                      .filter((value) => Number.isInteger(value) && value > 0)
-                  ),
-                ]
+                const memberUserIds = parseUserIDs(memberIDs)
+                const writerUserIds = parseUserIDs(writerIDs)
+                const tapnowWriterUserIds = parseUserIDs(tapNowWriterIDs)
+                if (!memberUserIds || !writerUserIds || !tapnowWriterUserIds) {
+                  toast.error(t('Failed to save POC member access'))
+                  return
+                }
                 saveAccessMutation.mutate({
                   spaces: [
                     ...(accessQuery.data?.spaces ?? []).filter(
                       (space) => space.spaceId !== status.spaceId
                     ),
                     {
-                      key: status.teamScope || 'GYZ',
+                      key: current?.key || status.teamScope || 'GYZ',
                       spaceId: status.spaceId || '',
                       memberUserIds,
-                      writerUserIds: writerIDs
-                        .split(',')
-                        .map((value) => Number(value.trim()))
-                        .filter(
-                          (value) => Number.isInteger(value) && value > 0
-                        ),
-                      enabled:
-                        accessQuery.data?.spaces.find(
-                          (space) => space.spaceId === status.spaceId
-                        )?.enabled ?? true,
+                      writerUserIds,
+                      ...(isGYZ && {
+                        tapnowEnabled: tapNowEnabled,
+                        tapnowWriterUserIds,
+                      }),
+                      enabled: current?.enabled ?? true,
                     },
                   ],
                 })
@@ -303,10 +319,31 @@ export function PrivateACUFilmPOC() {
           <Input
             value={writerIDs}
             onChange={(event) => setWriterIDs(event.target.value)}
-            disabled={!canEditAccess || saveAccessMutation.isPending}
+            disabled={accessDisabled}
             placeholder={t('Example: 12, 25, 31')}
           />
         </label>
+        {isGYZ && (
+          <>
+            <label className='flex items-center gap-2 text-sm'>
+              <Switch
+                checked={tapNowEnabled}
+                onCheckedChange={setTapNowEnabled}
+                disabled={accessDisabled}
+              />
+              TapNow · {t('Enabled')}
+            </label>
+            <label className='grid gap-2 text-sm'>
+              TapNow · {t('Learning contributor user IDs')}
+              <Input
+                value={tapNowWriterIDs}
+                onChange={(event) => setTapNowWriterIDs(event.target.value)}
+                disabled={accessDisabled}
+                placeholder={t('Example: 12, 25, 31')}
+              />
+            </label>
+          </>
+        )}
         {!canEditAccess && (
           <p className='text-muted-foreground text-xs'>
             {t('Only Root can change POC member access.')}
