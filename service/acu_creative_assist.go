@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -50,14 +51,22 @@ func AssistCreativeRequest(ctx context.Context, userID, tokenID int, requestID s
 	}
 	allowed := false
 	filmSpaceID := ""
-	access, err := GetPrivateACUPOCAccess()
-	if err != nil {
-		return CreativeAssistResult{}, err
-	}
-	for _, space := range access.Spaces {
-		if space.Enabled && space.Key == "GYZ" && containsUserID(space.MemberUserIDs, userID) {
-			allowed = true
-			filmSpaceID = space.SpaceID
+	if strings.HasPrefix(input.Context, "[ACU TapNow v1]\n") {
+		team, err := ResolveTapNowTeam(ctx, userID, tokenID)
+		if err != nil || team == nil {
+			return CreativeAssistResult{}, fmt.Errorf("TapNow unavailable")
+		}
+		allowed, filmSpaceID = true, team.SpaceID
+	} else {
+		access, err := GetPrivateACUPOCAccess()
+		if err != nil {
+			return CreativeAssistResult{}, err
+		}
+		for _, space := range access.Spaces {
+			if space.Enabled && space.Key == "GYZ" && containsUserID(space.MemberUserIDs, userID) {
+				allowed = true
+				filmSpaceID = space.SpaceID
+			}
 		}
 	}
 	body, err := common.Marshal(map[string]any{

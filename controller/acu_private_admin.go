@@ -112,7 +112,7 @@ func GetPrivateACUFilmStatus(c *gin.Context) {
 }
 
 func GetPrivateACUPOCAccess(c *gin.Context) {
-	result, err := service.GetPrivateACUPOCAccess()
+	result, err := service.CurrentPrivateACUPOCAccess(c.Request.Context())
 	if err != nil {
 		common.ApiError(c, err)
 		return

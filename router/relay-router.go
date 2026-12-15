@@ -16,6 +16,7 @@ func SetRelayRouter(router *gin.Engine) {
 	router.Use(middleware.DecompressRequestMiddleware())
 	router.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	router.Use(middleware.StatsMiddleware())
+	router.GET("/v1/private-acu/tapnow-capabilities", middleware.RouteTag("relay"), middleware.DisableCache(), middleware.TokenAuth(), controller.TapNowCapabilities)
 	acuMemPrivate := router.Group(middleware.ACUMemIngressPrefix, middleware.RouteTag("relay"), middleware.ACUMemServiceAuth())
 	acuMemPrivate.POST("/idle-grants", middleware.ACUMemMintIdleGrant)
 	acuMem := acuMemPrivate.Group("", middleware.TokenAuth())

@@ -248,11 +248,13 @@ type ACUPrivateFilmStatus struct {
 }
 
 type ACUPrivatePOCSpaceAccess struct {
-	Key           string `json:"key"`
-	SpaceID       string `json:"spaceId"`
-	MemberUserIDs []int  `json:"memberUserIds"`
-	Enabled       bool   `json:"enabled"`
-	WriterUserIDs []int  `json:"writerUserIds,omitempty"`
+	Key                 string `json:"key"`
+	SpaceID             string `json:"spaceId"`
+	MemberUserIDs       []int  `json:"memberUserIds"`
+	Enabled             bool   `json:"enabled"`
+	WriterUserIDs       []int  `json:"writerUserIds,omitempty"`
+	TapNowEnabled       *bool  `json:"tapnowEnabled,omitempty"`
+	TapNowWriterUserIDs []int  `json:"tapnowWriterUserIds,omitempty"`
 }
 
 type ACUPrivatePOCAccess struct {
