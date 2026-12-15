@@ -137,10 +137,6 @@ func includeSupplierEmbeddings(ctx context.Context, inventory supplierInventory,
 
 func snapshotSupplierCalibration(ctx context.Context, input map[string]any) error {
 	wallet, _ := input["id"].(string)
-	expected, supplied := input["expectedCalibratedAt"]
-	if !supplied {
-		return ErrCalibrationChanged
-	}
 	var inventory supplierInventory
 	if err := supplierRead(ctx, "supplier-balances?calibrationWallet="+url.QueryEscape(wallet), &inventory); err != nil {
 		return err
@@ -156,7 +152,7 @@ func snapshotSupplierCalibration(ctx context.Context, input map[string]any) erro
 			input["previous"] = w.CalibratedAt.UTC().Format("2006-01-02T15:04:05.000Z")
 		}
 		// A retry must never adopt the version created by its own lost response.
-		if expected != input["previous"] {
+		if input["expectedCalibratedAt"] != input["previous"] {
 			return ErrCalibrationChanged
 		}
 		if w.CalibratedAt == nil {

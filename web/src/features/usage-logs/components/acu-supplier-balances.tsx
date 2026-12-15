@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import {
   ChartNoAxesColumn,
   List,
@@ -92,12 +97,28 @@ type Change =
   | { action: 'bind'; channelId: string; walletId: string | null }
 const endpoint = '/api/log/acu-channel-monitor/supplier-balances'
 const queryKey = ['acu-supplier-balances']
+const unverifiedKey = ['acu-unverified-calibrations']
+type Unverified = Record<string, Extract<Edit, { action: 'calibrate' }>>
 
 export function ACUSupplierBalances() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const fieldId = useId()
   const [edit, setEdit] = useState<Edit>()
+  // Keep the original intent across dialog and supplier-tab remounts in this session.
+  const { data: unverified = {} } = useQuery<Unverified>({
+    queryKey: unverifiedKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  })
+  function clearUnverified(id: string) {
+    queryClient.setQueryData<Unverified>(unverifiedKey, (current) => {
+      if (!current?.[id]) return current
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+  }
   const [profileChannel, setProfileChannel] = useState<{
     id: string
     name: string
@@ -205,6 +226,7 @@ export function ACUSupplierBalances() {
     },
     onSuccess: async (_, change) => {
       if (change.action === 'calibrate') {
+        clearUnverified(change.id)
         setEdit(undefined)
         toast.success(t('Saved successfully'))
         void queryClient.invalidateQueries({ queryKey })
@@ -238,7 +260,16 @@ export function ACUSupplierBalances() {
     onError: (error, change) => {
       if (change.action !== 'calibrate') {
         toast.error(t('Could not update supplier balance settings.'))
-      } else if (error.message !== 'calibration_not_saved') {
+      } else if (
+        error.message !== 'calibration_not_saved' &&
+        error.message !== 'calibration_reload'
+      ) {
+        if (error.message !== 'calibration_changed') {
+          queryClient.setQueryData<Unverified>(unverifiedKey, (current) => ({
+            ...current,
+            [change.id]: change,
+          }))
+        }
         void queryClient.invalidateQueries({ queryKey })
         void queryClient.invalidateQueries({
           queryKey: ['acu-supplier-detail', change.id],
@@ -351,6 +382,21 @@ export function ACUSupplierBalances() {
     edit?.action === 'calibrate'
       ? wallets.find((wallet) => wallet.id === edit.id)
       : undefined
+  const unresolved = edit?.action === 'calibrate' && !!unverified[edit.id]
+  let calibrationWarning = ''
+  if (unresolved) {
+    calibrationWarning = t(
+      'Calibration result unknown. Check calibration history before saving again.'
+    )
+  } else if (mutation.error?.message === 'calibration_not_saved') {
+    calibrationWarning = t('Save failed, please retry')
+  } else if (mutation.error?.message === 'calibration_changed') {
+    calibrationWarning = t(
+      'Calibration changed. Check calibration history before saving again.'
+    )
+  } else if (mutation.error?.message === 'calibration_reload') {
+    calibrationWarning = t('Reload the page before calibrating again.')
+  }
   let dialogTitle = t('Add supplier')
   if (edit?.action === 'calibrate') dialogTitle = t('Calibrate balance')
   else if (edit?.action === 'channel-name') dialogTitle = t('Rename channel')
@@ -592,13 +638,15 @@ export function ACUSupplierBalances() {
                           variant='outline'
                           onClick={() => {
                             mutation.reset()
-                            setEdit({
-                              action: 'calibrate',
-                              expectedCalibratedAt: wallet.calibratedAt,
-                              id: wallet.id,
-                              balanceCny: '',
-                              note: '',
-                            })
+                            setEdit(
+                              unverified[wallet.id] ?? {
+                                action: 'calibrate',
+                                expectedCalibratedAt: wallet.calibratedAt,
+                                id: wallet.id,
+                                balanceCny: '',
+                                note: '',
+                              }
+                            )
                           }}
                         >
                           <Wallet />
@@ -869,6 +917,15 @@ export function ACUSupplierBalances() {
           view={detail.view}
           params={params}
           periodLabel={periodLabel}
+          onReviewed={
+            unverified[detail.wallet.id]
+              ? () => {
+                  clearUnverified(detail.wallet.id)
+                  setDetail(undefined)
+                  void queryClient.invalidateQueries({ queryKey })
+                }
+              : undefined
+          }
           onClose={() => setDetail(undefined)}
         />
       )}
@@ -1055,6 +1112,7 @@ export function ACUSupplierBalances() {
                   </Label>
                   <Input
                     id={`${fieldId}-balance`}
+                    readOnly={unresolved}
                     disabled={mutation.isPending}
                     required
                     inputMode='decimal'
@@ -1069,6 +1127,7 @@ export function ACUSupplierBalances() {
                   </Label>
                   <Textarea
                     id={`${fieldId}-note`}
+                    readOnly={unresolved}
                     disabled={mutation.isPending}
                     maxLength={500}
                     value={edit.note}
@@ -1081,21 +1140,9 @@ export function ACUSupplierBalances() {
                       {calibrationWallet.name}
                     </div>
                   )}
-                  {mutation.isError && (
+                  {calibrationWarning && (
                     <p role='alert' className='text-destructive text-sm'>
-                      {mutation.error.message === 'calibration_not_saved' &&
-                        t('Save failed, please retry')}
-                      {mutation.error.message === 'calibration_changed' &&
-                        t(
-                          'Calibration changed. Check calibration history before saving again.'
-                        )}
-                      {![
-                        'calibration_changed',
-                        'calibration_not_saved',
-                      ].includes(mutation.error.message) &&
-                        t(
-                          'Calibration result unknown. Check calibration history before saving again.'
-                        )}
+                      {calibrationWarning}
                     </p>
                   )}
                 </>
@@ -1106,7 +1153,8 @@ export function ACUSupplierBalances() {
                   disabled={
                     mutation.isPending ||
                     (edit.action === 'calibrate' &&
-                      mutation.error?.message === 'calibration_changed') ||
+                      (mutation.error?.message === 'calibration_changed' ||
+                        mutation.error?.message === 'calibration_reload')) ||
                     (edit.action === 'channel-name' && !edit.displayName.trim())
                   }
                 >

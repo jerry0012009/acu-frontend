@@ -26,6 +26,7 @@ func TestACUSupplierCalibrationReceipt(t *testing.T) {
 	const path = "/api/log/acu-channel-monitor/supplier-balances"
 	var writes atomic.Int32
 	var committed atomic.Bool
+	var failRead atomic.Bool
 	version := time.Now().UTC().Add(-time.Hour).Format("2006-01-02T15:04:05.000Z")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/supplier-period-costs") {
@@ -35,6 +36,10 @@ func TestACUSupplierCalibrationReceipt(t *testing.T) {
 		}
 		assert.Equal(t, "/internal/admin/execution-profiles/supplier-balances", r.URL.Path)
 		if r.Method == http.MethodGet {
+			if failRead.Load() {
+				w.WriteHeader(http.StatusGatewayTimeout)
+				return
+			}
 			calibrated := "null"
 			if committed.Load() {
 				calibrated = `"` + version + `"`
@@ -68,10 +73,31 @@ func TestACUSupplierCalibrationReceipt(t *testing.T) {
 	assert.Equal(t, false, lost["success"])
 	assert.Equal(t, "calibration_unknown", lost["code"])
 	assert.NotContains(t, lost["message"], upstream.URL)
+	failRead.Store(true)
+	assert.Equal(t, "calibration_not_saved", put("null")["code"])
+	require.Equal(t, int32(1), writes.Load())
+	failRead.Store(false)
 	assert.Equal(t, "calibration_changed", put("null")["code"])
 	require.Equal(t, int32(1), writes.Load())
 	assert.Equal(t, true, put(`"` + version + `"`)["success"])
 	assert.Equal(t, int32(2), writes.Load())
+}
+
+func TestACUSupplierCalibrationOldPageRequiresReload(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected upstream %s for a versionless calibration", r.Method)
+	}))
+	defer upstream.Close()
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "fixture")
+	ctx, rec := acuTraceTargetTestContext("/api/log/acu-channel-monitor/supplier-balances", 1, common.RoleRootUser)
+	ctx.Request = httptest.NewRequest(http.MethodPut, ctx.Request.URL.Path, strings.NewReader(`{"action":"calibrate","id":"wallet","balanceCny":"100"}`))
+	ACUSupplierBalances(ctx)
+	var reply map[string]any
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &reply))
+	assert.Equal(t, false, reply["success"])
+	assert.Equal(t, "calibration_reload", reply["code"])
+	assert.Contains(t, reply["message"], "Reload the page")
 }
 
 func TestACUSupplierCalibrationReadFailure(t *testing.T) {

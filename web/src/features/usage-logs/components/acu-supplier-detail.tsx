@@ -42,6 +42,7 @@ export function ACUSupplierDetail(props: {
   view: 'models' | 'calibrations'
   params: { days: 7 | 30 } | { start: string; end: string }
   periodLabel: string
+  onReviewed?: () => void
   onClose: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -72,12 +73,21 @@ export function ACUSupplierDetail(props: {
     queryKey: ['acu-supplier-detail', props.wallet.id, 'calibrations', before],
     enabled: !isModels,
     retry: false,
+    refetchOnMount: 'always',
+    staleTime: 0,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{ success: boolean; data: Calibration[] }>(
         `${path}/calibrations`,
-        { params: { before }, signal }
+        {
+          params: { before },
+          signal,
+          disableDuplicate: true,
+          timeout: 8000,
+          skipBusinessError: true,
+          skipErrorHandler: true,
+        }
       )
-      if (!data.success) {
+      if (!data.success || !Array.isArray(data.data)) {
         throw new Error('Supplier calibration history unavailable')
       }
       return data.data
@@ -93,6 +103,10 @@ export function ACUSupplierDetail(props: {
     value === null ? '—' : money.format(Number(value))
   const date = (value: string) => new Date(value).toLocaleString(locale)
   const selected = isModels ? models : history
+  const loading =
+    selected.isPending || (!isModels && history.fetchStatus !== 'idle')
+  const historyReady =
+    !isModels && history.isSuccess && !loading && history.isFetchedAfterMount
 
   return (
     <Dialog
@@ -113,14 +127,16 @@ export function ACUSupplierDetail(props: {
             </p>
           )}
         </DialogHeader>
-        {selected.isPending && <p role='status'>{t('Loading')}</p>}
-        {selected.isError && (
+        {loading && <p role='status'>{t('Loading')}</p>}
+        {!loading && selected.isError && (
           <div role='alert' className='flex items-center gap-2'>
             <span>
-              {selected.error.message ===
-              'Supplier report timed out; select a shorter date range'
-                ? t('Supplier report timed out; select a shorter date range')
-                : t('Could not load supplier details.')}
+              {!isModels && t('Could not confirm calibration history.')}
+              {isModels &&
+                (selected.error.message ===
+                'Supplier report timed out; select a shorter date range'
+                  ? t('Supplier report timed out; select a shorter date range')
+                  : t('Could not load supplier details.'))}
             </span>
             <Button
               size='sm'
@@ -131,7 +147,7 @@ export function ACUSupplierDetail(props: {
             </Button>
           </div>
         )}
-        {selected.data?.length === 0 && (
+        {(isModels || historyReady) && selected.data?.length === 0 && (
           <p className='text-muted-foreground'>{t('No records')}</p>
         )}
         {isModels && !!models.data?.length && (
@@ -200,7 +216,7 @@ export function ACUSupplierDetail(props: {
             </table>
           </div>
         )}
-        {!isModels && !!history.data?.length && (
+        {historyReady && !!history.data?.length && (
           <>
             <div className='overflow-x-auto'>
               <table className='w-full min-w-[760px] text-left [&_td]:p-2 [&_th]:p-2'>
@@ -273,6 +289,11 @@ export function ACUSupplierDetail(props: {
               </div>
             )}
           </>
+        )}
+        {historyReady && !before && props.onReviewed && (
+          <Button onClick={props.onReviewed}>
+            {t('I have reviewed the calibration history')}
+          </Button>
         )}
       </DialogContent>
     </Dialog>

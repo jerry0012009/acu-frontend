@@ -253,6 +253,7 @@ func InvalidateACUSupplierEconomics() {
 }
 
 var (
+	ErrCalibrationReload   = errors.New("Reload the page before calibrating again.")
 	ErrCalibrationChanged  = errors.New("Calibration changed. Check calibration history before saving again.")
 	ErrCalibrationUnknown  = errors.New("Calibration result unknown. Check calibration history before saving again.")
 	ErrCalibrationNotSaved = errors.New("Calibration was not saved.")
@@ -272,6 +273,9 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 	calibrating := method == http.MethodPut && input["action"] == "calibrate"
 	if method == http.MethodPut {
 		if calibrating {
+			if _, supplied := input["expectedCalibratedAt"]; !supplied {
+				return nil, ErrCalibrationReload
+			}
 			if err := snapshotSupplierCalibration(ctx, input); err != nil {
 				if errors.Is(err, ErrCalibrationChanged) {
 					return nil, err
