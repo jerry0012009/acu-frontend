@@ -760,6 +760,8 @@
     "Cache write price": "キャッシュ書き込み価格",
     "Cached": "キャッシュ",
     "Cached input": "キャッシュ入力",
+    "Calibration changed. Check calibration history before saving again.": "残高が再調整されました。再保存する前に調整履歴を確認してください。",
+    "Calibration result unknown. Check calibration history before saving again.": "調整結果が不明です。再保存する前に調整履歴を確認してください。",
     "Calculated price: ${{price}} per 1M tokens": "計算価格：${{price}} / 1M トークン",
     "Calculated ratio: {{ratio}}": "計算倍率：{{ratio}}",
     "Calculating...": "計算中...",

@@ -1117,6 +1117,8 @@
     "Cache write price": "Cache write price",
     "Cached": "Cached",
     "Cached input": "Cached input",
+    "Calibration changed. Check calibration history before saving again.": "Calibration changed. Check calibration history before saving again.",
+    "Calibration result unknown. Check calibration history before saving again.": "Calibration result unknown. Check calibration history before saving again.",
     "Calculated price: ${{price}} per 1M tokens": "Calculated price: ${{price}} per 1M tokens",
     "Calculated ratio: {{ratio}}": "Calculated ratio: {{ratio}}",
     "Calculating...": "Calculating...",

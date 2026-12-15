@@ -45,6 +45,7 @@ type WalletRow = {
   name: string
   website: string
   balanceCny: string | null
+  calibratedAt: string | null
   lowBalanceCny: string
 }
 
@@ -71,7 +72,13 @@ type Edit =
       website: string
       lowBalanceCny: string
     }
-  | { action: 'calibrate'; id: string; balanceCny: string; note: string }
+  | {
+      action: 'calibrate'
+      id: string
+      balanceCny: string
+      note: string
+      expectedCalibratedAt: string | null
+    }
   | { action: 'channel-name'; channelId: string; displayName: string }
   | {
       action: 'channel-cost'
@@ -117,9 +124,16 @@ export function ACUSupplierBalances() {
   const channelFilterRef = useRef<HTMLInputElement>(null)
   const query = useQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await api.get<{ success: boolean; data: SupplierData }>(
-        endpoint
+        endpoint,
+        {
+          signal,
+          disableDuplicate: true,
+          timeout: 8000,
+          skipBusinessError: true,
+          skipErrorHandler: true,
+        }
       )
       if (!data.success) throw new Error('Supplier balances unavailable')
       return data.data
@@ -165,6 +179,7 @@ export function ACUSupplierBalances() {
     },
   })
   const mutation = useMutation({
+    retry: false,
     mutationFn: async (change: Change) => {
       if (change.action === 'channel-name') {
         const result = await updateACUChannelConnection(change.channelId, {
@@ -175,12 +190,29 @@ export function ACUSupplierBalances() {
         }
         return
       }
-      const { data } = await api.put<{ success: boolean }>(endpoint, change, {
-        timeout: 36_000,
-      })
-      if (!data.success) throw new Error('Supplier wallet update failed')
+      const { data } = await api.put<{ success: boolean; code?: string }>(
+        endpoint,
+        change,
+        {
+          timeout: 36_000,
+          skipBusinessError: change.action === 'calibrate',
+          skipErrorHandler: change.action === 'calibrate',
+        }
+      )
+      if (!data.success) {
+        throw new Error(data.code ?? 'Supplier wallet update failed')
+      }
     },
     onSuccess: async (_, change) => {
+      if (change.action === 'calibrate') {
+        setEdit(undefined)
+        toast.success(t('Saved successfully'))
+        void queryClient.invalidateQueries({ queryKey })
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-supplier-detail', change.id],
+        })
+        return
+      }
       await queryClient.invalidateQueries({ queryKey })
       if (
         change.action === 'channel-cost' ||
@@ -196,15 +228,23 @@ export function ACUSupplierBalances() {
           queryKey: ['acu-execution-profiles'],
         })
       }
-      if (change.action === 'calibrate' || change.action === 'bind') {
+      if (change.action === 'bind') {
         await queryClient.invalidateQueries({
           queryKey: ['acu-supplier-detail'],
         })
       }
       setEdit(undefined)
     },
-    onError: () =>
-      toast.error(t('Could not update supplier balance settings.')),
+    onError: (error, change) => {
+      if (change.action !== 'calibrate') {
+        toast.error(t('Could not update supplier balance settings.'))
+      } else if (error.message !== 'calibration_not_saved') {
+        void queryClient.invalidateQueries({ queryKey })
+        void queryClient.invalidateQueries({
+          queryKey: ['acu-supplier-detail', change.id],
+        })
+      }
+    },
   })
   const amount = (value: string | null) =>
     value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '—'
@@ -551,8 +591,10 @@ export function ACUSupplierBalances() {
                           size='sm'
                           variant='outline'
                           onClick={() => {
+                            mutation.reset()
                             setEdit({
                               action: 'calibrate',
+                              expectedCalibratedAt: wallet.calibratedAt,
                               id: wallet.id,
                               balanceCny: '',
                               note: '',
@@ -860,6 +902,7 @@ export function ACUSupplierBalances() {
               className='space-y-3'
               onSubmit={(event) => {
                 event.preventDefault()
+                if (mutation.isPending) return
                 mutation.mutate(edit)
               }}
             >
@@ -1012,6 +1055,7 @@ export function ACUSupplierBalances() {
                   </Label>
                   <Input
                     id={`${fieldId}-balance`}
+                    disabled={mutation.isPending}
                     required
                     inputMode='decimal'
                     pattern='[0-9]{1,12}(\.[0-9]{1,10})?'
@@ -1025,6 +1069,7 @@ export function ACUSupplierBalances() {
                   </Label>
                   <Textarea
                     id={`${fieldId}-note`}
+                    disabled={mutation.isPending}
                     maxLength={500}
                     value={edit.note}
                     onChange={(event) =>
@@ -1036,6 +1081,23 @@ export function ACUSupplierBalances() {
                       {calibrationWallet.name}
                     </div>
                   )}
+                  {mutation.isError && (
+                    <p role='alert' className='text-destructive text-sm'>
+                      {mutation.error.message === 'calibration_not_saved' &&
+                        t('Save failed, please retry')}
+                      {mutation.error.message === 'calibration_changed' &&
+                        t(
+                          'Calibration changed. Check calibration history before saving again.'
+                        )}
+                      {![
+                        'calibration_changed',
+                        'calibration_not_saved',
+                      ].includes(mutation.error.message) &&
+                        t(
+                          'Calibration result unknown. Check calibration history before saving again.'
+                        )}
+                    </p>
+                  )}
                 </>
               )}
               <DialogFooter>
@@ -1043,6 +1105,8 @@ export function ACUSupplierBalances() {
                   type='submit'
                   disabled={
                     mutation.isPending ||
+                    (edit.action === 'calibrate' &&
+                      mutation.error?.message === 'calibration_changed') ||
                     (edit.action === 'channel-name' && !edit.displayName.trim())
                   }
                 >

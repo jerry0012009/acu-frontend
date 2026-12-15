@@ -97,7 +97,16 @@ func ACUSupplierBalances(c *gin.Context) {
 	}
 	result, err := service.ACUSupplierBalances(c.Request.Context(), c.Request.Method, input)
 	if err != nil {
-		common.ApiError(c, err)
+		switch err {
+		case service.ErrCalibrationNotSaved:
+			common.ApiErrorCode(c, "calibration_not_saved", err)
+		case service.ErrCalibrationChanged:
+			common.ApiErrorCode(c, "calibration_changed", err)
+		case service.ErrCalibrationUnknown:
+			common.ApiErrorCode(c, "calibration_unknown", err)
+		default:
+			common.ApiError(c, err)
+		}
 		return
 	}
 	if input != nil {

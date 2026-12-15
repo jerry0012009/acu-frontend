@@ -760,6 +760,8 @@
     "Cache write price": "Цена записи кэша",
     "Cached": "Кэш",
     "Cached input": "Кэшированный ввод",
+    "Calibration changed. Check calibration history before saving again.": "Баланс уже скорректирован. Перед повторным сохранением проверьте историю корректировок.",
+    "Calibration result unknown. Check calibration history before saving again.": "Результат корректировки неизвестен. Перед повторным сохранением проверьте историю корректировок.",
     "Calculated price: ${{price}} per 1M tokens": "Расчётная цена: ${{price}} за 1М токенов",
     "Calculated ratio: {{ratio}}": "Расчётный коэффициент: {{ratio}}",
     "Calculating...": "Вычисление...",

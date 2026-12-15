@@ -802,6 +802,8 @@
     "Cache write price": "緩存寫入價格",
     "Cached": "緩存",
     "Cached input": "緩存輸入",
+    "Calibration changed. Check calibration history before saving again.": "已有新的校準紀錄。請核對校準歷史後再儲存。",
+    "Calibration result unknown. Check calibration history before saving again.": "校準結果未知。請核對校準歷史後再儲存。",
     "Calculated price: ${{price}} per 1M tokens": "計算價格：${{price}} / 1M tokens",
     "Calculated ratio: {{ratio}}": "計算倍率：{{ratio}}",
     "Calculating...": "計算中...",

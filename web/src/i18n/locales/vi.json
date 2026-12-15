@@ -760,6 +760,8 @@
     "Cache write price": "Giá ghi cache",
     "Cached": "Đã cache",
     "Cached input": "Đầu vào đã cache",
+    "Calibration changed. Check calibration history before saving again.": "Số dư đã được điều chỉnh lại. Hãy xem lịch sử điều chỉnh trước khi lưu lại.",
+    "Calibration result unknown. Check calibration history before saving again.": "Chưa rõ kết quả điều chỉnh. Hãy xem lịch sử điều chỉnh trước khi lưu lại.",
     "Calculated price: ${{price}} per 1M tokens": "Giá tính toán: ${{price}} mỗi 1M token",
     "Calculated ratio: {{ratio}}": "Tỷ lệ tính toán: {{ratio}}",
     "Calculating...": "Đang tính...",
