@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"golang.org/x/sync/singleflight"
 )
@@ -253,6 +256,7 @@ func InvalidateACUSupplierEconomics() {
 }
 
 var (
+	absoluteBalancePattern = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,10})?$`)
 	ErrCalibrationReload   = errors.New("Reload the page before calibrating again.")
 	ErrCalibrationChanged  = errors.New("Calibration changed. Check calibration history before saving again.")
 	ErrCalibrationUnknown  = errors.New("Calibration result unknown. Check calibration history before saving again.")
@@ -272,11 +276,37 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 	var body []byte
 	calibrating := method == http.MethodPut && input["action"] == "calibrate"
 	if method == http.MethodPut {
+		if input["action"] == "calibrate-absolute" {
+			return nil, ErrCalibrationReload
+		}
 		if calibrating {
-			if _, supplied := input["expectedCalibratedAt"]; !supplied {
+			if mode, supplied := input["calibrationMode"]; supplied && mode != "absolute" {
 				return nil, ErrCalibrationReload
 			}
-			if err := snapshotSupplierCalibration(ctx, input); err != nil {
+			expected, supplied := input["expectedCalibratedAt"]
+			if !supplied {
+				return nil, ErrCalibrationReload
+			}
+			if input["calibrationMode"] == "absolute" {
+				id, _ := input["id"].(string)
+				amount, _ := input["balanceCny"].(string)
+				note, valid := input["note"].(string)
+				if len(id) != 36 || uuid.Validate(id) != nil || !absoluteBalancePattern.MatchString(amount) ||
+					(!valid && input["note"] != nil) || len(utf16.Encode([]rune(note))) > 500 {
+					return nil, ErrCalibrationNotSaved
+				}
+				if expected != nil {
+					version, _ := expected.(string)
+					if _, err := time.Parse("2006-01-02T15:04:05.000Z", version); err != nil {
+						return nil, ErrCalibrationReload
+					}
+				}
+				// The Router locks the wallet and compares the original version atomically.
+				input = map[string]any{
+					"action": "calibrate-absolute", "id": id, "balanceCny": amount, "note": note,
+					"previous": expected, "until": time.Now().UTC().Format(time.RFC3339Nano),
+				}
+			} else if err := snapshotSupplierCalibration(ctx, input); err != nil {
 				if errors.Is(err, ErrCalibrationChanged) {
 					return nil, err
 				}
@@ -295,6 +325,17 @@ func ACUSupplierBalances(ctx context.Context, method string, input map[string]an
 			return nil, ErrCalibrationUnknown
 		}
 		defer response.Body.Close()
+		if response.StatusCode == http.StatusBadRequest {
+			var failure struct {
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if common.DecodeJson(response.Body, &failure) == nil &&
+				failure.Error.Message == "Supplier calibration changed or expired; reload and try again" {
+				return nil, ErrCalibrationChanged
+			}
+		}
 		var receipt struct {
 			Saved bool `json:"saved"`
 		}

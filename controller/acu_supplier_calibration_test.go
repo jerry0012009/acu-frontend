@@ -114,3 +114,61 @@ func TestACUSupplierCalibrationReadFailure(t *testing.T) {
 	ACUSupplierBalances(ctx)
 	assert.Contains(t, rec.Body.String(), `"code":"calibration_not_saved"`)
 }
+
+func TestACUSupplierAbsoluteCalibration(t *testing.T) {
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = previousRedis })
+	setupACUTraceTargetTestDB(t)
+	createACUTraceTargetTestUser(t, 1, common.RoleRootUser, "fixture")
+	const id = "aa000000-0000-0000-0000-000000000001"
+	const version = "2026-12-10T16:19:27.480Z"
+	const path = "/api/log/acu-channel-monitor/supplier-balances"
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, "/internal/admin/execution-profiles/supplier-balances", r.URL.RequestURI())
+		var data map[string]any
+		assert.NoError(t, common.DecodeJson(r.Body, &data))
+		until, _ := data["until"].(string)
+		stamp, err := time.Parse(time.RFC3339Nano, until)
+		assert.NoError(t, err)
+		assert.WithinDuration(t, time.Now(), stamp, 90*time.Second)
+		assert.Equal(t, map[string]any{"action": "calibrate-absolute", "id": id, "balanceCny": "119.6000000001", "previous": version, "until": until, "note": "fixture"}, data)
+		switch calls.Add(1) {
+		case 1:
+			panic(http.ErrAbortHandler)
+		case 2:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"Supplier calibration changed or expired; reload and try again"}}`)
+		case 3:
+			fmt.Fprint(w, `{"saved":false}`)
+		default:
+			fmt.Fprint(w, `{"saved":true}`)
+		}
+	}))
+	defer upstream.Close()
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", upstream.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "fixture")
+	put := func(body string) map[string]any {
+		ctx, rec := acuTraceTargetTestContext(path, 1, common.RoleRootUser)
+		ctx.Request = httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		ACUSupplierBalances(ctx)
+		var reply map[string]any
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &reply))
+		return reply
+	}
+	body := fmt.Sprintf(`{"action":"calibrate","calibrationMode":"absolute","id":%q,"expectedCalibratedAt":%q,"balanceCny":"119.6000000001","note":"fixture","previous":null,"until":"old","costCny":"0","chargeCny":"0"}`, id, version)
+	for _, bad := range []string{strings.Replace(body, "119.6000000001", "-1", 1), strings.Replace(body, id, "invalid", 1), strings.Replace(body, "fixture", strings.Repeat("a", 501), 1)} {
+		assert.Equal(t, "calibration_not_saved", put(bad)["code"])
+	}
+	assert.Equal(t, "calibration_reload", put(strings.Replace(body, "expectedCalibratedAt", "missing", 1))["code"])
+	assert.Equal(t, "calibration_reload", put(strings.Replace(body, version, "invalid", 1))["code"])
+	assert.Equal(t, "calibration_reload", put(`{"action":"calibrate-absolute","previous":null}`)["code"])
+	require.Zero(t, calls.Load())
+	assert.Equal(t, "calibration_unknown", put(body)["code"])
+	assert.Equal(t, "calibration_changed", put(body)["code"])
+	assert.Equal(t, "calibration_unknown", put(body)["code"])
+	assert.Equal(t, true, put(body)["success"])
+	assert.EqualValues(t, 4, calls.Load())
+}

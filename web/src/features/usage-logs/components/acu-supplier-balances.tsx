@@ -79,6 +79,7 @@ type Edit =
     }
   | {
       action: 'calibrate'
+      calibrationMode: 'absolute'
       id: string
       balanceCny: string
       note: string
@@ -650,6 +651,7 @@ export function ACUSupplierBalances() {
                             setEdit(
                               unverified[wallet.id] ?? {
                                 action: 'calibrate',
+                                calibrationMode: 'absolute',
                                 expectedCalibratedAt: wallet.calibratedAt,
                                 id: wallet.id,
                                 balanceCny: '',

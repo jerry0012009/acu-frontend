@@ -182,6 +182,7 @@ test('a lost calibration receipt keeps the original revision on retry and succes
       requests,
       [0, 1].map(() => ({
         action: 'calibrate',
+        calibrationMode: 'absolute',
         id: 'fixture',
         balanceCny: '119.60',
         note: '',
@@ -246,6 +247,7 @@ for (const committed of [false, true]) {
     const requests: unknown[] = []
     const expected = {
       action: 'calibrate',
+      calibrationMode: 'absolute',
       id: wallet.id,
       note: 'fixture 155 exact note',
       balanceCny: updated.balanceCny,
