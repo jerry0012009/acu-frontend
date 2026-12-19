@@ -416,6 +416,12 @@ export function sortMonitorModels(
   models: ACUModelOverview[],
   sort: ACUMonitorSort
 ): ACUModelOverview[] {
+  if (sort === 'recommended') {
+    return [...models].sort((left, right) =>
+      left.modelId.localeCompare(right.modelId)
+    )
+  }
+
   return [...models].sort(
     (left, right) =>
       compareOverview(

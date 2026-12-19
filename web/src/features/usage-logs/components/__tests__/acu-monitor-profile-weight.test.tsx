@@ -431,9 +431,8 @@ test('admins can switch between global and API-key configuration targets', async
     assert.ok(key)
     assert.equal(
       host.querySelector('select[aria-label="API key"]') !== null,
-      true
+      false
     )
-    await act(async () => global.click())
     assert.equal(global.getAttribute('aria-pressed'), 'true')
     assert.equal(host.querySelector('select[aria-label="API key"]'), null)
     await act(async () => key.click())
@@ -546,6 +545,11 @@ test('saving a global Profile weight invalidates cached token routing for other 
         </QueryClientProvider>
       )
     )
+    const channelLayout = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'By channel'
+    )
+    assert.ok(channelLayout)
+    await act(async () => channelLayout.click())
     const channel = [...host.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('fixture')
     )
@@ -573,6 +577,51 @@ test('saving a global Profile weight invalidates cached token routing for other 
     await act(async () => save.click())
     assert.equal(saved, true)
     assert.equal(queryClient.getQueryState(tokenKey)?.isInvalidated, true)
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+    api.defaults.adapter = originalAdapter
+    useAuthStore.getState().auth.setUser(originalUser)
+    host.remove()
+  }
+})
+
+test('admin gets global scope selected by default', async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const originalUser = useAuthStore.getState().auth.user
+  const originalAdapter = api.defaults.adapter
+  api.defaults.adapter = 'json'
+  useAuthStore.getState().auth.setUser({
+    id: 'user-1',
+    email: 'admin@example.com',
+    role: 100,
+  } as any)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <ACUChannelMonitor />
+          </I18nextProvider>
+        </QueryClientProvider>
+      )
+    )
+    // Check that global scope button exists and is selected for admin
+    const globalScopeButton = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent?.includes('Global')
+    )
+    // Admin should have global scope by default
+    assert.ok(globalScopeButton, 'Global scope button should exist for admin')
+    assert.equal(
+      globalScopeButton?.getAttribute('aria-pressed'),
+      'true',
+      'Global scope should be selected for admin'
+    )
   } finally {
     await act(async () => root.unmount())
     queryClient.clear()

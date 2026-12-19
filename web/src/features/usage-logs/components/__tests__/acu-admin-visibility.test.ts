@@ -144,13 +144,30 @@ test('monitor hides request size controls and keeps the default pricing scenario
   assert.match(monitorSource, /getACUChannelMonitor\([\s\S]{0,100}'standard'/)
 })
 
-test('ordinary users get only the anonymous Model Overview presentation', () => {
-  assert.match(monitorSource, /isAdmin \? 'channel' : 'model'/)
+test('admin gets global scope and model layout by default', () => {
+  assert.doesNotMatch(monitorSource, /isAdmin \? 'channel' : 'model'/)
+  assert.match(monitorSource, /overviewLayout[\s\S]{0,10}'model'/)
+  assert.match(
+    monitorSource,
+    /const \[adminConfigScope, setAdminConfigScope\] = useState<'global' \| 'key'>\(\s*isAdmin \? 'global' : 'key'/
+  )
   assert.match(monitorSource, /aria-label=\{t\('Protocol'\)\}/)
   assert.match(monitorSource, /setProtocol\(value\)/)
   assert.match(monitorSource, /t\('By channel'\)/)
   assert.match(monitorSource, /t\('By model'\)/)
-  assert.match(monitorSource, /\{isAdmin && \([\s\S]{0,160}t\('Time range'\)/)
+  assert.match(monitorSource, /\{isAdmin && \(/)
+  assert.match(monitorSource, /t\('Time range'\)/)
+  assert.match(monitorSource, /<ACUModelHealthCard/)
+})
+
+test('ordinary users get only the anonymous Model Overview presentation', () => {
+  assert.match(monitorSource, /useState<'channel' \| 'model'>\(\s*'model'\s*\)/)
+  assert.match(monitorSource, /aria-label=\{t\('Protocol'\)\}/)
+  assert.match(monitorSource, /setProtocol\(value\)/)
+  assert.match(monitorSource, /t\('By channel'\)/)
+  assert.match(monitorSource, /t\('By model'\)/)
+  assert.match(monitorSource, /\{isAdmin && \(/)
+  assert.match(monitorSource, /t\('Time range'\)/)
   assert.match(monitorSource, /<ACUModelHealthCard/)
   assert.match(
     readFileSync(

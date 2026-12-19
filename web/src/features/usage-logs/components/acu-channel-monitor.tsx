@@ -300,7 +300,7 @@ export function ACUChannelMonitor(
   const [showTrends, setShowTrends] = useState(false)
   const [probeCursor, setProbeCursor] = useState<string>()
   const [overviewLayout, setOverviewLayout] = useState<'channel' | 'model'>(
-    isAdmin ? 'channel' : 'model'
+    'model'
   )
   const [range, setRange] = useState<ACUMonitorRange>('24h')
   const [probeRange, setProbeRange] = useState<ACUProbeTimelineRange>('48h')
@@ -319,7 +319,7 @@ export function ACUChannelMonitor(
   const [calibrationMessage, setCalibrationMessage] = useState('')
   const [selectedTokenId, setSelectedTokenId] = useState<number | null>(null)
   const [adminConfigScope, setAdminConfigScope] = useState<'global' | 'key'>(
-    'key'
+    isAdmin ? 'global' : 'key'
   )
   useEffect(() => {
     if (!props.focus) return
