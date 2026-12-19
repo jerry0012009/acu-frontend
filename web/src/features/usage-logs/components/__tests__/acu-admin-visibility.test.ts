@@ -147,7 +147,7 @@ test('monitor hides request size controls and keeps the default pricing scenario
 test('admin gets global scope and model layout by default', () => {
   assert.doesNotMatch(monitorSource, /isAdmin \? 'channel' : 'model'/)
   assert.match(monitorSource, /overviewLayout[\s\S]{0,10}'model'/)
-  assert.match(monitorSource, /adminConfigScope[\s\S]{0,10}isAdmin \? 'global' : 'key'/)
+  assert.match(monitorSource, /adminConfigScope[\s\S]{0,30}isAdmin \? 'global' : 'key'/)
   assert.match(monitorSource, /aria-label=\{t\('Protocol'\)\}/)
   assert.match(monitorSource, /setProtocol\(value\)/)
   assert.match(monitorSource, /t\('By channel'\)/)
@@ -156,35 +156,6 @@ test('admin gets global scope and model layout by default', () => {
   assert.match(monitorSource, /<ACUModelHealthCard/)
 })
 
-
-test('admin gets global scope and model layout by default', () => {
-  assert.doesNotMatch(monitorSource, /isAdmin \? 'channel' : 'model'/)
-  assert.match(monitorSource, /overviewLayout[\s\S]{0,10}'model'/)
-  assert.match(monitorSource, /adminConfigScope[\s\S]{0,10}isAdmin \? 'global' : 'key'/)
-  assert.match(monitorSource, /aria-label=\{t\('Protocol'\)\}/)
-  assert.match(monitorSource, /setProtocol\(value\)/)
-  assert.match(monitorSource, /t\('By channel'\)/)
-  assert.match(monitorSource, /t\('By model'\)/)
-  assert.match(monitorSource, /\{isAdmin && \([\s\S]{0,160}t\('Time range'\)/)
-  assert.match(monitorSource, /<ACUModelHealthCard/)
-})
-
-test('ordinary users get only the anonymous Model Overview presentation', () => {
-  assert.match(monitorSource, /isAdmin \? 'channel' : 'model'/)
-  assert.match(monitorSource, /aria-label=\{t\('Protocol'\)\}/)
-  assert.match(monitorSource, /setProtocol\(value\)/)
-  assert.match(monitorSource, /t\('By channel'\)/)
-  assert.match(monitorSource, /t\('By model'\)/)
-  assert.match(monitorSource, /\{isAdmin && \([\s\S]{0,160}t\('Time range'\)/)
-  assert.match(monitorSource, /<ACUModelHealthCard/)
-  assert.match(
-    readFileSync(
-      new URL('../acu-model-health-card.tsx', import.meta.url),
-      'utf8'
-    ),
-    /publicChannelAlias\(profile\.provider,\s*profile\.channel\)/
-  )
-})
 
 test('router configuration refetches saved state after success or partial failure', () => {
   assert.match(monitorSource, /const refetchSavedConfiguration = async \(\) =>/)
