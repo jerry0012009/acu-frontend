@@ -582,7 +582,6 @@ test('saving a global Profile weight invalidates cached token routing for other 
   }
 })
 
-
 test('admin gets global scope selected by default', async () => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -609,11 +608,16 @@ test('admin gets global scope selected by default', async () => {
       )
     )
     // Check that global scope button exists and is selected for admin
-    const globalScopeButton = [...host.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('Global') && button.getAttribute('data-scope') === 'global'
+    const globalScopeButton = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent?.includes('Global')
     )
     // Admin should have global scope by default
     assert.ok(globalScopeButton, 'Global scope button should exist for admin')
+    assert.equal(
+      globalScopeButton?.getAttribute('aria-pressed'),
+      'true',
+      'Global scope should be selected for admin'
+    )
   } finally {
     await act(async () => root.unmount())
     queryClient.clear()
@@ -622,5 +626,3 @@ test('admin gets global scope selected by default', async () => {
     host.remove()
   }
 })
-
-}
