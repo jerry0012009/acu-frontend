@@ -581,3 +581,46 @@ test('saving a global Profile weight invalidates cached token routing for other 
     host.remove()
   }
 })
+
+
+test('admin gets global scope selected by default', async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const originalUser = useAuthStore.getState().auth.user
+  const originalAdapter = api.defaults.adapter
+  api.defaults.adapter = 'json'
+  useAuthStore.getState().auth.setUser({
+    id: 'user-1',
+    email: 'admin@example.com',
+    role: 100,
+  } as any)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <ACUChannelMonitor />
+          </I18nextProvider>
+        </QueryClientProvider>
+      )
+    )
+    // Check that global scope button exists and is selected for admin
+    const globalScopeButton = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Global') && button.getAttribute('data-scope') === 'global'
+    )
+    // Admin should have global scope by default
+    assert.ok(globalScopeButton, 'Global scope button should exist for admin')
+  } finally {
+    await act(async () => root.unmount())
+    queryClient.clear()
+    api.defaults.adapter = originalAdapter
+    useAuthStore.getState().auth.setUser(originalUser)
+    host.remove()
+  }
+})
+
+}

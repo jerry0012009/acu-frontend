@@ -336,3 +336,15 @@ test('formats Router latency evidence without confusing Probe with Production', 
     { value: '900 ms', source: 'Production total latency P50' }
   )
 })
+test('sortMonitorModels recommended order sorts by modelId alphabetically', () => {
+  const models = [
+    { modelId: 'gpt-6.3-sonnet', profiles: [], buckets: [], probeBuckets: [], requestCount: 0, successCount: 0, availability: 1, eligibleCount: 1, totalCount: 1 },
+    { modelId: 'gpt-5.6-luna', profiles: [], buckets: [], probeBuckets: [], requestCount: 0, successCount: 0, availability: 1, eligibleCount: 1, totalCount: 1 },
+    { modelId: 'gpt-5.5-sonnet', profiles: [], buckets: [], probeBuckets: [], requestCount: 0, successCount: 0, availability: 1, eligibleCount: 1, totalCount: 1 },
+  ]
+  const sorted = sortMonitorModels(models, 'recommended')
+  assert.equal(sorted[0].modelId, 'gpt-5.5-sonnet')
+  assert.equal(sorted[1].modelId, 'gpt-5.6-luna')
+  assert.equal(sorted[2].modelId, 'gpt-6.3-sonnet')
+})
+}
