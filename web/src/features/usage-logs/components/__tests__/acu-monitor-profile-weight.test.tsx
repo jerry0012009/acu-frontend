@@ -431,9 +431,8 @@ test('admins can switch between global and API-key configuration targets', async
     assert.ok(key)
     assert.equal(
       host.querySelector('select[aria-label="API key"]') !== null,
-      true
+      false
     )
-    await act(async () => global.click())
     assert.equal(global.getAttribute('aria-pressed'), 'true')
     assert.equal(host.querySelector('select[aria-label="API key"]'), null)
     await act(async () => key.click())
@@ -546,6 +545,11 @@ test('saving a global Profile weight invalidates cached token routing for other 
         </QueryClientProvider>
       )
     )
+    const channelLayout = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'By channel'
+    )
+    assert.ok(channelLayout)
+    await act(async () => channelLayout.click())
     const channel = [...host.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('fixture')
     )
