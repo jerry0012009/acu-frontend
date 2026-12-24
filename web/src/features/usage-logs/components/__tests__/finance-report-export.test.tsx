@@ -31,7 +31,7 @@ const React = await import('react')
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true })
 const { act } = React
 const { createRoot } = await import('react-dom/client')
-const { QueryClient, QueryClientProvider } =
+const { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } =
   await import('@tanstack/react-query')
 const { createInstance } = await import('i18next')
 const { I18nextProvider } = await import('react-i18next')
@@ -68,6 +68,8 @@ test('only Root can open the export and a new report defaults to all history', a
       headers: {},
     }
   }
+  // Flush React Query's observer notifications within act while the POST is pending.
+  notifyManager.setScheduler(queueMicrotask)
   try {
     useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
     await act(async () => {
@@ -104,10 +106,13 @@ test('only Root can open the export and a new report defaults to all history', a
         ?.disabled,
       true
     )
-    await act(async () => respond())
   } finally {
-    await act(async () => root.unmount())
+    await act(async () => {
+      root.unmount()
+      respond()
+    })
     queryClient.clear()
+    notifyManager.setScheduler(defaultScheduler)
     api.defaults.adapter = originalAdapter
     useAuthStore.getState().auth.setUser(originalUser)
     container.remove()
