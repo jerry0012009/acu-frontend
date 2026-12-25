@@ -7,9 +7,13 @@ import (
 
 type ACUSupplierUserChargesRow struct {
 	ChannelID           string `json:"channelId"`
+	Provider            string `json:"provider,omitempty"`
 	Model               string `json:"model,omitempty"`
 	ChargeCny           string `json:"chargeCny"`
 	MissingCnySnapshots int64  `json:"missingCnySnapshots"`
+	TokenCount          int64  `json:"tokenCount,omitempty"`
+	RequestCount        int64  `json:"requestCount,omitempty"`
+	LatestAt            int64  `json:"latestAt,omitempty"`
 }
 
 func ACUSupplierUserCharges(ctx context.Context, days int) ([]ACUSupplierUserChargesRow, error) {
@@ -18,6 +22,10 @@ func ACUSupplierUserCharges(ctx context.Context, days int) ([]ACUSupplierUserCha
 }
 
 func ACUSupplierChargesInRange(ctx context.Context, since, until time.Time, models bool) ([]ACUSupplierUserChargesRow, error) {
+	return ACUSupplierChargesInRangeWithTokens(ctx, since, until, models, false)
+}
+
+func ACUSupplierChargesInRangeWithTokens(ctx context.Context, since, until time.Time, models, includeTokens bool) ([]ACUSupplierUserChargesRow, error) {
 	// Private settlements carry a service channel label and record the billing
 	// channel separately in the JSON snapshot written by the finalize service.
 	var privateChannel, canonicalModel string
@@ -37,13 +45,22 @@ func ACUSupplierChargesInRange(ctx context.Context, since, until time.Time, mode
 		modelSelect = ", COALESCE(NULLIF(" + canonicalModel + ", ''), actual_model) AS model"
 		modelGroup = ", model"
 	}
+	providerSelect, providerGroup := "", ""
+	if includeTokens {
+		providerSelect = ", provider, input_tokens, output_tokens, created_at"
+		providerGroup = ", provider"
+	}
 	settlements := DB.WithContext(ctx).Model(&ACUUsageFinalize{}).
-		Select("CASE WHEN channel LIKE 'private-acu-%' THEN COALESCE(NULLIF("+privateChannel+", ''), '') ELSE channel END AS channel_id, user_charge_cny"+modelSelect).
+		Select("CASE WHEN channel LIKE 'private-acu-%' THEN COALESCE(NULLIF("+privateChannel+", ''), '') ELSE channel END AS channel_id, user_charge_cny"+modelSelect+providerSelect).
 		Where("status = ? AND final_quota > 0 AND report_idempotency_key NOT LIKE ?", ACUFinalizeStatusFinalized, consoleMigrationPrefix+"%")
 	settlements = settlements.Where("created_at >= ? AND created_at < ?", since.Unix(), until.Unix())
 	rows := make([]ACUSupplierUserChargesRow, 0)
+	selectFields := "channel_id, SUM(user_charge_cny) AS charge_cny, COUNT(CASE WHEN user_charge_cny = 0 THEN 1 END) AS missing_cny_snapshots"
+	if includeTokens {
+		selectFields += ", provider, SUM(input_tokens + output_tokens) AS token_count, COUNT(*) AS request_count, MAX(created_at) AS latest_at"
+	}
 	err := DB.WithContext(ctx).Table("(?) AS settlements", settlements).
-		Select("channel_id, SUM(user_charge_cny) AS charge_cny, COUNT(CASE WHEN user_charge_cny = 0 THEN 1 END) AS missing_cny_snapshots" + modelGroup).
-		Group("channel_id" + modelGroup).Scan(&rows).Error
+		Select(selectFields + modelGroup + providerGroup).
+		Group("channel_id" + modelGroup + providerGroup).Scan(&rows).Error
 	return rows, err
 }

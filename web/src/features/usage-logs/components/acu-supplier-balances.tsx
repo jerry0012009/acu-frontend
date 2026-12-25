@@ -43,6 +43,7 @@ import { ACUSupplierChannelCostPreview } from './acu-supplier-channel-cost-previ
 import { ACUSupplierDetail } from './acu-supplier-detail'
 import { ACUSupplierEconomics } from './acu-supplier-economics'
 import { ACUSupplierProfileCosts } from './acu-supplier-profile-costs'
+import { ACUSupplierTokenShare } from './acu-supplier-token-share'
 import { ACUSupplierUnassigned } from './acu-supplier-unassigned'
 
 type WalletRow = {
@@ -165,7 +166,7 @@ export function ACUSupplierBalances() {
   })
   const charges = useQuery({
     queryKey: ['acu-supplier-user-charges', periodKey],
-    staleTime: 120_000,
+    staleTime: 10 * 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{
@@ -173,7 +174,7 @@ export function ACUSupplierBalances() {
         message?: string
         data: SupplierUserCharge[]
       }>('/api/log/acu-channel-monitor/supplier-user-charges', {
-        params,
+        params: { ...params, include_tokens: true },
         signal,
         disableDuplicate: true,
         timeout: 55_000,
@@ -545,6 +546,12 @@ export function ACUSupplierBalances() {
             {(charges.isPending || costs.isPending) && (
               <span role='status'>{t('Loading')}</span>
             )}
+            <ACUSupplierTokenShare
+              rows={charges.data}
+              periodLabel={periodLabel}
+              isLoading={charges.isPending}
+              isError={charges.isError}
+            />
             {charges.isError && (
               <div className='flex items-center gap-2'>
                 <span role='alert' className='text-destructive text-sm'>

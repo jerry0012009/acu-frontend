@@ -87,8 +87,9 @@ type supplierUserChargesEntry struct {
 }
 
 type supplierChargePeriod struct {
-	days   int
-	models bool
+	days          int
+	models        bool
+	includeTokens bool
 }
 
 var supplierUserChargesCache = struct {
@@ -100,21 +101,21 @@ var supplierUserChargesLoads singleflight.Group
 const supplierUserChargesTimeout = 45 * time.Second
 const supplierUserChargesTTL = 10 * time.Minute
 
-func ACUSupplierUserCharges(ctx context.Context, days int, since, until time.Time) ([]model.ACUSupplierUserChargesRow, error) {
+func ACUSupplierUserCharges(ctx context.Context, days int, since, until time.Time, includeTokens bool) ([]model.ACUSupplierUserChargesRow, error) {
 	if !since.IsZero() {
 		ctx, cancel := context.WithTimeout(ctx, 23*time.Second)
 		defer cancel()
-		rows, err := supplierRangeCharges(ctx, since, until, false)
+		rows, err := supplierRangeCharges(ctx, since, until, false, includeTokens)
 		if ctx.Err() == context.DeadlineExceeded {
 			return nil, fmt.Errorf("Supplier report timed out; select a shorter date range")
 		}
 		return rows, err
 	}
-	return supplierCompletedCharges(days, false)
+	return supplierCompletedCharges(days, false, includeTokens)
 }
 
-func supplierRangeCharges(ctx context.Context, since, until time.Time, models bool) ([]model.ACUSupplierUserChargesRow, error) {
-	if model.DB.Dialector.Name() == "postgres" && supplierChargeOption("ACUSupplierChargeDailyRead") &&
+func supplierRangeCharges(ctx context.Context, since, until time.Time, models, includeTokens bool) ([]model.ACUSupplierUserChargesRow, error) {
+	if !includeTokens && model.DB.Dialector.Name() == "postgres" && supplierChargeOption("ACUSupplierChargeDailyRead") &&
 		since.Equal(since.UTC().Truncate(24*time.Hour)) && until.Equal(until.UTC().Truncate(24*time.Hour)) {
 		rows, ready, err := model.ACUSupplierDailyCharges(ctx, until, int(until.Sub(since)/(24*time.Hour)), models)
 		if ready || err != nil {
@@ -122,16 +123,16 @@ func supplierRangeCharges(ctx context.Context, since, until time.Time, models bo
 		}
 	}
 	// For a partially covered interval use one exact scan, never add overlapping totals.
-	return model.ACUSupplierChargesInRange(ctx, since, until, models)
+	return model.ACUSupplierChargesInRangeWithTokens(ctx, since, until, models, includeTokens)
 }
 
-func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserChargesRow, error) {
+func supplierCompletedCharges(days int, models, includeTokens bool) ([]model.ACUSupplierUserChargesRow, error) {
 	if days != 7 && days != 30 {
 		return nil, fmt.Errorf("range must be 7 or 30 days")
 	}
-	period := supplierChargePeriod{days: days, models: models}
+	period := supplierChargePeriod{days: days, models: models, includeTokens: includeTokens}
 	until := time.Now().UTC().Truncate(24 * time.Hour)
-	if model.DB.Dialector.Name() == "postgres" && supplierChargeOption("ACUSupplierChargeDailyRead") {
+	if !includeTokens && model.DB.Dialector.Name() == "postgres" && supplierChargeOption("ACUSupplierChargeDailyRead") {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		rows, ready, err := model.ACUSupplierDailyCharges(ctx, until, days, models)
 		cancel()
@@ -139,7 +140,7 @@ func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserCha
 			return rows, nil
 		}
 	}
-	result, err, _ := supplierUserChargesLoads.Do(fmt.Sprintf("%d:%t:%d", days, models, until.Unix()), func() (any, error) {
+	result, err, _ := supplierUserChargesLoads.Do(fmt.Sprintf("%d:%t:%t:%d", days, models, includeTokens, until.Unix()), func() (any, error) {
 		supplierUserChargesCache.Lock()
 		cached := supplierUserChargesCache.entries[period]
 		supplierUserChargesCache.Unlock()
@@ -149,7 +150,7 @@ func supplierCompletedCharges(days int, models bool) ([]model.ACUSupplierUserCha
 		// A single slow or disconnected browser must not cancel the shared result.
 		ctx, cancel := context.WithTimeout(context.Background(), supplierUserChargesTimeout)
 		defer cancel()
-		rows, err := model.ACUSupplierChargesInRange(ctx, until.AddDate(0, 0, -days), until, models)
+		rows, err := model.ACUSupplierChargesInRangeWithTokens(ctx, until.AddDate(0, 0, -days), until, models, includeTokens)
 		if err != nil {
 			return nil, err
 		}

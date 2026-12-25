@@ -1,7 +1,11 @@
 export type SupplierUserCharge = {
   channelId: string
+  provider?: string
   chargeCny: string
   missingCnySnapshots: number
+  tokenCount?: number
+  requestCount?: number
+  latestAt?: number
 }
 
 export type SupplierPeriodCost = {

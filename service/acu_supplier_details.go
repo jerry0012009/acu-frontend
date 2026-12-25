@@ -189,9 +189,9 @@ func supplierReport(ctx context.Context, inventory supplierInventory, wallet str
 	group.Go(func() error {
 		var err error
 		if since.IsZero() {
-			charges, err = supplierCompletedCharges(days, models)
+			charges, err = supplierCompletedCharges(days, models, false)
 		} else {
-			charges, err = supplierRangeCharges(bounded, since, until, models)
+			charges, err = supplierRangeCharges(bounded, since, until, models, false)
 		}
 		return err
 	})
