@@ -79,7 +79,7 @@ func ACUSupplierUserCharges(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": []any{}})
 		return
 	}
-	result, err := service.ACUSupplierUserCharges(c.Request.Context(), days, since, until)
+	result, err := service.ACUSupplierUserCharges(c.Request.Context(), days, since, until, c.Query("include_tokens") == "true")
 	if err != nil {
 		common.ApiError(c, err)
 		return

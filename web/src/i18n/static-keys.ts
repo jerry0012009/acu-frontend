@@ -1,6 +1,13 @@
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Sub2API token share',
+  'Finalized ACU usage',
+  'Managed Sub2API',
+  'Sample requests',
+  'Latest recorded usage',
+  'Token share unavailable',
+  'No finalized token usage in this window',
   'Start with recommended settings',
   'Do not interrupt active tasks',
   'Show download progress before installation',

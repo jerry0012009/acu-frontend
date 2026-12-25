@@ -6184,5 +6184,12 @@
   "Global weight": "全体の重み",
   "Global weight / Routing score": "全体の重み / ルーティングスコア",
   "Model-local routing rank": "モデル内ルーティング順位",
-  "Availability first (recommended)": "可用性優先（推奨）"
+  "Availability first (recommended)": "可用性優先（推奨）",
+  "Sub2API token share": "Sub2API トークン比率",
+  "Finalized ACU usage": "確定済み ACU 使用量",
+  "Managed Sub2API": "自社運用 Sub2API",
+  "Sample requests": "サンプルリクエスト数",
+  "Latest recorded usage": "最新記録時刻",
+  "Token share unavailable": "トークン比率を取得できません",
+  "No finalized token usage in this window": "この期間に確定済みトークン使用量はありません"
 }

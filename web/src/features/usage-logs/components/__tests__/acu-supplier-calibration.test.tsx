@@ -69,7 +69,7 @@ async function calibrationFixture() {
   })
   const initial = { wallets: [wallet], channels: [] }
   client.setQueryData(['acu-supplier-balances'], initial)
-  client.setQueryData(['acu-supplier-user-charges', 7], [])
+  client.setQueryData(['acu-supplier-user-charges', 'with-tokens', 7], [])
   client.setQueryData(['acu-supplier-period-costs', 7], [])
   const adapter = api.defaults.adapter
   notifyManager.setScheduler(queueMicrotask)

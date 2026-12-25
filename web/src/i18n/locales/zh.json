@@ -7050,5 +7050,12 @@
   "Exact username": "完整用户名",
   "View memory": "查看记忆",
   "Enter a valid user ID.": "请输入有效的用户 ID。",
-  "Enter an exact username.": "请输入完整用户名。"
+  "Enter an exact username.": "请输入完整用户名。",
+  "Sub2API token share": "Sub2API Token 占比",
+  "Finalized ACU usage": "已结算的 ACU 用量",
+  "Managed Sub2API": "自营 Sub2API",
+  "Sample requests": "样本请求数",
+  "Latest recorded usage": "最近记录时间",
+  "Token share unavailable": "Token 占比暂不可用",
+  "No finalized token usage in this window": "此时间窗口没有已结算的 Token 用量"
 }

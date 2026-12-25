@@ -6184,5 +6184,12 @@
   "Global weight": "Trọng số toàn cục",
   "Global weight / Routing score": "Trọng số toàn cục / Điểm định tuyến",
   "Model-local routing rank": "Thứ hạng định tuyến trong mô hình",
-  "Availability first (recommended)": "Ưu tiên tính sẵn sàng (đề xuất)"
+  "Availability first (recommended)": "Ưu tiên tính sẵn sàng (đề xuất)",
+  "Sub2API token share": "Tỷ lệ token Sub2API",
+  "Finalized ACU usage": "Mức sử dụng ACU đã chốt",
+  "Managed Sub2API": "Sub2API tự vận hành",
+  "Sample requests": "Số yêu cầu mẫu",
+  "Latest recorded usage": "Lần sử dụng được ghi nhận gần nhất",
+  "Token share unavailable": "Không thể tải tỷ lệ token",
+  "No finalized token usage in this window": "Không có mức sử dụng token đã chốt trong khoảng thời gian này"
 }

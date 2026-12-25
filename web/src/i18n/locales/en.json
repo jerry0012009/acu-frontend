@@ -6840,5 +6840,12 @@
   "Exact username": "Exact username",
   "View memory": "View memory",
   "Enter a valid user ID.": "Enter a valid user ID.",
-  "Enter an exact username.": "Enter an exact username."
+  "Enter an exact username.": "Enter an exact username.",
+  "Sub2API token share": "Sub2API token share",
+  "Finalized ACU usage": "Finalized ACU usage",
+  "Managed Sub2API": "Managed Sub2API",
+  "Sample requests": "Sample requests",
+  "Latest recorded usage": "Latest recorded usage",
+  "Token share unavailable": "Token share unavailable",
+  "No finalized token usage in this window": "No finalized token usage in this window"
 }

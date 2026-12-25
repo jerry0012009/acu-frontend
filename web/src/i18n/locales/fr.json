@@ -6184,5 +6184,12 @@
   "Global weight": "Poids global",
   "Global weight / Routing score": "Poids global / Score de routage",
   "Model-local routing rank": "Classement de routage par modèle",
-  "Availability first (recommended)": "Disponibilité d'abord (recommandé)"
+  "Availability first (recommended)": "Disponibilité d'abord (recommandé)",
+  "Sub2API token share": "Part des tokens Sub2API",
+  "Finalized ACU usage": "Utilisation ACU finalisée",
+  "Managed Sub2API": "Sub2API géré",
+  "Sample requests": "Requêtes échantillon",
+  "Latest recorded usage": "Dernière utilisation enregistrée",
+  "Token share unavailable": "Part des tokens indisponible",
+  "No finalized token usage in this window": "Aucune utilisation de tokens finalisée sur cette période"
 }
