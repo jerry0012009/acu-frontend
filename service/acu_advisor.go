@@ -52,15 +52,40 @@ func GetPrivateACUMemoryForUser(ctx context.Context, userID int) (dto.ACUPrivate
 	return memory, nil
 }
 
-func GetPrivateACUUserConfig(ctx context.Context, userID int) (dto.ACUPrivateUserConfig, error) {
+func privateACUUserConfigResponse(ctx context.Context, userID int) (*http.Response, error) {
 	query := url.Values{}
 	query.Set("newapiUserId", strconv.Itoa(userID))
-	response, err := acuRouterAdminRequest(
+	return acuRouterAdminRequest(
 		ctx,
 		http.MethodGet,
 		"/internal/admin/private-acu/user-config?"+query.Encode(),
 		nil,
 	)
+}
+
+func ACUMemLocalEmbeddingEnabled(ctx context.Context, userID int) bool {
+	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+	response, err := privateACUUserConfigResponse(ctx, userID)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Request.Response != nil {
+		return false
+	}
+	var envelope struct {
+		Config map[string]any `json:"config"`
+	}
+	if common.DecodeStrictJson(response.Body, &envelope) != nil {
+		return false
+	}
+	missing, present := envelope.Config["missingUserConfig"]
+	return (!present || missing == false) && envelope.Config["globalEnabled"] == true && envelope.Config["learningEnabled"] == true
+}
+
+func GetPrivateACUUserConfig(ctx context.Context, userID int) (dto.ACUPrivateUserConfig, error) {
+	response, err := privateACUUserConfigResponse(ctx, userID)
 	if err != nil {
 		return dto.ACUPrivateUserConfig{}, err
 	}

@@ -16,8 +16,31 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func setupACUMemE5Policy(t *testing.T) *atomic.Int64 {
+	t.Helper()
+	var enabledUser atomic.Int64
+	enabledUser.Store(101)
+	admin := common.NewRequestId()
+	router := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		assert.Equal(t, http.MethodGet, request.Method)
+		assert.Equal(t, "/internal/admin/private-acu/user-config", request.URL.Path)
+		assert.True(t, request.Header.Get("Authorization") == "Bearer "+admin)
+		assert.Empty(t, request.Header.Get("X-ACU-Mem-Enrollment"))
+		if request.URL.Query().Get("newapiUserId") == strconv.FormatInt(enabledUser.Load(), 10) {
+			_, _ = writer.Write([]byte(`{"config":{"globalEnabled":true,"learningEnabled":true,"missingUserConfig":false}}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"config":{"globalEnabled":true,"learningEnabled":false,"observerEnabled":true}}`))
+	}))
+	t.Cleanup(router.Close)
+	t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", admin)
+	return &enabledUser
+}
 
 func TestACUMemLocalEmbedding(t *testing.T) {
 	const traceID = "qt503_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -75,7 +98,7 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	timingLines := captureEmbeddingTimingLines(t)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_SOCKET", socket)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID", "303")
-	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "101:201")
+	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "101:201,103:206,104:207")
 	channel := model.Channel{Id: 303, Type: constant.ChannelTypeOpenAI, Name: "local", Key: "fixture", Models: model.ACUMemLocalEmbeddingModel, Group: "default", Status: common.ChannelStatusEnabled}
 	require.NoError(t, db.Create(&channel).Error)
 	require.NoError(t, channel.AddAbilities(nil))
@@ -86,15 +109,21 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	catalog := memServe(engine, memRequest("GET", "/v1/models", memCallerA, "", ""))
 	require.Equal(t, http.StatusOK, catalog.Code)
 	require.NotContains(t, catalog.Body.String(), model.ACUMemLocalEmbeddingModel)
+	enabledUser := setupACUMemE5Policy(t)
 	for _, publicRoute := range []string{"/v1/embeddings", "/v1/chat/completions"} {
 		public := memRequest("POST", publicRoute, memCallerA, "", body)
 		public.Header.Del("X-ACU-Mem-Service-Key")
+		public.Header.Set("X-ACU-Mem-Enrollment", "local-e5-v1")
 		require.Equal(t, http.StatusNotFound, memServe(engine, public).Code)
 	}
 	wrongIntent := memServe(engine, memRequest("POST", "/internal/services/acu-mem/v1/chat/completions", memCallerA, memKey(860), body))
 	require.Equal(t, http.StatusBadRequest, wrongIntent.Code)
-	for index, caller := range []string{memCallerSecondToken, memCallerB} {
-		response := memServe(engine, memRequest("POST", route, caller, memKey(862+index), body))
+	for index, caller := range []string{memCallerLimited, memCallerB} {
+		request := memRequest("POST", route, caller, memKey(862+index), body)
+		request.Header.Set("X-ACU-Mem-Enrollment", "local-e5-v1")
+		request.Header.Set("X-ACU-User-ID", "101")
+		request.Header.Set("X-ACU-Token-ID", "201")
+		response := memServe(engine, request)
 		require.Equal(t, http.StatusForbidden, response.Code)
 	}
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID", strconv.Itoa(channel.Id+1))
@@ -185,9 +214,31 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	blocking.Store(false)
 	require.NoError(t, db.Model(&model.User{}).Where("id = ?", 101).Update("quota", memBank).Error)
 	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Update("remain_quota", memBank).Error)
+	enabledUser.Store(102)
+	newCaller := memServe(engine, memRequest("POST", route, memCallerB, memKey(868), body))
+	require.Equal(t, http.StatusOK, newCaller.Code, newCaller.Body.String())
+	var newLog model.Log
+	require.NoError(t, db.Where("request_id = ?", newCaller.Header().Get(common.RequestIdKey)).Take(&newLog).Error)
+	assert.Equal(t, 102, newLog.UserId)
+	assert.Equal(t, 202, newLog.TokenId)
+	assert.Zero(t, newLog.Quota)
+	assert.Equal(t, http.StatusForbidden, memServe(engine, memRequest("POST", route, memCallerA, memKey(869), body)).Code)
+	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "")
+	enabledUser.Store(101)
+	secondToken := memServe(engine, memRequest("POST", route, memCallerSecondToken, memKey(870), body))
+	require.Equal(t, http.StatusOK, secondToken.Code, secondToken.Body.String())
 	idleFixtureOrigin(t, db)
 	scope := idleFixtureScope("101", "router", idleOperation)
+	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Updates(map[string]any{
+		"model_limits_enabled": true, "model_limits": "fixture-chat,text-embedding-3-small",
+	}).Error)
+	mint := idleFixtureMintBody(scope, "201", time.Now().Add(6*time.Hour).Unix())
+	assert.Equal(t, http.StatusForbidden, memServe(engine, memRequest("POST", idleMintRoute, memCallerA, "", mint)).Code)
+	require.NoError(t, db.Model(&model.Token{}).Where("id = ?", 201).Update("model_limits", "fixture-chat,"+model.ACUMemLocalEmbeddingModel).Error)
 	grant := idleFixtureAt(t, idleFixtureMint(t, engine, scope, memCallerA, "201"), time.Now().Unix())
+	enabledUser.Store(0)
+	assert.Equal(t, http.StatusForbidden, memServe(engine, idleFixtureRequest("POST", idleCheckRoute, grant, "", 0, "", scope)).Code)
+	enabledUser.Store(101)
 	checked := memServe(engine, idleFixtureRequest("POST", idleCheckRoute, grant, "", 0, "", scope))
 	require.Equal(t, http.StatusNoContent, checked.Code, checked.Body.String())
 	localCalls := calls.Load()
@@ -198,8 +249,58 @@ func TestACUMemLocalEmbedding(t *testing.T) {
 	require.NoError(t, db.Where("request_id = ?", idleResponse.Header().Get(common.RequestIdKey)).Take(&idleLog).Error)
 	require.Equal(t, 201, idleLog.TokenId)
 	require.Zero(t, idleLog.Quota)
-	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "102:202")
+	enabledUser.Store(0)
 	denied := memServe(engine, idleFixtureRequest("POST", route, grant, idleOperation, 2, idleSecondStep, body))
 	require.Equal(t, http.StatusForbidden, denied.Code)
+	assert.Equal(t, http.StatusOK, memServe(engine, idleFixtureRequest("GET", idleReceipt, grant, idleOperation, 1, "", "")).Code)
 	require.Equal(t, localCalls+1, calls.Load())
+}
+
+func TestACUMemLocalEmbeddingFailsClosed(t *testing.T) {
+	engine, db := setupACUMemRelay(t, "http://127.0.0.1:1")
+	idleFixtureOrigin(t, db)
+	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_SOCKET", filepath.Join(t.TempDir(), "e5.sock"))
+	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID", "303")
+	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "101:201")
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", common.NewRequestId())
+	body := `{"model":"` + model.ACUMemLocalEmbeddingModel + `","input":"query: denied"}`
+	mint := idleFixtureMintBody(idleFixtureScope("101", "router", idleOperation), "201", time.Now().Add(6*time.Hour).Unix())
+	for _, test := range []struct {
+		name   string
+		status int
+		config string
+	}{
+		{"global off", 200, `{"config":{"globalEnabled":false,"learningEnabled":true}}`},
+		{"no account", 200, `{"config":{"globalEnabled":true,"learningEnabled":true,"missingUserConfig":true}}`},
+		{"partial", 200, `{"config":{"learningEnabled":true}}`},
+		{"wrong type", 200, `{"config":{"globalEnabled":true,"learningEnabled":"true"}}`},
+		{"malformed", 200, `{"config":{"globalEnabled":true,"learningEnabled":true}} trailing`},
+		{"ambiguous", 200, `{"config":{"globalEnabled":true,"learningEnabled":false,"learningEnabled":true}}`},
+		{"unavailable", 503, `{"config":{"globalEnabled":true,"learningEnabled":true}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.WriteHeader(test.status)
+				_, _ = writer.Write([]byte(test.config))
+			}))
+			defer router.Close()
+			t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
+			assert.Equal(t, http.StatusForbidden, memServe(engine, memRequest("POST", idleEmbedRoute, memCallerA, memKey(871), body)).Code)
+			assert.Equal(t, http.StatusForbidden, memServe(engine, memRequest("POST", idleMintRoute, memCallerA, "", mint)).Code)
+		})
+	}
+	setupACUMemE5Policy(t)
+	assert.Equal(t, http.StatusForbidden, memServe(engine, memRequest("POST", idleEmbedRoute, memCallerA, memKey(872), memEmbedding)).Code)
+	forged := memRequest("POST", idleEmbedRoute, memCallerA, memKey(873), body)
+	forged.Header.Set("X-ACU-Mem-Enrollment", "local-e5-v1")
+	forged.Header.Del("X-ACU-Mem-Service-Key")
+	assert.Equal(t, http.StatusNotFound, memServe(engine, forged).Code)
+	forged = idleFixtureRequest("POST", idleEmbedRoute, "invalid", idleOperation, 1, idleFirstStep, body)
+	forged.Header.Set("X-ACU-Mem-Enrollment", "local-e5-v1")
+	assert.Equal(t, http.StatusUnauthorized, memServe(engine, forged).Code)
+	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_SOCKET", "relative.sock")
+	assert.Equal(t, http.StatusForbidden, memServe(engine, memRequest("POST", idleEmbedRoute, memCallerA, memKey(874), body)).Code)
+	var count int64
+	require.NoError(t, db.Model(&model.ACUMemCall{}).Count(&count).Error)
+	assert.Zero(t, count)
 }

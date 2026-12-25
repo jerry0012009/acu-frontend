@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -115,6 +116,25 @@ func ACUMemServiceAuth() gin.HandlerFunc {
 	}
 }
 
+func authorizeACUMemLocalEmbedding(c *gin.Context) bool {
+	userID, tokenID := c.GetInt("id"), c.GetInt("token_id")
+	if !c.GetBool(acuMemServiceAuthenticatedKey) || userID <= 0 || tokenID <= 0 || model.ACUMemLocalEmbeddingSocket() == "" {
+		return false
+	}
+	if _, invalid := c.Get("acu_routing_policy_error"); invalid {
+		return false
+	}
+	caller := [2]int{userID, tokenID}
+	if approved, ok := c.Get(model.ACUMemLocalEmbeddingCallerKey); ok {
+		return approved == caller
+	}
+	if !service.ACUMemLocalEmbeddingEnabled(c.Request.Context(), userID) {
+		return false
+	}
+	c.Set(model.ACUMemLocalEmbeddingCallerKey, caller)
+	return true
+}
+
 func ACUMemValidateCall() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Header.Del("Authorization")
@@ -157,11 +177,10 @@ func ACUMemValidateCall() gin.HandlerFunc {
 		if chat {
 			configuredModel = os.Getenv("ACU_MEM_CHAT_MODEL")
 		} else if local {
-			if model.ACUMemLocalEmbeddingSocket(c.GetInt("id"), c.GetInt("token_id")) == "" {
-				abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
-				return
-			}
 			configuredModel = model.ACUMemLocalEmbeddingModel
+		} else if model.ACUMemLocalEmbeddingRequired() {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "local embedding required")
+			return
 		}
 		if configuredModel == "" || len(configuredModel) > 128 || strings.EqualFold(configuredModel, "acu-auto") || strings.EqualFold(configuredModel, "acu-high") {
 			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "fixed model is unavailable")
@@ -206,6 +225,10 @@ func ACUMemValidateCall() gin.HandlerFunc {
 				abortWithOpenAiMessage(c, http.StatusForbidden, "caller token does not allow this model")
 				return
 			}
+		}
+		if local && !authorizeACUMemLocalEmbedding(c) {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
+			return
 		}
 		c.Next()
 	}
