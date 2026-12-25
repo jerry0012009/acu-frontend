@@ -116,7 +116,7 @@ func ACUMemServiceAuth() gin.HandlerFunc {
 	}
 }
 
-func authorizeACUMemLocalEmbedding(c *gin.Context) bool {
+func authorizeACUMemLocalEmbedding(c *gin.Context, recall bool) bool {
 	userID, tokenID := c.GetInt("id"), c.GetInt("token_id")
 	if !c.GetBool(acuMemServiceAuthenticatedKey) || userID <= 0 || tokenID <= 0 || model.ACUMemLocalEmbeddingSocket() == "" {
 		return false
@@ -128,7 +128,7 @@ func authorizeACUMemLocalEmbedding(c *gin.Context) bool {
 	if approved, ok := c.Get(model.ACUMemLocalEmbeddingCallerKey); ok {
 		return approved == caller
 	}
-	if !service.ACUMemLocalEmbeddingEnabled(c.Request.Context(), userID) {
+	if !service.ACUMemLocalEmbeddingEnabled(c.Request.Context(), userID, recall) {
 		return false
 	}
 	c.Set(model.ACUMemLocalEmbeddingCallerKey, caller)
@@ -190,7 +190,8 @@ func ACUMemValidateCall() gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "unsupported request fields or model")
 			return
 		}
-		if _, ok := acuMemIdleFromContext(c); ok && !validIdleModelBody(chat, body) {
+		_, idle := acuMemIdleFromContext(c)
+		if idle && !validIdleModelBody(chat, body) {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "request exceeds idle grant model scope")
 			return
 		}
@@ -226,12 +227,29 @@ func ACUMemValidateCall() gin.HandlerFunc {
 				return
 			}
 		}
-		if local && !authorizeACUMemLocalEmbedding(c) {
-			abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
-			return
+		if local {
+			recall := !idle && acuMemRecallQuery(gjson.GetBytes(body, "input"))
+			if !authorizeACUMemLocalEmbedding(c, recall) {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
+				return
+			}
 		}
 		c.Next()
 	}
+}
+
+func acuMemRecallQuery(input gjson.Result) bool {
+	items := input.Array()
+	if len(items) == 0 || len(items) > 2 {
+		return false
+	}
+	for _, item := range items {
+		text, found := strings.CutPrefix(item.Str, "query: ")
+		if !found || text == "" || len(text) > 32*1024 {
+			return false
+		}
+	}
+	return true
 }
 
 func validACUMemBody(body []byte, chat bool, modelName string) bool {

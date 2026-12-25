@@ -18,7 +18,9 @@ Router sends `X-ACU-Mem-Enrollment: local-e5-v1` to PlugMem over their authentic
 
 With `ACU_MEM_LOCAL_EMBEDDING_SOCKET` and `ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID` staged on the HTTP slots, the private embedding route requires `local/multilingual-e5-small-u8-761b726d` on the dedicated channel. Missing or invalid local settings do not trigger a hosted retry. The legacy `ACU_MEM_LOCAL_EMBEDDING_CALLERS` value can remain in the runtime or be empty. It neither grants access nor limits enrollment.
 
-For each new local call, idle grant mint, validation and idle model step, Console reads `/internal/admin/private-acu/user-config` from Router for the authenticated user. Both `globalEnabled` and `learningEnabled` must be true. Missing accounts, invalid responses and lookup errors deny new work, including for previously listed pairs. Authorization is bound to the exact user and token for that request only. Token model limits, channel group checks and zero-quota local receipts still apply. Existing receipts remain readable with their original credentials.
+For each new local call, idle grant mint, validation and idle model step, Console reads `/internal/admin/private-acu/user-config` from Router for the authenticated user. All require `globalEnabled`. A bearer-authenticated recall batch (one or two inputs, each prefixed with `query: `) requires at least one of `observerEnabled`, `advisorEnabled` or `injectionEnabled`, independently of learning. Passage embeddings and all idle work, including idle queries, require `learningEnabled`.
+
+Missing user configuration, invalid responses and lookup errors deny new work, including for previously listed pairs. Authorization is bound to the exact user and token for that request only. Token model limits, channel group checks and zero-quota local receipts still apply. Existing receipts remain readable with their original credentials.
 
 ## Chat identity on Router
 

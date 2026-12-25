@@ -63,7 +63,7 @@ func privateACUUserConfigResponse(ctx context.Context, userID int) (*http.Respon
 	)
 }
 
-func ACUMemLocalEmbeddingEnabled(ctx context.Context, userID int) bool {
+func ACUMemLocalEmbeddingEnabled(ctx context.Context, userID int, recall bool) bool {
 	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
 	defer cancel()
 	response, err := privateACUUserConfigResponse(ctx, userID)
@@ -80,8 +80,14 @@ func ACUMemLocalEmbeddingEnabled(ctx context.Context, userID int) bool {
 	if common.DecodeStrictJson(response.Body, &envelope) != nil {
 		return false
 	}
-	missing, present := envelope.Config["missingUserConfig"]
-	return (!present || missing == false) && envelope.Config["globalEnabled"] == true && envelope.Config["learningEnabled"] == true
+	config := envelope.Config
+	if missing, present := config["missingUserConfig"]; (present && missing != false) || config["globalEnabled"] != true {
+		return false
+	}
+	if recall {
+		return config["observerEnabled"] == true || config["advisorEnabled"] == true || config["injectionEnabled"] == true
+	}
+	return config["learningEnabled"] == true
 }
 
 func GetPrivateACUUserConfig(ctx context.Context, userID int) (dto.ACUPrivateUserConfig, error) {

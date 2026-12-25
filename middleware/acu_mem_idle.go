@@ -289,7 +289,7 @@ func idleAllowsModels(c *gin.Context, token *model.Token) bool {
 			return false
 		}
 	}
-	return !local || authorizeACUMemLocalEmbedding(c)
+	return !local || authorizeACUMemLocalEmbedding(c, false)
 }
 
 func (idle acuMemIdleScope) authorize(c *gin.Context) bool {
