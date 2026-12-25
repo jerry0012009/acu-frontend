@@ -165,7 +165,7 @@ export function ACUSupplierBalances() {
     refetchInterval: 30_000,
   })
   const charges = useQuery({
-    queryKey: ['acu-supplier-user-charges', periodKey],
+    queryKey: ['acu-supplier-user-charges', 'with-tokens', periodKey],
     staleTime: 10 * 60_000,
     retry: false,
     queryFn: async ({ signal }) => {

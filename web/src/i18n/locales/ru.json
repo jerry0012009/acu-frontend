@@ -6186,5 +6186,12 @@
   "Global weight": "Глобальный вес",
   "Global weight / Routing score": "Глобальный вес / Оценка маршрута",
   "Model-local routing rank": "Рейтинг маршрута внутри модели",
-  "Availability first (recommended)": "Сначала доступность (рекомендуется)"
+  "Availability first (recommended)": "Сначала доступность (рекомендуется)",
+  "Sub2API token share": "Доля токенов Sub2API",
+  "Finalized ACU usage": "Подтверждённое использование ACU",
+  "Managed Sub2API": "Собственный Sub2API",
+  "Sample requests": "Примерные запросы",
+  "Latest recorded usage": "Время последнего использования",
+  "Token share unavailable": "Доля токенов недоступна",
+  "No finalized token usage in this window": "За этот период нет подтверждённого использования токенов"
 }

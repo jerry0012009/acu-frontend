@@ -58,7 +58,7 @@ for (const language of ['zhCN', 'zhTW']) {
       ],
     })
     client.setQueryData(
-      ['acu-supplier-user-charges', 7],
+      ['acu-supplier-user-charges', 'with-tokens', 7],
       [
         { channelId: 'relay-a', chargeCny: '1.5', missingCnySnapshots: 0 },
         { channelId: 'relay-b', chargeCny: '2', missingCnySnapshots: 0 },
