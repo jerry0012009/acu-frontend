@@ -63,6 +63,7 @@ func TestACUMemLocalEmbeddingReadFailureReasons(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 
 	engine, _ := setupACUMemRelay(t, "http://127.0.0.1:1")
+	setupACUMemE5Policy(t)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_SOCKET", socket)
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CHANNEL_ID", "303")
 	t.Setenv("ACU_MEM_LOCAL_EMBEDDING_CALLERS", "101:201")

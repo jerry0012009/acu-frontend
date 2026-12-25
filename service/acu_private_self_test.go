@@ -15,6 +15,31 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestACUMemLocalEmbeddingPermissions(t *testing.T) {
+	t.Setenv("ACU_ADMIN_TRACE_TOKEN", "test-token")
+	for _, test := range []struct {
+		switchName string
+		recall     bool
+		learning   bool
+	}{
+		{"observerEnabled", true, false},
+		{"advisorEnabled", true, false},
+		{"injectionEnabled", true, false},
+		{"globalInjectionEnabled", false, false},
+		{"learningEnabled", false, true},
+	} {
+		t.Run(test.switchName, func(t *testing.T) {
+			router := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				_, _ = writer.Write([]byte(`{"config":{"globalEnabled":true,"missingUserConfig":false,"` + test.switchName + `":true}}`))
+			}))
+			defer router.Close()
+			t.Setenv("ACU_ROUTER_INTERNAL_URL", router.URL)
+			assert.Equal(t, test.recall, ACUMemLocalEmbeddingEnabled(t.Context(), 42, true))
+			assert.Equal(t, test.learning, ACUMemLocalEmbeddingEnabled(t.Context(), 42, false))
+		})
+	}
+}
+
 func TestPrivateACUUserSettingsForwardsAuthenticatedUserAndExplicitFalse(t *testing.T) {
 	var payload map[string]interface{}
 	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

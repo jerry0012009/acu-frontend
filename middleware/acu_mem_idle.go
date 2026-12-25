@@ -276,16 +276,20 @@ func idleAllowsModels(c *gin.Context, token *model.Token) bool {
 		return false
 	}
 	chat, embedding := os.Getenv("ACU_MEM_CHAT_MODEL"), os.Getenv("ACU_MEM_EMBEDDING_MODEL")
-	local := model.ACUMemLocalEmbeddingSocket(token.UserId, token.Id) != ""
-	if chat == "" || (embedding == "" && !local) {
+	local := model.ACUMemLocalEmbeddingRequired()
+	if local {
+		embedding = model.ACUMemLocalEmbeddingModel
+	}
+	if chat == "" || embedding == "" {
 		return false
 	}
 	if token.ModelLimitsEnabled {
 		limits := token.GetModelLimitsMap()
-		return limits[ratio_setting.FormatMatchingModelName(chat)] &&
-			((embedding != "" && limits[ratio_setting.FormatMatchingModelName(embedding)]) || (local && limits[model.ACUMemLocalEmbeddingModel]))
+		if !limits[ratio_setting.FormatMatchingModelName(chat)] || !limits[ratio_setting.FormatMatchingModelName(embedding)] {
+			return false
+		}
 	}
-	return true
+	return !local || authorizeACUMemLocalEmbedding(c, false)
 }
 
 func (idle acuMemIdleScope) authorize(c *gin.Context) bool {

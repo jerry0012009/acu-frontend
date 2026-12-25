@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -115,6 +116,25 @@ func ACUMemServiceAuth() gin.HandlerFunc {
 	}
 }
 
+func authorizeACUMemLocalEmbedding(c *gin.Context, recall bool) bool {
+	userID, tokenID := c.GetInt("id"), c.GetInt("token_id")
+	if !c.GetBool(acuMemServiceAuthenticatedKey) || userID <= 0 || tokenID <= 0 || model.ACUMemLocalEmbeddingSocket() == "" {
+		return false
+	}
+	if _, invalid := c.Get("acu_routing_policy_error"); invalid {
+		return false
+	}
+	caller := [2]int{userID, tokenID}
+	if approved, ok := c.Get(model.ACUMemLocalEmbeddingCallerKey); ok {
+		return approved == caller
+	}
+	if !service.ACUMemLocalEmbeddingEnabled(c.Request.Context(), userID, recall) {
+		return false
+	}
+	c.Set(model.ACUMemLocalEmbeddingCallerKey, caller)
+	return true
+}
+
 func ACUMemValidateCall() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Header.Del("Authorization")
@@ -157,11 +177,10 @@ func ACUMemValidateCall() gin.HandlerFunc {
 		if chat {
 			configuredModel = os.Getenv("ACU_MEM_CHAT_MODEL")
 		} else if local {
-			if model.ACUMemLocalEmbeddingSocket(c.GetInt("id"), c.GetInt("token_id")) == "" {
-				abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
-				return
-			}
 			configuredModel = model.ACUMemLocalEmbeddingModel
+		} else if model.ACUMemLocalEmbeddingRequired() {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "local embedding required")
+			return
 		}
 		if configuredModel == "" || len(configuredModel) > 128 || strings.EqualFold(configuredModel, "acu-auto") || strings.EqualFold(configuredModel, "acu-high") {
 			abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "fixed model is unavailable")
@@ -171,7 +190,8 @@ func ACUMemValidateCall() gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "unsupported request fields or model")
 			return
 		}
-		if _, ok := acuMemIdleFromContext(c); ok && !validIdleModelBody(chat, body) {
+		_, idle := acuMemIdleFromContext(c)
+		if idle && !validIdleModelBody(chat, body) {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, "request exceeds idle grant model scope")
 			return
 		}
@@ -207,8 +227,29 @@ func ACUMemValidateCall() gin.HandlerFunc {
 				return
 			}
 		}
+		if local {
+			recall := !idle && acuMemRecallQuery(gjson.GetBytes(body, "input"))
+			if !authorizeACUMemLocalEmbedding(c, recall) {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "caller is not enabled for local embedding")
+				return
+			}
+		}
 		c.Next()
 	}
+}
+
+func acuMemRecallQuery(input gjson.Result) bool {
+	items := input.Array()
+	if len(items) == 0 || len(items) > 2 {
+		return false
+	}
+	for _, item := range items {
+		text, found := strings.CutPrefix(item.Str, "query: ")
+		if !found || text == "" || len(text) > 32*1024 {
+			return false
+		}
+	}
+	return true
 }
 
 func validACUMemBody(body []byte, chat bool, modelName string) bool {
