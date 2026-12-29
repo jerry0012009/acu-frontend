@@ -23,6 +23,11 @@ type AuthCaptcha struct {
 	Image string `json:"image"`
 }
 
+type AuthCaptchaClient struct {
+	IP        string
+	BrowserID string
+}
+
 type authMemoryValue struct {
 	value   string
 	expires time.Time
@@ -73,11 +78,11 @@ func takeAuthValue(ctx context.Context, key string) (string, error) {
 	return v.value, nil
 }
 
-func authCaptchaDigest(id, purpose, ip, answer string) string {
-	return common.GenerateHMAC(id + "\x00" + purpose + "\x00" + ip + "\x00" + answer)
+func authCaptchaDigest(id, purpose, binding, answer string) string {
+	return common.GenerateHMAC(id + "\x00" + purpose + "\x00" + binding + "\x00" + answer)
 }
 
-func NewAuthCaptcha(ctx context.Context, purpose, ip string) (*AuthCaptcha, error) {
+func NewAuthCaptcha(ctx context.Context, purpose string, client AuthCaptchaClient) (*AuthCaptcha, error) {
 	id := uuid.NewString()
 	digits := captcha.RandomDigits(5)
 	var answer strings.Builder
@@ -88,13 +93,17 @@ func NewAuthCaptcha(ctx context.Context, purpose, ip string) (*AuthCaptcha, erro
 	if _, err := captcha.NewImage(id, digits, 180, 60).WriteTo(&image); err != nil {
 		return nil, err
 	}
-	if err := putAuthValue(ctx, "captcha:"+id, authCaptchaDigest(id, purpose, ip, answer.String()), 2*time.Minute); err != nil {
+	digest := authCaptchaDigest(id, purpose, client.IP, answer.String())
+	if client.BrowserID != "" {
+		digest += ":" + authCaptchaDigest(id, purpose, "browser:"+client.BrowserID, answer.String())
+	}
+	if err := putAuthValue(ctx, "captcha:"+id, digest, 2*time.Minute); err != nil {
 		return nil, err
 	}
 	return &AuthCaptcha{ID: id, Image: "data:image/png;base64," + base64.StdEncoding.EncodeToString(image.Bytes())}, nil
 }
 
-func VerifyAuthCaptcha(ctx context.Context, id, answer, purpose, ip string) (bool, error) {
+func VerifyAuthCaptcha(ctx context.Context, id, answer, purpose string, client AuthCaptchaClient) (bool, error) {
 	if len(id) > 64 || len(answer) > 16 || id == "" || answer == "" {
 		return false, nil
 	}
@@ -102,7 +111,15 @@ func VerifyAuthCaptcha(ctx context.Context, id, answer, purpose, ip string) (boo
 	if err != nil || value == "" {
 		return false, err
 	}
-	return subtle.ConstantTimeCompare([]byte(value), []byte(authCaptchaDigest(id, purpose, ip, strings.TrimSpace(answer)))) == 1, nil
+	answer = strings.TrimSpace(answer)
+	ipDigest, browserDigest, _ := strings.Cut(value, ":")
+	if subtle.ConstantTimeCompare([]byte(ipDigest), []byte(authCaptchaDigest(id, purpose, client.IP, answer))) == 1 {
+		return true, nil
+	}
+	if browserDigest == "" || client.BrowserID == "" {
+		return false, nil
+	}
+	return subtle.ConstantTimeCompare([]byte(browserDigest), []byte(authCaptchaDigest(id, purpose, "browser:"+client.BrowserID, answer))) == 1, nil
 }
 
 func authCounter(ctx context.Context, key string, ttl time.Duration, increment bool) (int, error) {
