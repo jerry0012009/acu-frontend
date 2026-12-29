@@ -22,27 +22,28 @@ func TestAuthCaptchaPurposeExpiryAndSingleUse(t *testing.T) {
 	t.Cleanup(func() { _ = common.RDB.Close(); common.RedisEnabled, common.RDB = previousEnabled, previousClient })
 	ctx := context.Background()
 	const ip = "192.0.2.1"
-	challenge, err := NewAuthCaptcha(ctx, "register-email", ip)
+	client := AuthCaptchaClient{IP: ip}
+	challenge, err := NewAuthCaptcha(ctx, "register-email", client)
 	require.NoError(t, err)
 	assert.Contains(t, challenge.Image, "data:image/png;base64,")
 	// Store a known answer through the same shared challenge store, not the image generator.
 	require.NoError(t, putAuthValue(ctx, "captcha:"+challenge.ID, authCaptchaDigest(challenge.ID, "register-email", ip, "12345"), 2*time.Minute))
-	ok, err := VerifyAuthCaptcha(ctx, challenge.ID, "12345", "reset-email", ip)
+	ok, err := VerifyAuthCaptcha(ctx, challenge.ID, "12345", "reset-email", client)
 	require.NoError(t, err)
 	assert.False(t, ok, "a challenge cannot authorize a different operation")
-	ok, err = VerifyAuthCaptcha(ctx, challenge.ID, "12345", "register-email", ip)
+	ok, err = VerifyAuthCaptcha(ctx, challenge.ID, "12345", "register-email", client)
 	require.NoError(t, err)
 	assert.False(t, ok, "even an incorrect attempt consumes the challenge")
 	require.NoError(t, putAuthValue(ctx, "captcha:"+challenge.ID, authCaptchaDigest(challenge.ID, "register-email", ip, "12345"), 2*time.Minute))
-	ok, err = VerifyAuthCaptcha(ctx, challenge.ID, "12345", "register-email", ip)
+	ok, err = VerifyAuthCaptcha(ctx, challenge.ID, "12345", "register-email", client)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	ok, err = VerifyAuthCaptcha(ctx, challenge.ID, "12345", "register-email", ip)
+	ok, err = VerifyAuthCaptcha(ctx, challenge.ID, "12345", "register-email", client)
 	require.NoError(t, err)
 	assert.False(t, ok)
 	require.NoError(t, putAuthValue(ctx, "captcha:expired", authCaptchaDigest("expired", "login", ip, "12345"), time.Second))
 	server.FastForward(2 * time.Second)
-	ok, err = VerifyAuthCaptcha(ctx, "expired", "12345", "login", ip)
+	ok, err = VerifyAuthCaptcha(ctx, "expired", "12345", "login", client)
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -120,7 +121,7 @@ func TestAuthCaptchaConcurrentRedemptionHasOneWinner(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			ok, err := VerifyAuthCaptcha(ctx, "concurrent", "12345", "login", "192.0.2.40")
+			ok, err := VerifyAuthCaptcha(ctx, "concurrent", "12345", "login", AuthCaptchaClient{IP: "192.0.2.40"})
 			assert.NoError(t, err)
 			if ok {
 				winners.Add(1)

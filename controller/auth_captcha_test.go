@@ -53,6 +53,61 @@ func TestLocalCaptchaEmailGuardRejectsMissingWrongReplayAndAllowsValid(t *testin
 	assert.Equal(t, 1, passed, "no email handler runs for rejected or replayed challenges")
 }
 
+func TestRegistrationEmailCaptchaSurvivesProxyIPChange(t *testing.T) {
+	oldEnabled, oldRDB, oldSecure := common.RedisEnabled, common.RDB, common.SessionCookieSecure
+	server := miniredis.RunT(t)
+	common.RedisEnabled = true
+	common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr()})
+	common.SessionCookieSecure = true
+	t.Cleanup(func() {
+		_ = common.RDB.Close()
+		common.RedisEnabled, common.RDB, common.SessionCookieSecure = oldEnabled, oldRDB, oldSecure
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.GET("/api/auth/captcha", GetAuthCaptcha)
+	router.GET("/api/verification", AuthEmailProtection("register-email"), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"success": true})
+	})
+
+	issue := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/captcha?purpose=register-email", nil)
+	req.RemoteAddr = "192.0.2.40:1234"
+	router.ServeHTTP(issue, req)
+	require.Equal(t, http.StatusOK, issue.Code)
+	var response struct {
+		Success bool                `json:"success"`
+		Data    service.AuthCaptcha `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(issue.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	require.NotEmpty(t, response.Data.ID)
+	cookies := issue.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.True(t, cookies[0].HttpOnly)
+	assert.True(t, cookies[0].Secure)
+	assert.Empty(t, cookies[0].Domain)
+
+	// Use a known answer in Redis so this test can exercise the HTTP challenge
+	// transition between proxy addresses without decoding the picture.
+	id := response.Data.ID
+	ipDigest := common.GenerateHMAC(id + "\x00register-email\x00192.0.2.40\x0012345")
+	browserDigest := common.GenerateHMAC(id + "\x00register-email\x00browser:" + cookies[0].Value + "\x0012345")
+	require.NoError(t, common.RDB.Set(context.Background(), "auth-protection:v1:captcha:"+id, ipDigest+":"+browserDigest, 2*time.Minute).Err())
+
+	submit := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/verification?email=alice@example.com&captcha_id="+id+"&captcha_answer=12345", nil)
+		req.RemoteAddr = "192.0.2.41:5678"
+		req.AddCookie(cookies[0])
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	assert.JSONEq(t, `{"success":true}`, submit().Body.String())
+	assert.Contains(t, submit().Body.String(), "CAPTCHA_REQUIRED")
+}
+
 func TestLocalCaptchaLoginDefaultAndFailureThreshold(t *testing.T) {
 	oldDB, oldRedis, oldPassword := model.DB, common.RedisEnabled, common.PasswordLoginEnabled
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
