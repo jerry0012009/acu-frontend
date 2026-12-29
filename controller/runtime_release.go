@@ -2,7 +2,6 @@ package controller
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -32,7 +31,7 @@ func DownloadRuntime(c *gin.Context) {
 	}
 	download := release.Downloads[platform]
 	if c.Query("source") == "github" {
-		download = strings.TrimPrefix(download, service.RuntimeDownloadProxy)
+		download = service.RuntimeGitHubDownload(download)
 	}
 	c.Redirect(http.StatusFound, download)
 }

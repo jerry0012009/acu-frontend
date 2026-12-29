@@ -23,6 +23,9 @@ func TestRuntimeReleaseRefreshAndFailure(t *testing.T) {
 		fmt.Fprintf(w, `{"tag_name":"v%s","assets":[{"name":"ACU-Runtime-%s-windows-amd64-Setup.exe","state":"uploaded","browser_download_url":"https://github.com/jerry0012009/acu-runtime/releases/download/v%s/ACU-Runtime-%s-windows-amd64-Setup.exe"}]}`, version, version, version, version)
 	}))
 	defer server.Close()
+	previousOSSBaseURL := RuntimeOSSBaseURL
+	RuntimeOSSBaseURL = "http://127.0.0.1:1/acu-runtime/"
+	t.Cleanup(func() { RuntimeOSSBaseURL = previousOSSBaseURL })
 	cache := runtimeReleaseCache{}
 	now := time.Now()
 	release, err := cache.get(context.Background(), server.Client(), server.URL, now)
@@ -45,6 +48,76 @@ func TestRuntimeReleaseRefreshAndFailure(t *testing.T) {
 	_, err = cache.get(context.Background(), server.Client(), server.URL, now.Add(12*time.Minute+time.Second))
 	require.Error(t, err)
 	assert.Equal(t, 3, calls, "failures are briefly cached to avoid exhausting GitHub rate limits")
+}
+
+func TestRuntimeReleaseUsesAvailableOSSAsset(t *testing.T) {
+	version := "0.1.52"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", "42")
+			return
+		}
+		fmt.Fprintf(w, `{"tag_name":"v%s","assets":[{"name":"ACU-Runtime-%s-windows-amd64-Setup.exe","state":"uploaded","browser_download_url":"https://github.com/jerry0012009/acu-runtime/releases/download/v%s/ACU-Runtime-%s-windows-amd64-Setup.exe"}]}`, version, version, version, version)
+	}))
+	defer server.Close()
+	previousOSSBaseURL := RuntimeOSSBaseURL
+	RuntimeOSSBaseURL = server.URL + "/acu-runtime/"
+	t.Cleanup(func() { RuntimeOSSBaseURL = previousOSSBaseURL })
+
+	release, err := fetchRuntimeRelease(context.Background(), server.Client(), server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, server.URL+"/acu-runtime/v0.1.52/ACU-Runtime-0.1.52-windows-amd64-Setup.exe", release.Downloads["windows"])
+}
+
+func TestRuntimeReleaseFallsBackWhenOSSUnavailable(t *testing.T) {
+	version := "0.1.52"
+	githubURL := "https://github.com/jerry0012009/acu-runtime/releases/download/v" + version + "/ACU-Runtime-" + version + "-windows-amd64-Setup.exe"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprintf(w, `{"tag_name":"v%s","assets":[{"name":"ACU-Runtime-%s-windows-amd64-Setup.exe","state":"uploaded","browser_download_url":"%s"}]}`, version, version, githubURL)
+	}))
+	defer server.Close()
+	previousOSSBaseURL := RuntimeOSSBaseURL
+	RuntimeOSSBaseURL = server.URL + "/acu-runtime/"
+	t.Cleanup(func() { RuntimeOSSBaseURL = previousOSSBaseURL })
+
+	release, err := fetchRuntimeRelease(context.Background(), server.Client(), server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, RuntimeDownloadProxy+githubURL, release.Downloads["windows"])
+}
+
+func TestRuntimeReleaseFallsBackWhenOSSProbeTimesOut(t *testing.T) {
+	version := "0.1.52"
+	githubURL := "https://github.com/jerry0012009/acu-runtime/releases/download/v" + version + "/ACU-Runtime-" + version + "-windows-amd64-Setup.exe"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			<-r.Context().Done()
+			return
+		}
+		fmt.Fprintf(w, `{"tag_name":"v%s","assets":[{"name":"ACU-Runtime-%s-windows-amd64-Setup.exe","state":"uploaded","browser_download_url":"%s"}]}`, version, version, githubURL)
+	}))
+	defer server.Close()
+	previousOSSBaseURL := RuntimeOSSBaseURL
+	RuntimeOSSBaseURL = server.URL + "/acu-runtime/"
+	t.Cleanup(func() { RuntimeOSSBaseURL = previousOSSBaseURL })
+
+	release, err := fetchRuntimeRelease(context.Background(), server.Client(), server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, RuntimeDownloadProxy+githubURL, release.Downloads["windows"])
+}
+
+func TestRuntimeGitHubDownloadConvertsOSSURL(t *testing.T) {
+	previousOSSBaseURL := RuntimeOSSBaseURL
+	RuntimeOSSBaseURL = "https://acu-runtime-releases.oss-cn-beijing.aliyuncs.com/acu-runtime/"
+	t.Cleanup(func() { RuntimeOSSBaseURL = previousOSSBaseURL })
+
+	assert.Equal(t,
+		"https://github.com/jerry0012009/acu-runtime/releases/download/v0.1.52/ACU-Runtime-0.1.52-windows-amd64-Setup.exe",
+		RuntimeGitHubDownload("https://acu-runtime-releases.oss-cn-beijing.aliyuncs.com/acu-runtime/v0.1.52/ACU-Runtime-0.1.52-windows-amd64-Setup.exe"),
+	)
 }
 
 func TestRuntimeReleaseRejectsUnsafeOrUnstableAssets(t *testing.T) {
