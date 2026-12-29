@@ -17,6 +17,15 @@ import (
 type runtimeReleaseTransport struct{}
 
 func (runtimeReleaseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodHead {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Header:        http.Header{"Content-Length": []string{"42"}},
+			ContentLength: 42,
+			Body:          io.NopCloser(strings.NewReader("")),
+			Request:       req,
+		}, nil
+	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     make(http.Header),
@@ -51,9 +60,9 @@ func TestRuntimeReleasePublicEndpoints(t *testing.T) {
 		status   int
 		location string
 	}{
-		{"windows", http.StatusFound, "https://gh-proxy.com/https://github.com/jerry0012009/acu-runtime/releases/download/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"},
+		{"windows", http.StatusFound, "https://acu-runtime-releases.oss-cn-beijing.aliyuncs.com/acu-runtime/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"},
 		{"windows?source=github", http.StatusFound, "https://github.com/jerry0012009/acu-runtime/releases/download/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"},
-		{"windows?source=https://evil.example", http.StatusFound, "https://gh-proxy.com/https://github.com/jerry0012009/acu-runtime/releases/download/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"},
+		{"windows?source=https://evil.example", http.StatusFound, "https://acu-runtime-releases.oss-cn-beijing.aliyuncs.com/acu-runtime/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"},
 		{"mac-arm", http.StatusFound, service.RuntimeLatestReleaseURL},
 		{"mac-intel", http.StatusFound, service.RuntimeLatestReleaseURL},
 		{"other", http.StatusNotFound, ""},
