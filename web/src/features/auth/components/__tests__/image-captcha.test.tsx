@@ -37,7 +37,7 @@ const i18n = createInstance()
 await i18n.init({ lng: 'en', resources: {} })
 after(() => dom.close())
 
-test('image captcha loads only same-site images and refresh clears the consumed answer', async () => {
+test('refreshing an image captcha clears the answer for the previous challenge', async () => {
   const previous = api.defaults.adapter
   let generation = 0
   api.defaults.adapter = async (config) => {
@@ -81,6 +81,17 @@ test('image captcha loads only same-site images and refresh clears the consumed 
     assert.ok(input)
     assert.equal(input.disabled, false)
     assert.ok(container.querySelector(`label[for="${input.id}"]`))
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value'
+      )?.set?.call(input, '01234')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    assert.deepEqual(answers.at(-1), {
+      captcha_id: 'challenge-1',
+      captcha_answer: '01234',
+    })
     const refresh = container.querySelector(
       'button[aria-label="Refresh verification code"]'
     ) as HTMLButtonElement
@@ -89,6 +100,7 @@ test('image captcha loads only same-site images and refresh clears the consumed 
       refresh.click()
     })
     assert.equal(generation, 2)
+    assert.equal(input.value, '')
     assert.deepEqual(answers.at(-1), { captcha_id: '', captcha_answer: '' })
   } finally {
     await act(async () => root.unmount())
